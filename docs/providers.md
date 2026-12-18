@@ -10,8 +10,8 @@ and how River Pilot handles provider errors, prompt caching and context windows.
 Open **Settings → Providers → Add provider** and pick one:
 
 - **An API key** for OpenAI, Anthropic, Google, OpenRouter, Groq, DeepSeek,
-  xAI, Together AI, Fireworks AI, Cerebras or Meta. OpenRouter alone reaches
-  most vendors' models with one key.
+  xAI, Together AI, NEAR AI, Fireworks AI, Cerebras or Meta. OpenRouter alone
+  reaches most vendors' models with one key.
 - **Custom**: any OpenAI-compatible server, by its base URL and key.
 - **A server on this machine**: Ollama or LM Studio.
 - **A sign-in**, when your build includes one: a ChatGPT plan, a Claude
@@ -63,7 +63,7 @@ where the key comes from:
 | `models` | Where its models come from: its own listing, an OpenAI-shaped listing at `url`, kept by `ownedBy`, `exceptOwnedBy` or id `prefixes`, plus `fixed` models it serves without listing them |
 
 **Settings → Providers** adds providers from presets: OpenAI, Anthropic,
-Google, OpenRouter, Groq, DeepSeek, xAI, Together AI, Fireworks AI,
+Google, OpenRouter, Groq, DeepSeek, xAI, Together AI, NEAR AI, Fireworks AI,
 Cerebras, Meta, Ollama and LM Studio on this machine, **Custom** for any
 OpenAI-compatible URL and key, and the sign-in presets. Presets are data, one
 file each in `crates/core/presets/`. Until you save a provider list, River Pilot

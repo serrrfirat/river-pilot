@@ -1,0 +1,23 @@
+# NEAR AI Cloud's OpenAI-compatible Chat Completions API: open and frontier
+# models run in confidential (TEE) inference, with your API key.
+# https://docs.near.ai/
+id = "nearai"
+name = "NEAR AI"
+description = "Open and frontier models in NEAR AI Cloud's private inference, with your API key."
+connect = "key"
+keyUrl = "https://cloud.near.ai"
+order = 105
+# Its logo in Settings, from Simple Icons (https://simpleicons.org).
+# SPDX-SnippetBegin
+# SPDX-SnippetCopyrightText: Simple Icons contributors
+# SPDX-License-Identifier: CC0-1.0
+icon = "M21.443 0c-.89 0-1.714.46-2.18 1.218l-5.017 7.448a.533.533 0 0 0 .792.7l4.938-4.282a.2.2 0 0 1 .334.151v13.41a.2.2 0 0 1-.354.128L5.03.905A2.555 2.555 0 0 0 3.078 0h-.521A2.557 2.557 0 0 0 0 2.557v18.886a2.557 2.557 0 0 0 4.736 1.338l5.017-7.448a.533.533 0 0 0-.792-.7l-4.938 4.283a.2.2 0 0 1-.333-.152V5.352a.2.2 0 0 1 .354-.128l14.924 17.87c.486.574 1.2.905 1.952.906h.521A2.558 2.558 0 0 0 24 21.445V2.557A2.558 2.558 0 0 0 21.443 0Z"
+# SPDX-SnippetEnd
+
+[[providers]]
+id = "nearai"
+name = "NEAR AI"
+api = "chat"
+baseUrl = "https://cloud-api.near.ai/v1"
+auth = "bearer"
+credential = "env:NEARAI_API_KEY"
