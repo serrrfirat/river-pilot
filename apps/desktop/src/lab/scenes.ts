@@ -955,6 +955,20 @@ export const scenes = {
         threads: [],
         welcome: { threadId: null, dismissed: false },
       },
+      // Clone a repository: a moment of Git, then the folder it landed in, or Git's own reason.
+      commands: {
+        clone_repository: ({ repository }: { repository: string }) =>
+          new Promise((resolve, reject) =>
+            setTimeout(() => {
+              const name = repository
+                .replace(/\.git$/, '')
+                .split(/[/:]/)
+                .pop();
+              if (name === 'missing') reject(new Error("Repository 'missing' not found"));
+              else resolve(`/Users/you/Projects/${name}`);
+            }, 1500),
+          ),
+      },
     },
   ),
   connect: scene('Setup after the folder is chosen: the wizard goes on in the same frame.', {

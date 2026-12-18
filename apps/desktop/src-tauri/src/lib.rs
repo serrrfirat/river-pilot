@@ -19,6 +19,7 @@ mod app;
 pub mod browser;
 #[cfg(not(target_os = "macos"))]
 mod browser;
+mod clone_repo;
 mod compose;
 mod daemon;
 mod dev_server;

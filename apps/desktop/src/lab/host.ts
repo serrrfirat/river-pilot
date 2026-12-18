@@ -164,7 +164,7 @@ export function installHost(scene: Scene): LabReport {
         void emit('river-pilot-rows', moved);
         return null;
       }
-      if (command in scene.commands) return replay(scene.commands[command]);
+      if (command in scene.commands) return replay(scene.commands[command], args);
       return accepted.has(command) ? null : miss(command);
     },
     { shouldMockEvents: true },

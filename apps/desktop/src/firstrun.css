@@ -1139,3 +1139,85 @@
   width: 13px;
   height: 13px;
 }
+
+/* Cloning a remote repository, the other way to a working folder: a field that opens under
+   the folder's buttons, says where the clone will land as the URL is typed, and holds while
+   Git runs. */
+.first-run .working-folder .row {
+  flex-wrap: wrap;
+}
+.clone-repository {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+}
+.clone-repository > label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.clone-repository input {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.clone-repository-go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 96px;
+  justify-content: center;
+}
+.clone-repository p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* The toggle stays pressed while its field is open. */
+.working-folder button[aria-expanded='true'] {
+  background: var(--hover);
+}
+.clone-repository-path {
+  color: var(--text);
+  font-family: var(--mono);
+  overflow-wrap: anywhere;
+}
+.clone-repository button.link {
+  margin-left: 4px;
+  padding: 0 2px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.clone-repository button.link:hover:enabled {
+  color: var(--text);
+}
+.clone-repository .clone-repository-error {
+  color: var(--error);
+}
+.clone-repository-spinner {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: delivery-spin 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .clone-repository {
+    animation: clone-repository-in 200ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  }
+}
+@keyframes clone-repository-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clone-repository-spinner {
+    animation: none;
+  }
+}

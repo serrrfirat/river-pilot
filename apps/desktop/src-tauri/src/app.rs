@@ -1028,6 +1028,7 @@ where
             copy_image,
             save_file,
             crate::file_dialog::pick_path,
+            crate::clone_repo::clone_repository,
             open_config,
             attach_resumed,
             attach_badge,

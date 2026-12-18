@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { openFileDialog } from './fileDialog';
 import { act } from './api';
+import { CloneRepository } from './CloneRepository';
 
 export function WorkingFolder({
   current,
@@ -20,6 +21,9 @@ export function WorkingFolder({
   const [path, setPath] = useState(current);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [cloning, setCloning] = useState(false);
+  // While Git runs the field stays open: closing it would drop the clone's result.
+  const [cloneBusy, setCloneBusy] = useState(false);
   const saved = useRef(firstRun ? '' : current);
   const pending = useRef(false);
   const save = async (value = path) => {
@@ -57,7 +61,7 @@ export function WorkingFolder({
   const picker = (
     <button
       type="button"
-      disabled={saving || Boolean(attachedHost)}
+      disabled={saving || cloneBusy || Boolean(attachedHost)}
       title={
         attachedHost
           ? `Type a path on ${attachedHost}; this picker browses this computer`
@@ -79,6 +83,36 @@ export function WorkingFolder({
       {!firstRun ? 'Choose folder…' : chosen ? 'Choose another folder…' : 'Open a project folder…'}
     </button>
   );
+  // The other way to a working folder: a remote repository, cloned to this computer.
+  const cloneToggle = (
+    <button
+      type="button"
+      disabled={saving || cloneBusy}
+      aria-expanded={cloning}
+      aria-controls={cloning ? 'clone-repository' : undefined}
+      onPointerDown={(event) => event.preventDefault()}
+      onClick={() => {
+        setError('');
+        setCloning((open) => !open);
+      }}
+    >
+      {firstRun ? 'Clone a repository…' : 'Clone repository…'}
+    </button>
+  );
+  const clone = cloning && (
+    <div id="clone-repository">
+      <CloneRepository
+        close={() => setCloning(false)}
+        busy={setCloneBusy}
+        cloned={(folder) => {
+          setCloneBusy(false);
+          setCloning(false);
+          setPath(folder);
+          void save(folder);
+        }}
+      />
+    </div>
+  );
   return (
     <form
       className="working-folder"
@@ -99,8 +133,10 @@ export function WorkingFolder({
           )}
           <div className="row">
             {picker}
+            {cloneToggle}
             {after}
           </div>
+          {clone}
         </>
       ) : (
         <>
@@ -111,8 +147,10 @@ export function WorkingFolder({
           {field}
           <div className="row">
             {picker}
+            {cloneToggle}
             {saving && <span role="status">Saving…</span>}
           </div>
+          {clone}
         </>
       )}
       {error && <p role="alert">{error}</p>}
