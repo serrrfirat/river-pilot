@@ -3437,6 +3437,19 @@ impl Store {
                 ],
             )?;
         }
+        // Nor one from before files any.
+        for value in archive["artifactFiles"].as_array().into_iter().flatten() {
+            let id = required(value, "artifactId")?;
+            if !details["artifacts"]
+                .as_array()
+                .context("Archive owned records missing")?
+                .iter()
+                .any(|record| record["id"] == id)
+            {
+                bail!("Archive file of {id} has no owned artifacts record");
+            }
+            crate::artifact_files::restore_file(&tx, value)?;
+        }
         for entry in details["journal"]
             .as_array()
             .context("Archive journal missing")?
@@ -3828,6 +3841,7 @@ impl Store {
             "activity":rows(&self.conn,"SELECT json_object('at',at,'body',json(body)) FROM events WHERE thread_id=?1 AND json_extract(body,'$.kind') IN ('edit','command') ORDER BY seq",[id])?,
             "artifactRevisions":rows(&self.conn,"SELECT body FROM artifact_revisions WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1) ORDER BY id,revision",[id])?,
             "artifactComments":rows(&self.conn,"SELECT body FROM artifact_comments WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1) ORDER BY rowid",[id])?,
+            "artifactFiles":crate::artifact_files::archived_files(&self.conn, id)?,
             "artifactData":rows(&self.conn,"SELECT json_object('artifactId',id,'record',json(body)) FROM artifact_data WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1) ORDER BY id,collection,key",[id])?,
             "milestoneRevisions":rows(&self.conn,"SELECT body FROM milestone_revisions WHERE id IN (SELECT id FROM milestones WHERE thread_id=?1) ORDER BY id,revision",[id])?}),
         )
@@ -4990,6 +5004,7 @@ pub(crate) fn delete_thread_rows(conn: &rusqlite::Connection, id: &str) -> Resul
                 "DELETE FROM artifact_revisions WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
                 "DELETE FROM artifact_comments WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
                 "DELETE FROM artifact_data WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
+                "DELETE FROM artifact_files WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
                 "DELETE FROM milestone_revisions WHERE id IN (SELECT id FROM milestones WHERE thread_id=?1)",
                 "DELETE FROM artifacts WHERE thread_id=?1",
                 "DELETE FROM milestones WHERE thread_id=?1",

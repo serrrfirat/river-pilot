@@ -7,7 +7,9 @@
  * `read_data` and `write_data` keep the artifact's shared data: collections
  * of JSON records that the page reads and writes as the user uses it, and
  * that agents read and edit with tools of the same names
- * (`crates/core/src/artifact_data.rs`).
+ * (`crates/core/src/artifact_data.rs`). `list_files`, `read_file` and
+ * `write_file` keep the files the user picks in the page, which agents read
+ * with `read_artifact_file` (`crates/core/src/artifact_files.rs`).
  */
 
 import { workflow } from './api';
@@ -24,7 +26,13 @@ const COLLECTION = {
   description: 'The collection, such as "votes" or "rows": letters, digits, "-", "_" and ".".',
 };
 
-export const DATA_TOOLS: readonly PageTool[] = [
+const FILE_NAME = {
+  type: 'string',
+  description: 'The file’s name, without "/" or "\\".',
+};
+
+/** The tools of an artifact's page. */
+export const ARTIFACT_TOOLS: readonly PageTool[] = [
   {
     name: 'read_data',
     description:
@@ -57,11 +65,46 @@ export const DATA_TOOLS: readonly PageTool[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'list_files',
+    description:
+      'List the files this artifact keeps, such as ones the user picked in the page: name, mimeType, bytes and sha256 of each.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'read_file',
+    description:
+      'Read one file this artifact keeps: its name, mimeType and bytes as base64 in data.',
+    inputSchema: {
+      type: 'object',
+      properties: { name: FILE_NAME },
+      required: ['name'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'write_file',
+    description:
+      'Keep a file with this artifact, such as one the user picked in an <input type="file">, or replace one: its bytes as base64 in data, at most 10 MiB (50 MiB and 200 files per artifact). data null deletes it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: FILE_NAME,
+        mimeType: { type: 'string' },
+        data: { type: ['string', 'null'], description: 'The bytes as base64; null deletes.' },
+      },
+      required: ['name', 'data'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 const OPERATIONS: Record<string, string> = {
   read_data: 'artifact_data',
   write_data: 'write_artifact_data',
+  list_files: 'artifact_files',
+  read_file: 'artifact_files',
+  write_file: 'write_artifact_file',
 };
 
 /** Calls a page may have on their way at once; past that, the next is refused. */
@@ -108,7 +151,12 @@ export async function callPageTool(
   args: Record<string, unknown>,
 ): Promise<ToolResult> {
   try {
-    const result = await workflow<unknown>(threadId, OPERATIONS[name], { ...args, id: artifactId });
+    // Listing is reading with no name: a page cannot list by naming one.
+    const input = name === 'list_files' ? {} : args;
+    const result = await workflow<unknown>(threadId, OPERATIONS[name], {
+      ...input,
+      id: artifactId,
+    });
     const structured = ownKeys(result) ? result : { result };
     return {
       content: [{ type: 'text', text: JSON.stringify(structured) }],

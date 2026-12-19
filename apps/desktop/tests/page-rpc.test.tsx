@@ -11,6 +11,8 @@ import { briefPagePath } from '../src/pageBridge';
 import { clearPageGrants, decidePage, GESTURE_REPORT_WAIT_MS } from '../src/pageBridge';
 import { deliverPagePreview } from '../src/pagePreview';
 import {
+  downloadName,
+  downloadsFromRpc,
   initializeResult,
   isRpcNonce,
   linkFromRpc,
@@ -43,6 +45,8 @@ vi.mock('../src/report', async (original) => ({
 type Submission = { id: string; threadId: string; prompt: string; page?: PageReply };
 
 let opened = 0;
+/** What each save dialog answers, in turn: a path, or null when cancelled. */
+let saveAnswers: (string | null)[] = [];
 let container: HTMLDivElement;
 let toolbar: HTMLDivElement;
 let root: Root;
@@ -58,8 +62,10 @@ beforeEach(() => {
         sha256: 'a'.repeat(64),
       };
     }
+    if (command === 'save_file') return saveAnswers.shift() ?? null;
     return undefined;
   });
+  saveAnswers = [];
   submit.mockReset();
   submit.mockResolvedValue(undefined);
   vi.mocked(workflow).mockReset();
@@ -154,7 +160,7 @@ it('answers the MCP Apps handshake and ping, with replies off too, and nothing e
   expect(result.protocolVersion).toBe(MCP_APPS_PROTOCOL);
   expect(result.hostInfo.name).toBe('River Pilot');
   // With replies off, the page is told it cannot message the thread or open links.
-  expect(result.hostCapabilities).toEqual({ logging: {} });
+  expect(result.hostCapabilities).toEqual({ logging: {}, downloadFile: {} });
   expect(result.hostContext).toMatchObject({
     theme: 'light',
     displayMode: 'inline',
@@ -192,6 +198,7 @@ it('offers messages and links once replies are on', async () => {
   });
   expect((answer(heard, 1)!.result as { hostCapabilities: object }).hostCapabilities).toEqual({
     logging: {},
+    downloadFile: {},
     message: { text: {} },
     openLinks: {},
   });
@@ -321,6 +328,7 @@ it('lets an artifact’s page read and write its shared data as tools, and only 
     if (operation === 'write_artifact_data')
       return { collection: asked.collection, key: asked.key, value: asked.value, revision: 1 };
     if (operation === 'artifact_data') throw new Error('Artifact not found in this thread');
+    if (operation === 'write_artifact_file' || operation === 'artifact_files') return {};
     throw new Error(`unexpected ${operation}`);
   });
   const { frame, heard } = await mount({ brief: 'poll-1' });
@@ -333,7 +341,7 @@ it('lets an artifact’s page read and write its shared data as tools, and only 
   await request(frame, 2, 'tools/list');
   expect(
     (answer(heard, 2)?.result as { tools: { name: string }[] }).tools.map(({ name }) => name),
-  ).toEqual(['read_data', 'write_data']);
+  ).toEqual(['read_data', 'write_data', 'list_files', 'read_file', 'write_file']);
 
   // No gesture needed: the page keeps its data as it keeps its localStorage.
   await request(frame, 3, 'tools/call', {
@@ -358,6 +366,20 @@ it('lets an artifact’s page read and write its shared data as tools, and only 
     content: [{ type: 'text', text: 'Artifact not found in this thread' }],
     isError: true,
   });
+  // A file the user picked in the page is kept with the artifact.
+  await request(frame, 6, 'tools/call', {
+    name: 'write_file',
+    arguments: { name: 'sales.csv', mimeType: 'text/csv', data: btoa('month,sales') },
+  });
+  await request(frame, 7, 'tools/call', { name: 'list_files', arguments: { name: 'x' } });
+  await settle();
+  expect(workflow).toHaveBeenCalledWith('thread-1', 'write_artifact_file', {
+    id: 'poll-1',
+    name: 'sales.csv',
+    mimeType: 'text/csv',
+    data: btoa('month,sales'),
+  });
+  expect(workflow).toHaveBeenCalledWith('thread-1', 'artifact_files', { id: 'poll-1' });
   await request(frame, 5, 'tools/call', { name: 'run_shell', arguments: {} });
   expect(answer(heard, 5)?.error).toMatchObject({ code: -32602 });
 });
@@ -371,4 +393,69 @@ it('offers no tools to a workspace file’s page', async () => {
   expect(vi.mocked(workflow).mock.calls.map(([, operation]) => operation)).not.toContain(
     'artifact_data',
   );
+});
+
+it('saves a page’s files through the save dialog, only while the page is used', async () => {
+  const { frame, session, heard } = await mount({ pageReplies: false });
+  const csv = {
+    type: 'resource',
+    resource: {
+      uri: 'file:///exports/votes.csv',
+      mimeType: 'text/csv',
+      text: 'name,place\nana,Thai',
+    },
+  };
+  await request(frame, 1, 'ui/download-file', { contents: [csv] });
+  expect(answer(heard, 1)?.error).toMatchObject({ code: -32000 });
+
+  frame.focus();
+  await gesture(session);
+  saveAnswers = ['/Users/me/Downloads/votes.csv'];
+  await request(frame, 2, 'ui/download-file', { contents: [csv] });
+  await settle();
+  const saves = vi.mocked(invoke).mock.calls.filter(([command]) => command === 'save_file');
+  expect(saves).toHaveLength(1);
+  expect(new TextDecoder().decode(saves[0][1] as Uint8Array)).toBe('name,place\nana,Thai');
+  expect(answer(heard, 2)).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
+
+  // Cancelled: the page hears so, and after two cancels it may not ask again.
+  await request(frame, 3, 'ui/download-file', { contents: [csv] });
+  await settle();
+  expect(answer(heard, 3)?.result).toEqual({ isError: true });
+  await request(frame, 4, 'ui/download-file', { contents: [csv] });
+  await settle();
+  await request(frame, 5, 'ui/download-file', { contents: [csv] });
+  expect(answer(heard, 5)?.error).toMatchObject({
+    code: -32000,
+    message: 'The user cancelled this page’s saves',
+  });
+  expect(vi.mocked(invoke).mock.calls.filter(([command]) => command === 'save_file')).toHaveLength(
+    3,
+  );
+});
+
+it('reads the files a download offers, and names them safely', () => {
+  expect(
+    downloadsFromRpc({
+      contents: [
+        {
+          type: 'resource',
+          resource: { uri: 'chart.png', mimeType: 'image/png', blob: 'iVBORw==' },
+        },
+      ],
+    }),
+  ).toEqual([{ name: 'chart.png', bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) }]);
+  expect(downloadsFromRpc({ contents: [{ type: 'resource_link', uri: 'https://x/y.csv' }] })).toBe(
+    'River Pilot saves only files the page includes, not links to fetch',
+  );
+  expect(typeof downloadsFromRpc({ contents: [] })).toBe('string');
+  expect(
+    typeof downloadsFromRpc({
+      contents: [{ type: 'resource', resource: { uri: 'a', blob: '%%' } }],
+    }),
+  ).toBe('string');
+  expect(downloadName('file:///tmp/My%20Report.csv?x=1')).toBe('My Report.csv');
+  expect(downloadName('../../.ssh/id_rsa')).toBe('id_rsa');
+  expect(downloadName('ui://app/', 'application/json')).toBe('download.json');
+  expect(downloadName('a<b>:c|d?.txt')).toBe('a-b-c-d');
 });

@@ -134,5 +134,14 @@ per click, the rate limit), and every request gets a JSON-RPC answer:
   `call('tools/call', { name: 'write_data', arguments: { collection: 'votes', key: voter, value: { choice } } })`
   and `call('tools/call', { name: 'read_data', arguments: { collection: 'votes' } })`,
   whose `structuredContent.records` lists `{ collection, key, value, revision }`.
+- An artifact's page also keeps the files the user picks in it: read an
+  `<input type="file">` with `FileReader`, then
+  `call('tools/call', { name: 'write_file', arguments: { name, mimeType, data: base64 } })`;
+  `list_files` and `read_file` (`structuredContent.data` is base64) bring
+  them back on the next visit. You read text files with `read_artifact_file`.
+- Offer a file the page made with
+  `call('ui/download-file', { contents: [{ type: 'resource', resource: { uri: 'votes.csv', mimeType: 'text/csv', text } }] })`
+  (or base64 `blob` for bytes) in a click handler: River Pilot asks the user
+  where to save it. `{ isError: true }` means they cancelled.
 - `ping` and `notifications/message` (logging) work; methods River Pilot does
   not offer answer `-32601`.
