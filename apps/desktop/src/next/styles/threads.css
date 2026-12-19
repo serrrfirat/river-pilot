@@ -300,3 +300,152 @@
   margin-top: 6px;
   font-size: 13.5px;
 }
+
+/* The effort, set as Codex sets it: the level's name, the model under it, and a track whose
+   fill deepens toward the accent as the level rises. */
+.rp .eff-top {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  padding: 8px 40px 10px;
+}
+.rp .eff-now {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+}
+.rp .eff-word {
+  font-size: 19px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: color-mix(in oklab, var(--brand) calc(var(--at, 0) * 100%), var(--ink));
+}
+.rp .eff-model {
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 24px;
+  padding: 0 4px 0 8px;
+  border-radius: 7px;
+  font-size: 13px;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .eff-model:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .eff-reset {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+}
+.rp .eff-track {
+  position: relative;
+  height: 40px;
+  margin: 0 6px 8px;
+  border-radius: 999px;
+  background: var(--wash);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .eff-track:has(input:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+/* The thumb's centre sits 20px in from each end: the fill reaches just past it. */
+.rp .eff-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(40px + var(--at) * (100% - 40px));
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    color-mix(in oklab, var(--brand) 18%, transparent),
+    color-mix(in oklab, var(--brand) calc(30% + var(--at) * 70%), transparent)
+  );
+  transition: width 0.16s ease-out;
+}
+.rp .eff-stop {
+  position: absolute;
+  top: 50%;
+  left: calc(20px + var(--stop) * (100% - 40px));
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: var(--mute);
+  opacity: 0.45;
+}
+.rp .eff-stop.is-in {
+  background: var(--card);
+  opacity: 0.75;
+}
+.rp .eff-track input {
+  position: absolute;
+  inset: 0 4px;
+  width: calc(100% - 8px);
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.rp .eff-track input:focus-visible {
+  outline: none;
+}
+.rp .eff-track input::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+.rp .eff-track input::-webkit-slider-thumb {
+  appearance: none;
+  width: 32px;
+  height: 32px;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.28),
+    0 0 0 1px rgb(0 0 0 / 0.06);
+  transition: transform 0.12s ease-out;
+}
+.rp .eff-track input:active::-webkit-slider-thumb {
+  transform: scale(1.06);
+}
+.rp .eff-track input::-moz-range-track {
+  background: transparent;
+}
+.rp .eff-track input::-moz-range-thumb {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow:
+    0 1px 3px rgb(0 0 0 / 0.28),
+    0 0 0 1px rgb(0 0 0 / 0.06);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .eff-fill,
+  .rp .eff-track input::-webkit-slider-thumb {
+    transition: none;
+  }
+}
+.rp .mdl-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 2px;
+}
+.rp .mdl-head .sq-btn {
+  background: none;
+}
+.rp .mdl-head .sq-btn:hover {
+  background: var(--wash);
+}

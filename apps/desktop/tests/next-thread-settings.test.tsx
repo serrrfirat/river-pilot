@@ -107,6 +107,13 @@ const byText = (selector: string, text: string | RegExp) =>
   );
 const openMenu = () => click(document.querySelector('[aria-label="More for this thread"]'));
 const settle = () => react(async () => {});
+/** Moves a range input as a drag or an arrow key does. */
+const slide = (input: HTMLInputElement, value: number) =>
+  react(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    set.call(input, String(value));
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 
 it('turns Acts for me on at once, and sends it', async () => {
   render(<Menu />);
@@ -210,10 +217,13 @@ it('chooses the model, its effort and its context window, by Send', async () => 
   const done = vi.fn();
   const Chooser = () => <ModelMenu thread={appStore.get().threads[0]} onDone={done} />;
   render(<Chooser />);
-  // A thread from before references named their provider is still found in the list.
-  const current = document.querySelector('[role="radio"][aria-checked="true"]');
-  expect(current?.textContent).toContain('gpt-5.5');
-  click(byText('[aria-label="Effort"] button', 'Extra high'));
+  // It opens on the effort: its name, the model under it, and a slider.
+  expect(document.querySelector('.eff-word')?.textContent).toBe('High');
+  expect(document.querySelector('.eff-model')?.textContent).toContain('gpt-5.5');
+  const slider = document.querySelector<HTMLInputElement>('input[aria-label="Effort"]')!;
+  expect(slider.getAttribute('aria-valuetext')).toBe('High');
+  expect(document.querySelector('.eff-reset')).toBeNull();
+  slide(slider, 3);
   expect(act).toHaveBeenLastCalledWith({
     action: 'set_model',
     id: 'review',
@@ -223,17 +233,27 @@ it('chooses the model, its effort and its context window, by Send', async () => 
   });
   expect(shown().effort).toBe('xhigh');
   render(<Chooser />);
+  expect(document.querySelector('.eff-word')?.textContent).toBe('Extra high');
+  // Off the usual effort, a button takes it back.
+  click(document.querySelector('.eff-reset'));
+  expect(act).toHaveBeenLastCalledWith(expect.objectContaining({ effort: 'high' }));
+  render(<Chooser />);
   click(byText('[aria-label="Context window"] button', '1M'));
   expect(act).toHaveBeenLastCalledWith(
     expect.objectContaining({ action: 'set_model', contextWindow: 1_000_000 }),
   );
-  expect(done).not.toHaveBeenCalled();
-  // Another model keeps an effort it takes, and closes the chooser.
-  render(<Chooser />);
+  // The model opens the list. A thread from before references named their
+  // provider is still found in it.
+  click(document.querySelector('.eff-model'));
+  const current = document.querySelector('[role="radio"][aria-checked="true"]');
+  expect(current?.textContent).toContain('gpt-5.5');
+  // Another model keeps an effort it takes, and comes back to the slider.
   click(byText('.mdl-list [role="radio"]', 'claude-opus-5-5'));
   expect(act).toHaveBeenLastCalledWith(
     expect.objectContaining({ model: 'anthropic/claude-opus-5-5', effort: 'high' }),
   );
-  expect(done).toHaveBeenCalled();
+  expect(document.querySelector('.mdl-list')).toBeNull();
+  expect(document.querySelector('input[aria-label="Effort"]')).not.toBeNull();
+  expect(done).not.toHaveBeenCalled();
   await settle();
 });

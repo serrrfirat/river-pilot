@@ -1,4 +1,11 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { fileHost, useHostDirectory } from '../../hosts';
 import { useModelCatalog } from '../../model-catalog';
 import { modelEffort, modelEfforts, modelParts, threadContextWindow } from '../../models';
@@ -90,8 +97,10 @@ const FIND_FROM = 8;
 
 /**
  * Chooses a model, its effort and its context window, from the models of the
- * computer `host` names (this one when absent). Each choice is made at once;
- * picking a model keeps the effort and window where the new model takes them.
+ * computer `host` names (this one when absent). It opens on the effort, a
+ * slider under the level's name and the model, as Codex's does; the model
+ * opens the list to pick another, which comes back to the slider. Each choice
+ * is made at once; another model keeps the effort and window where it takes them.
  */
 export function ModelChooser({
   label,
@@ -103,9 +112,161 @@ export function ModelChooser({
   label: string;
   host: string | undefined;
   value: ModelChoice;
-  /** `done`: a model was picked, so the chooser can close. */
+  /** `done`: the choice is complete, so the chooser can close. */
   onChoose(choice: ModelChoice, done: boolean): void;
   footer?: ReactNode;
+}) {
+  const config = useApp((state) => state.config);
+  const catalog = useModelCatalog(config, host);
+  const list = 'list' in catalog ? catalog.list : undefined;
+  // With no model yet there is no effort to set: the list comes first.
+  const [view, setView] = useState<'effort' | 'models'>(value.model ? 'effort' : 'models');
+  const efforts = modelEfforts(value.model, host);
+  const effort = modelEffort(value.model, value.effort, host);
+  const usual = modelEffort(value.model, config.defaultEffort, host);
+  const windows = useWindowChoices(config, value.model, host);
+  const name = (value.model && modelParts(list, value.model).name) || 'No model';
+  if (view === 'models')
+    return (
+      <ModelList
+        label={label}
+        host={host}
+        value={value}
+        back={value.model ? () => setView('effort') : undefined}
+        onPick={(choice) => {
+          onChoose(choice, false);
+          setView('effort');
+        }}
+      />
+    );
+  return (
+    <div className="menu-pop mdl-pop" role="dialog" aria-label={label}>
+      <div className="eff-top">
+        <div className="eff-now">
+          <b
+            className="eff-word"
+            style={
+              {
+                '--at': efforts.length > 1 ? efforts.indexOf(effort) / (efforts.length - 1) : 0,
+              } as CSSProperties
+            }
+          >
+            {efforts.length ? effortWord(effort) : name}
+          </b>
+          <button
+            className="eff-model"
+            type="button"
+            aria-label={`${name}. Choose another model`}
+            onClick={() => setView('models')}
+          >
+            {efforts.length ? name : 'Choose another model'}
+            <Icon name="right" size={13} stroke={2} />
+          </button>
+        </div>
+        {efforts.length > 1 && effort !== usual && (
+          <button
+            className="sq-btn sm eff-reset"
+            type="button"
+            aria-label={`Back to ${effortWord(usual)}, the usual effort`}
+            title={`Back to ${effortWord(usual)}`}
+            onClick={() => onChoose({ ...value, effort: usual }, false)}
+          >
+            <Icon name="undo" size={14} />
+          </button>
+        )}
+      </div>
+      {efforts.length > 1 ? (
+        <EffortSlider
+          efforts={efforts}
+          effort={effort}
+          onChange={(next) => onChoose({ ...value, effort: next }, false)}
+        />
+      ) : (
+        <p className="mp-empty">This model has no effort to set.</p>
+      )}
+      {windows.length > 1 && (
+        <>
+          <div className="mp-h">Context window</div>
+          <div className="seg eff" role="radiogroup" aria-label="Context window">
+            {windows.map((tokens, index) => {
+              const on = (value.contextWindow ?? windows[0]) === tokens;
+              return (
+                <button
+                  key={tokens}
+                  className={on ? 'is-on' : ''}
+                  role="radio"
+                  aria-checked={on}
+                  type="button"
+                  title={index === 0 ? 'The model’s own default' : undefined}
+                  onClick={() =>
+                    onChoose({ ...value, contextWindow: index === 0 ? null : tokens }, false)
+                  }
+                >
+                  {windowLabel(tokens)}
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
+      {footer && <p className="mp-f">{footer}</p>}
+    </div>
+  );
+}
+
+/**
+ * The effort as a track: a native range, so arrows, Home and End move it a level, with the
+ * level's fill behind the thumb. Each stop is a level the model takes.
+ */
+function EffortSlider({
+  efforts,
+  effort,
+  onChange,
+}: {
+  efforts: readonly string[];
+  effort: string;
+  onChange(effort: string): void;
+}) {
+  const index = Math.max(0, efforts.indexOf(effort));
+  const at = index / (efforts.length - 1);
+  return (
+    <div className="eff-track" style={{ '--at': at } as CSSProperties}>
+      <i className="eff-fill" aria-hidden="true" />
+      {efforts.map((each, stop) => (
+        <i
+          key={each}
+          className={`eff-stop${stop <= index ? ' is-in' : ''}`}
+          style={{ '--stop': stop / (efforts.length - 1) } as CSSProperties}
+          aria-hidden="true"
+        />
+      ))}
+      <input
+        type="range"
+        min={0}
+        max={efforts.length - 1}
+        step={1}
+        value={index}
+        aria-label="Effort"
+        aria-valuetext={effortWord(effort)}
+        onChange={(event) => onChange(efforts[Number(event.target.value)] ?? effort)}
+      />
+    </div>
+  );
+}
+
+/** The models to pick from, under their providers when more than one lists any. */
+function ModelList({
+  label,
+  host,
+  value,
+  back,
+  onPick,
+}: {
+  label: string;
+  host: string | undefined;
+  value: ModelChoice;
+  back?: () => void;
+  onPick(choice: ModelChoice): void;
 }) {
   const config = useApp((state) => state.config);
   const catalog = useModelCatalog(config, host);
@@ -124,7 +285,6 @@ export function ModelChooser({
         : models,
     [models, list, text],
   );
-  // Under their providers' names when more than one provider lists models.
   const groups = useMemo(() => {
     const byProvider = new Map<string, typeof shown>();
     for (const model of shown) {
@@ -139,9 +299,6 @@ export function ModelChooser({
     (value.model.includes('/')
       ? undefined
       : models.find((model) => model.model === value.model)?.id);
-  const efforts = modelEfforts(value.model, host);
-  const effort = modelEffort(value.model, value.effort, host);
-  const windows = useWindowChoices(config, value.model, host);
   const pick = (model: string) => {
     const contextWindow = retainedWindow(
       config,
@@ -150,7 +307,7 @@ export function ModelChooser({
       list,
       value.contextWindow,
     );
-    onChoose({ model, effort: modelEffort(model, value.effort, host), contextWindow }, true);
+    onPick({ model, effort: modelEffort(model, value.effort, host), contextWindow });
   };
   const onFindKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter' && shown[0]) {
@@ -171,7 +328,19 @@ export function ModelChooser({
   };
   return (
     <div className="menu-pop mdl-pop" role="dialog" aria-label={label}>
-      <div className="mp-h">{label}</div>
+      <div className="mdl-head">
+        {back && (
+          <button
+            className="sq-btn sm"
+            type="button"
+            aria-label="Back to the effort"
+            onClick={back}
+          >
+            <Icon name="left" size={14} stroke={2} />
+          </button>
+        )}
+        <span className="mp-h">{label}</span>
+      </div>
       {models.length > FIND_FROM && (
         <label className="mdl-q">
           <Icon name="search" size={14} />
@@ -221,61 +390,19 @@ export function ModelChooser({
               })}
             </div>
           ))
+        ) : text ? (
+          <p className="mp-empty">No model matches “{query.trim()}”.</p>
+        ) : 'refreshing' in catalog && catalog.refreshing ? (
+          <p className="mp-empty">Loading models…</p>
         ) : (
           <p className="mp-empty">
-            {text
-              ? `No model matches “${query.trim()}”.`
-              : 'refreshing' in catalog && catalog.refreshing
-                ? 'Loading models…'
-                : 'No models yet. Add a provider in Settings.'}
+            No models yet.{' '}
+            <button className="link" type="button" onClick={() => openSettings('models')}>
+              Add a provider
+            </button>
           </p>
         )}
       </div>
-      {efforts.length > 0 && (
-        <>
-          <div className="mp-h">Effort</div>
-          <div className="seg eff" role="radiogroup" aria-label="Effort">
-            {efforts.map((each) => (
-              <button
-                key={each}
-                className={each === effort ? 'is-on' : ''}
-                role="radio"
-                aria-checked={each === effort}
-                type="button"
-                onClick={() => onChoose({ ...value, effort: each }, false)}
-              >
-                {effortWord(each)}
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-      {windows.length > 1 && (
-        <>
-          <div className="mp-h">Context window</div>
-          <div className="seg eff" role="radiogroup" aria-label="Context window">
-            {windows.map((tokens, index) => {
-              const on = (value.contextWindow ?? windows[0]) === tokens;
-              return (
-                <button
-                  key={tokens}
-                  className={on ? 'is-on' : ''}
-                  role="radio"
-                  aria-checked={on}
-                  type="button"
-                  title={index === 0 ? 'The model’s own default' : undefined}
-                  onClick={() =>
-                    onChoose({ ...value, contextWindow: index === 0 ? null : tokens }, false)
-                  }
-                >
-                  {windowLabel(tokens)}
-                </button>
-              );
-            })}
-          </div>
-        </>
-      )}
-      {footer && <p className="mp-f">{footer}</p>}
     </div>
   );
 }
