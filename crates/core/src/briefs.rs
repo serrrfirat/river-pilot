@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use futures_util::{
     future::join_all,
     stream::{self, StreamExt},
@@ -74,7 +74,8 @@ pub fn is_html_brief(text: &str) -> bool {
     false
 }
 
-const MAX_BRIEF_BYTES: usize = 2 * 1024 * 1024;
+/// The most an artifact's body may hold.
+pub(crate) const MAX_BRIEF_BYTES: usize = 2 * 1024 * 1024;
 
 /// Splits a brief body into `(markdown_text, optional_html)`, rejecting
 /// oversized bodies before running the HTML-to-Markdown converter.
@@ -1430,8 +1431,10 @@ pub struct CreateBrief {
     pub title: String,
     /// One sentence the Briefs list shows under the title.
     pub summary: String,
-    /// The brief's body (Markdown, or self-contained HTML when Rich HTML briefs are enabled).
-    pub text: String,
+    /// The brief's body (Markdown, or self-contained HTML when Rich HTML briefs are enabled). Omit it when you pass path.
+    pub text: Option<String>,
+    /// An HTML page in your workspace to publish instead of text: River Pilot bundles in the stylesheets, scripts, images and fonts it links from its own folder. For a page too large to write in one call; keep it as files, edit them with your file tools, and publish again with update_brief and the same path.
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -1448,13 +1451,16 @@ pub struct BriefEdit {
 #[derive(Deserialize, JsonSchema)]
 pub struct UpdateBrief {
     pub id: String,
-    pub revision: u64,
+    /// The revision you read. Required, unless you pass path: the files are then what is published.
+    pub revision: Option<u64>,
     pub title: Option<String>,
     pub summary: Option<String>,
     /// Replaces the whole brief body. Cannot be combined with edits.
     pub text: Option<String>,
     /// Ordered exact string replacements applied atomically to the brief body. Cannot be combined with text.
     pub edits: Option<Vec<BriefEdit>>,
+    /// The HTML page in your workspace to publish again, with the files it links bundled in (see create_brief). Cannot be combined with text or edits.
+    pub path: Option<String>,
 }
 
 /// Applies `edits` in order to `source`, returning the updated body and the
@@ -1654,13 +1660,21 @@ fn parse_update_brief(input: Value) -> Result<ParsedUpdateBrief> {
     #[derive(Deserialize)]
     struct RawUpdateBrief {
         id: String,
-        revision: u64,
+        revision: Option<u64>,
         title: Option<String>,
         summary: Option<String>,
         text: Option<String>,
         edits: Option<Vec<Value>>,
+        path: Option<Value>,
     }
     let raw: RawUpdateBrief = serde_json::from_value(input).context("Invalid brief update")?;
+    ensure!(
+        raw.path.is_none_or(|path| path.is_null()),
+        "path names a page on the agent's own computer; only its agent can publish it"
+    );
+    let revision = raw
+        .revision
+        .context("Pass the revision you read (read_brief without an id lists them)")?;
     let body = match (raw.text, raw.edits) {
         (Some(_), Some(_)) => {
             bail!(
@@ -1689,7 +1703,7 @@ fn parse_update_brief(input: Value) -> Result<ParsedUpdateBrief> {
     };
     Ok(ParsedUpdateBrief {
         id: raw.id,
-        revision: raw.revision,
+        revision,
         title: raw.title,
         summary: raw.summary,
         body,
@@ -1846,7 +1860,14 @@ fn brief_state_summary(id: &str, thread_id: &str, brief: &Value) -> Value {
 impl Store {
     pub fn create_brief(&mut self, owner: &str, input: Value) -> Result<Value> {
         let input: CreateBrief = serde_json::from_value(input).context("Invalid brief")?;
-        let (text, html) = split_brief_body(&input.text, &input.title, &input.summary)?;
+        ensure!(
+            input.path.is_none(),
+            "path names a page on the agent's own computer; only its agent can publish it"
+        );
+        let raw = input
+            .text
+            .context("Pass the brief's text, or path to an HTML page in your workspace")?;
+        let (text, html) = split_brief_body(&raw, &input.title, &input.summary)?;
         let mut body = json!({
             "kind": "brief", "revision": 0, "title": input.title,
             "summary": input.summary, "text": text,

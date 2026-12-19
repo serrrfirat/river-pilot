@@ -124,6 +124,20 @@ self-contained HTML document instead of Markdown:
   targeted replacements in `edits` (or the full updated HTML in `text` for a
   complete rewrite).
 
+### Big pages: build them from files
+
+A page too large to write in one call, such as an app prototype, a design
+board or a multi-screen tool, is easier to keep as files: write `index.html`
+with its stylesheets, scripts, images and fonts in the same folder (link them
+by relative address), edit them with your file tools, and publish with
+`create_brief` `path` (the page, or its folder) instead of `text`. After each
+round of changes, publish again with `update_brief` and the same `path`; you
+need not read the brief back for its revision. River Pilot bundles everything
+the page links into one page; `fromFiles` in the answer lists what it read and
+any network addresses, which load nothing. Keep fonts and libraries as local
+files, use classic scripts (or build modules into one script first), and stay
+under 2 MiB in all.
+
 ### Interactive state and inline decision cards
 
 - **Persistent view state (`window.localStorage`)**: Preserve client-side UI
