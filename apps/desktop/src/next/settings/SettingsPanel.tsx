@@ -11,6 +11,7 @@ import { closeSettings, openSettings, type SettingsPage } from '../data/route';
 import { useApp } from '../data/store';
 import { effortWord } from '../ui/models';
 import { shortPath } from '../ui/path';
+import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
@@ -265,6 +266,15 @@ function General() {
             label="Clean up after a merge"
             onChange={(merged) => save({ worktreeCleanup: { merged } })}
           />
+        </Row>
+        <Row
+          id="import"
+          title="Sessions from Claude Code and Codex"
+          about="Bring them over as threads, each in the project it ran in, with its whole history."
+        >
+          <button className="btn sm ring" type="button" onClick={openImport}>
+            Bring over…
+          </button>
         </Row>
       </Group>
       <Group title="Notifications">

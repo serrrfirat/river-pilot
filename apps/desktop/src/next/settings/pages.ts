@@ -34,6 +34,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['general', 'Projects', 'worktrees', 'Worktrees', 'task copy branch location'],
     ['general', 'Projects', 'prefix', 'Branch prefix', 'branch name'],
     ['general', 'Projects', 'cleanup', 'Clean up after a merge', 'worktree remove delete'],
+    [
+      'general',
+      'Projects',
+      'import',
+      'Sessions from Claude Code and Codex',
+      'import bring over sessions history claude code codex',
+    ],
     ['general', 'Notifications', 'nDone', 'When a thread finishes', 'notify alert done idle'],
     ['general', 'Notifications', 'nWait', 'When something needs you', 'notify alert input waiting'],
     ['general', 'Notifications', 'nFail', 'When a turn fails', 'notify alert error'],

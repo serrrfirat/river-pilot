@@ -15,6 +15,7 @@ import { useApp } from '../data/store';
 import { ChiefAvatar } from '../ui/brand';
 import { Head, StatePill, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
+import { openImport } from './ImportSheet';
 import { modelLabel } from '../ui/models';
 
 /**
@@ -175,6 +176,13 @@ function Hello({ hasModel }: { hasModel: boolean }) {
           Start a thread yourself
         </button>
       </div>
+      <p className="hello-also">
+        <Icon name="history" size={15} />
+        Worked in Claude Code or Codex on this computer?{' '}
+        <button className="link" type="button" onClick={openImport}>
+          Bring those sessions over
+        </button>
+      </p>
     </div>
   );
 }

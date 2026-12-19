@@ -1,0 +1,405 @@
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from 'react';
+import { workflow } from '../../api';
+import { byProject } from '../../ImportRecent';
+import { errorText, reportUnscoped } from '../../report';
+import type { ImportCandidate } from '../../types';
+import type { Project } from '../data/model';
+import { go } from '../data/route';
+import { useApp } from '../data/store';
+import { Icon } from '../ui/icons';
+import { shortPath } from '../ui/path';
+import { Sheet } from '../ui/Sheet';
+import { whenOf } from '../ui/time';
+
+/** Sessions listed, and chosen, before "Show all". */
+const FIRST = 12;
+
+const TOOLS: Record<ImportCandidate['source'], string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  cursor: 'Cursor',
+};
+
+type Progress = 'bringing' | 'brought' | 'failed';
+
+let shown = false;
+const listeners = new Set<() => void>();
+const set = (next: boolean) => {
+  shown = next;
+  listeners.forEach((listener) => listener());
+};
+
+/** Opens Bring your sessions over the screen: from ⌘K, the Chief's first screen, or Settings. */
+export const openImport = () => set(true);
+
+/** Where App keeps the sheet: open once `openImport` asks, until it closes. */
+export function ImportHost({ projects }: { projects: readonly Project[] }) {
+  const open = useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    () => shown,
+  );
+  return open ? <ImportSheet projects={projects} close={() => set(false)} /> : null;
+}
+
+const folderOf = (cwd: string | null) => cwd?.split('/').filter(Boolean).pop() ?? '';
+
+/**
+ * Claude Code and Codex sessions on this computer, grouped by the project
+ * each ran in, to bring over as threads: each keeps its whole history, in
+ * the folder it ran in, in a project named as that tool named it. The newest
+ * start chosen; a tick per project and per session changes that.
+ */
+export function ImportSheet({ projects, close }: { projects: readonly Project[]; close(): void }) {
+  const home = useApp((state) => state.home);
+  const [found, setFound] = useState<ImportCandidate[]>();
+  const [unread, setUnread] = useState(false);
+  const [all, setAll] = useState(false);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [progress, setProgress] = useState<Record<string, Progress>>({});
+  const [run, setRun] = useState<{ total: number; through: number }>();
+  const [over, setOver] = useState<ImportCandidate[]>();
+  // One thread id a session, kept across tries: the daemon answers a repeat
+  // with the thread the first made, so a lost answer never brings one twice.
+  const threadIds = useRef(new Map<string, string>());
+
+  // Each try reads the list again; the first as the sheet opens.
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void workflow<ImportCandidate[]>('', 'import_candidates', {}).then(
+      (list) => {
+        if (!active) return;
+        const sessions = list.filter((each) => each.source !== 'cursor');
+        setFound(sessions);
+        setChosen(
+          new Set(
+            sessions
+              .slice(0, FIRST)
+              .filter((each) => !each.imported)
+              .map((each) => each.path),
+          ),
+        );
+      },
+      (error: unknown) => {
+        if (!active) return;
+        // A daemon from before this listing refuses it without a folder:
+        // there is only nothing to offer. Anything else is worth a look.
+        if (errorText(error).includes('cwd must be a nonempty string')) setFound([]);
+        else {
+          reportUnscoped(error);
+          setUnread(true);
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [attempt]);
+  const readAgain = () => {
+    setUnread(false);
+    setAttempt((count) => count + 1);
+  };
+
+  const busy = !!run;
+  const done = (each: ImportCandidate) => each.imported || progress[each.path] === 'brought';
+  const list = found ? (all ? found : found.slice(0, FIRST)) : [];
+  const groups = byProject(list);
+  const ordered = groups.flatMap((group) => group.sessions);
+  const picked = ordered.filter((each) => chosen.has(each.path) && !done(each));
+  const failed = ordered.some((each) => progress[each.path] === 'failed');
+
+  const choose = (paths: readonly string[], on: boolean) =>
+    setChosen((current) => {
+      const next = new Set(current);
+      for (const path of paths)
+        if (on) next.add(path);
+        else next.delete(path);
+      return next;
+    });
+
+  async function bring(candidate: ImportCandidate) {
+    setProgress((current) => ({ ...current, [candidate.path]: 'bringing' }));
+    const id = threadIds.current.get(candidate.path) ?? crypto.randomUUID();
+    threadIds.current.set(candidate.path, id);
+    try {
+      await workflow(id, 'import', {
+        source: candidate.source,
+        path: candidate.path,
+        cwd: candidate.cwd,
+        title: candidate.title,
+        humanCreated: true,
+        ...(candidate.project ? { warp: candidate.project } : {}),
+        ...(candidate.parent ? { parent: candidate.parent } : {}),
+      });
+      setProgress((current) => ({ ...current, [candidate.path]: 'brought' }));
+      return true;
+    } catch (error) {
+      setProgress((current) => ({ ...current, [candidate.path]: 'failed' }));
+      reportUnscoped(error);
+      return false;
+    }
+  }
+
+  async function bringAll() {
+    const going = picked;
+    setRun({ total: going.length, through: 0 });
+    let ok = true;
+    for (const [index, candidate] of going.entries()) {
+      if (!(await bring(candidate))) ok = false;
+      setRun({ total: going.length, through: index + 1 });
+    }
+    setRun(undefined);
+    // A failure stays in the list to try again; otherwise say where they went.
+    if (ok) setOver(going);
+  }
+
+  if (over) return <Brought sessions={over} projects={projects} close={close} />;
+
+  const count = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`;
+  const where = (candidate: ImportCandidate) => {
+    switch (progress[candidate.path]) {
+      case 'bringing':
+        return 'Bringing over…';
+      case 'brought':
+        return 'Brought over';
+      case 'failed':
+        return 'Couldn’t bring it over';
+    }
+    if (candidate.imported) return 'Already here';
+    // The project names the folder above; a worktree or subfolder says where in it.
+    const folder = folderOf(candidate.cwd);
+    const inside = folder && folder !== candidate.project ? `${folder} · ` : '';
+    return `${TOOLS[candidate.source]} · ${inside}${whenOf(candidate.modified)}`;
+  };
+
+  return (
+    <Sheet
+      className="imp"
+      title="Bring your sessions"
+      about="From Claude Code and Codex on this computer, grouped by the project they ran in. Each comes over as a thread in that project, with its whole history."
+      close={busy ? undefined : close}
+    >
+      {!found ? (
+        unread ? (
+          <div className="imp-none" role="alert">
+            <p>Couldn’t look through Claude Code and Codex just now.</p>
+            <button className="btn sm ring" type="button" onClick={readAgain}>
+              Try again
+            </button>
+          </div>
+        ) : (
+          <div className="imp-list" role="status" aria-label="Looking for sessions">
+            <p className="imp-wait">
+              <span className="spin sm" aria-hidden="true" />
+              Looking through Claude Code and Codex…
+            </p>
+            {[0, 1, 2].map((row) => (
+              <div className="imp-sk" key={row} aria-hidden="true">
+                <i />
+                <i />
+              </div>
+            ))}
+          </div>
+        )
+      ) : !found.length ? (
+        <div className="imp-none" role="status">
+          <p>No Claude Code or Codex sessions on this computer.</p>
+        </div>
+      ) : (
+        <div className="imp-list">
+          {groups.map((group) => {
+            const label = group.name ?? 'Not in a project';
+            const pending = group.sessions.filter((each) => !done(each));
+            const on = pending.filter((each) => chosen.has(each.path)).length;
+            const whole = pending.length > 0 && on === pending.length;
+            const part = on > 0 && !whole;
+            // The repository's own folder, where a session ran in it rather than a worktree.
+            const root = group.name
+              ? group.sessions.find((each) => folderOf(each.cwd) === group.name)?.cwd
+              : null;
+            return (
+              <div className="imp-g" key={group.name ?? ''} role="group" aria-label={label}>
+                <button
+                  className="imp-h"
+                  type="button"
+                  role="checkbox"
+                  aria-checked={part ? 'mixed' : whole}
+                  aria-label={`Every session in ${label}`}
+                  disabled={busy || !pending.length}
+                  onClick={() =>
+                    choose(
+                      pending.map((each) => each.path),
+                      !whole,
+                    )
+                  }
+                >
+                  <Box on={whole} part={part} ghost={!pending.length} />
+                  <b>{label}</b>
+                  {root && <small className="mono">{shortPath(root, home)}</small>}
+                  <small className="imp-n">
+                    {pending.length ? `${on} of ${pending.length}` : 'All here'}
+                  </small>
+                </button>
+                {group.sessions.map((candidate) => {
+                  const here = done(candidate);
+                  const state = progress[candidate.path];
+                  const on = here || chosen.has(candidate.path);
+                  const depth = group.depths.get(candidate.path);
+                  return (
+                    <button
+                      key={candidate.path}
+                      className="imp-r"
+                      type="button"
+                      role="checkbox"
+                      aria-checked={on}
+                      data-state={state ?? (candidate.imported ? 'here' : undefined)}
+                      style={
+                        depth ? ({ '--depth': Math.min(depth, 3) } as CSSProperties) : undefined
+                      }
+                      disabled={busy || here}
+                      onClick={() => choose([candidate.path], !on)}
+                    >
+                      {state === 'bringing' ? (
+                        <span className="ck is-ghost">
+                          <span className="spin sm" aria-hidden="true" />
+                        </span>
+                      ) : (
+                        <Box on={on && !candidate.imported} ghost={!!candidate.imported} />
+                      )}
+                      <span>{candidate.title}</span>
+                      <small>{where(candidate)}</small>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+          {!all && found.length > FIRST && (
+            <button className="imp-more" type="button" disabled={busy} onClick={() => setAll(true)}>
+              Show all {found.length}
+            </button>
+          )}
+        </div>
+      )}
+      <footer className="sh-f">
+        <span>
+          {failed && !busy
+            ? 'Some didn’t come over. Try them again.'
+            : found?.length
+              ? 'Projects you don’t have yet are added for you.'
+              : ''}
+        </span>
+        {!unread && (!found || found.length) ? (
+          <>
+            <button className="btn ghost" type="button" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+            <button
+              className="btn pri"
+              type="button"
+              data-first
+              disabled={busy || !found || !picked.length}
+              onClick={() => void bringAll()}
+            >
+              {run && <span className="spin sm" aria-hidden="true" />}
+              {run
+                ? `Bringing over ${Math.min(run.through + 1, run.total)} of ${run.total}…`
+                : picked.length
+                  ? `Bring over ${count(picked.length)}`
+                  : 'Bring over'}
+            </button>
+          </>
+        ) : (
+          <button className="btn ghost" type="button" onClick={close}>
+            Close
+          </button>
+        )}
+      </footer>
+    </Sheet>
+  );
+}
+
+/** A tick: on, part of a project chosen, or a dashed one for what is already here. */
+function Box({
+  on,
+  part = false,
+  ghost = false,
+}: {
+  on: boolean;
+  part?: boolean;
+  ghost?: boolean;
+}) {
+  return (
+    <span className={`ck${on ? ' is-on' : ''}${part ? ' is-part' : ''}${ghost ? ' is-ghost' : ''}`}>
+      {on || ghost ? <Icon name="check" size={11} stroke={3} /> : part ? <i /> : null}
+    </span>
+  );
+}
+
+/** After a run: where the sessions went, each project with how many threads it got. */
+function Brought({
+  sessions,
+  projects,
+  close,
+}: {
+  sessions: readonly ImportCandidate[];
+  projects: readonly Project[];
+  close(): void;
+}) {
+  const into = new Map<string | null, number>();
+  for (const each of sessions)
+    into.set(each.project ?? null, (into.get(each.project ?? null) ?? 0) + 1);
+  const n = sessions.length;
+  return (
+    <Sheet
+      title={`Brought over ${n} ${n === 1 ? 'session' : 'sessions'}`}
+      about="Each is an idle thread in its project, with its whole history. Write to one to carry on."
+      close={close}
+    >
+      <div className="box">
+        <div className="bx">
+          {[...into].map(([name, threads]) => {
+            const project = name ? projects.find((each) => each.name === name) : undefined;
+            return (
+              <div className="ord" key={name ?? ''}>
+                <span className="ord-i">
+                  <Icon name={name ? 'repo' : 'message'} size={15} />
+                </span>
+                <div>
+                  <b>{name ?? 'Not in a project'}</b>
+                  <small>
+                    {threads} {threads === 1 ? 'thread' : 'threads'}
+                  </small>
+                </div>
+                {project && (
+                  <button
+                    className="btn sm ring"
+                    type="button"
+                    onClick={() => {
+                      close();
+                      go({ page: 'project', key: project.key });
+                    }}
+                  >
+                    Open
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <footer className="sh-f">
+        <span>
+          <Icon name="check" size={14} stroke={2.2} />
+          The sessions stay where they were, too.
+        </span>
+        <button className="btn pri" type="button" data-first onClick={close}>
+          Done
+        </button>
+      </footer>
+    </Sheet>
+  );
+}

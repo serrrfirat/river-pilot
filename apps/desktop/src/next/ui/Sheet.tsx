@@ -42,7 +42,7 @@ export function Sheet({
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const element = card.current!;
     const first =
-      element.querySelector<HTMLElement>('[data-first]') ??
+      element.querySelector<HTMLElement>('[data-first]:not(:disabled)') ??
       element.querySelector<HTMLElement>(FOCUSABLE);
     (first ?? element).focus();
     return () => {

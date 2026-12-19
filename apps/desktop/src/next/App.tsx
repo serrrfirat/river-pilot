@@ -26,6 +26,7 @@ import { NeedsPage } from './pages/NeedsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { StartPage } from './pages/StartPage';
 import { ThreadPage } from './pages/ThreadPage';
+import { ImportHost } from './pages/ImportSheet';
 import { Palette } from './palette/Palette';
 import { Rail } from './rail/Rail';
 import { SettingsPanel } from './settings/SettingsPanel';
@@ -218,6 +219,7 @@ export function App() {
                     onClose={() => setPalette(false)}
                   />
                 )}
+                <ImportHost projects={projects} />
                 {customHeader && (
                   <div className="rp-wc">
                     <WindowControls maximized={maximized} fail={fail} />

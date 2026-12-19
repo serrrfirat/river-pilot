@@ -6,6 +6,7 @@ import type { Thread } from '../../types';
 import { send, startThread } from '../data/actions';
 import { leadOf, projectThreads, titleOf, type Project } from '../data/model';
 import { go, openSettings, type SettingsPage } from '../data/route';
+import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
 import { Icon, type IconName } from '../ui/icons';
 import { SETTINGS_PAGES } from '../settings/pages';
@@ -109,6 +110,13 @@ export function Palette({
         title: 'Start a project',
         icon: 'folder',
         run: () => go({ page: 'start' }),
+      },
+      {
+        group: 'Do',
+        title: 'Bring over sessions',
+        icon: 'history',
+        side: 'Claude Code, Codex',
+        run: openImport,
       },
       {
         group: 'Do',

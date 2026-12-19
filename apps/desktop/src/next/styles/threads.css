@@ -203,3 +203,100 @@
 .rp .sheet[role='alertdialog'] .sh-h h2 {
   overflow-wrap: anywhere;
 }
+/* Bring your sessions: the sheet lists its sessions, then says where they went */
+.rp .imp-r[style*='--depth'] {
+  padding-left: calc(36px + var(--depth) * 18px);
+}
+.rp .imp-h:disabled:hover,
+.rp .imp-r:disabled:hover {
+  background: none;
+}
+.rp .imp-r[data-state='here'] > span:not(.ck),
+.rp .imp-r[data-state='brought'] > span:not(.ck) {
+  color: var(--mid);
+}
+.rp .imp-r[data-state='failed'] small {
+  color: var(--bad);
+}
+.rp .imp-r .ck .spin {
+  color: var(--mute);
+}
+.rp .imp-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 8px 6px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .imp-sk {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px 0 36px;
+}
+.rp .imp-sk i {
+  height: 9px;
+  border-radius: 5px;
+  background: var(--wash);
+  animation: rp-blink 1.6s ease-in-out infinite;
+}
+.rp .imp-sk i:first-child {
+  flex: 1;
+  max-width: 260px;
+}
+.rp .imp-sk i:last-child {
+  width: 120px;
+  margin-left: auto;
+}
+.rp .imp-sk:nth-child(3) i:first-child {
+  max-width: 200px;
+}
+.rp .imp-sk:nth-child(4) i:first-child {
+  max-width: 300px;
+}
+.rp .imp-none {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  border-block: 1px solid var(--line);
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .imp-more {
+  width: 100%;
+  min-height: 36px;
+  margin: 2px 0 6px;
+  padding: 0 8px 0 36px;
+  border-radius: 8px;
+  text-align: left;
+  font-size: 13px;
+  color: var(--mid);
+}
+.rp .imp-more:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .sheet.imp .sh-f .btn.pri {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .imp-sk i {
+    animation: none;
+  }
+}
+.rp .sheet .sh-h p {
+  text-wrap: pretty;
+}
+.rp .hello p.hello-also {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-top: 6px;
+  font-size: 13.5px;
+}
