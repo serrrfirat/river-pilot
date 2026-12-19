@@ -13,12 +13,15 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
-  // The classic app and the new one (`src/next`), each its own page on the same host.
+  // The classic app and the new one (`src/next`), each its own page on the same host,
+  // and an artifact's own window (`artifact.html`).
   build: {
     rolldownOptions: {
       input: {
         main: fileURLToPath(new URL('./index.html', import.meta.url)),
         next: fileURLToPath(new URL('./next.html', import.meta.url)),
+        // An artifact in a window of its own, opened from either app.
+        artifact: fileURLToPath(new URL('./artifact.html', import.meta.url)),
       },
     },
   },

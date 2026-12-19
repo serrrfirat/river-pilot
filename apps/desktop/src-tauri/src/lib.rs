@@ -14,6 +14,7 @@
     )
 )]
 mod app;
+mod artifact_window;
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub mod browser;

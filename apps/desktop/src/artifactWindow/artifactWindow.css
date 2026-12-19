@@ -1,0 +1,88 @@
+/* An artifact in a window of its own (`artifact.html`): the page fills the
+   window under one slim bar, which is the title bar on macOS. */
+.artifact-window {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--canvas);
+}
+.artifact-window-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 36px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* Room for the traffic lights, which full screen hides. */
+:root[data-mac]:not([data-full-screen]) .artifact-window-bar {
+  padding-left: 78px;
+}
+.artifact-window-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* Linux and Windows name the window in their own title bar, right above. */
+:root:not([data-mac]) .artifact-window-title {
+  display: none;
+}
+/* The thread's name, quieter than the title: the main window's artifact bar shows it so. */
+.artifact-window-bar .artifact-window-owner {
+  flex: 0 1 auto;
+  margin-left: -6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.artifact-window-bar .artifact-window-owner:hover {
+  color: var(--text);
+}
+.artifact-window-actions {
+  margin-left: auto;
+}
+.artifact-window-actions,
+.artifact-window-page-controls {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+.artifact-window-page-controls:empty {
+  display: none;
+}
+.artifact-window-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.artifact-window-body > .document-body {
+  flex: 1;
+}
+.artifact-window-status {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: 46ch;
+  margin: auto;
+  padding: 32px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: pretty;
+}
+.artifact-window-status p {
+  margin: 0;
+}

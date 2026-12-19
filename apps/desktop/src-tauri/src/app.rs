@@ -849,6 +849,8 @@ where
             }
             app.manage(AppNotices::default());
             #[cfg(target_os = "macos")]
+            let mut webview_store = None;
+            #[cfg(target_os = "macos")]
             let window = {
                 let store = match &instance_for_setup {
                     Some(instance) => {
@@ -878,6 +880,7 @@ where
                             .ok()
                     }
                 };
+                webview_store = store;
                 let config = crate::startup::webview_configuration(store)?;
                 if let Err(error) = crate::page_preview::install_macos(&config, app.handle().clone())
                 {
@@ -902,6 +905,13 @@ where
                 initialized: tokio::sync::OnceCell::new(),
             });
             let window = window.build()?;
+            // An artifact's own window is made as this one is (`artifact_window.rs`).
+            app.manage(crate::artifact_window::Windows::new(
+                std::mem::take(&mut window_scripts),
+                root.join("webview"),
+                #[cfg(target_os = "macos")]
+                webview_store,
+            ));
             #[cfg(target_os = "macos")]
             app.manage(EditMenu::new(edit, window.ns_window()?));
             #[cfg(target_os = "macos")]
@@ -1052,6 +1062,8 @@ where
             crate::browser::browser_step,
             crate::browser::browser_close,
             crate::browser::browser_open_external,
+            crate::artifact_window::open_artifact_window,
+            crate::artifact_window::show_artifact_thread,
             crate::page_preview::page_preview_open,
             crate::page_preview::pdf_preview_open,
             crate::page_preview::page_preview_close,
@@ -1146,10 +1158,15 @@ where
             _ if window.app_handle().try_state::<StartupFailed>().is_some() => {},
             // A browser tab owns its own window, but shares the app's Edit menu.
             #[cfg(target_os = "macos")]
-            tauri::WindowEvent::Focused(_) if crate::browser::is_page(window.label()) => {
+            tauri::WindowEvent::Focused(_)
+                if crate::browser::is_page(window.label())
+                    || crate::artifact_window::is_artifact(window.label()) =>
+            {
                 refresh_edit_menu(window.app_handle(), None);
             }
-            _ if crate::browser::is_page(window.label()) => {},
+            // An artifact's own window closes as any window does: only the main window hides.
+            _ if crate::browser::is_page(window.label())
+                || crate::artifact_window::is_artifact(window.label()) => {},
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let quitting = is_quitting(window.app_handle());
@@ -1928,7 +1945,29 @@ fn menu(app: &tauri::App, app_display_name: &str) -> Result<Submenu<tauri::Wry>>
     app.set_menu(builder.build()?)?;
     #[cfg(target_os = "macos")]
     help.set_as_help_menu_for_nsapp()?;
-    app.on_menu_event(|app, event| match event.id().as_ref() {
+    app.on_menu_event(|app, event| {
+        // ⌘W closes an artifact's own window; the menu's other actions are the main
+        // window's, which comes forward to do them.
+        if let Some(window) = crate::artifact_window::focused(app) {
+            if event.id().as_ref() == "close" {
+                if let Err(error) = window.close() {
+                    error!(%error, "closing an artifact window");
+                }
+                return;
+            }
+            if event.id().as_ref() != "undo-placement" {
+                focus(app);
+            }
+        }
+        menu_action(app, event.id().as_ref());
+    });
+    Ok(edit)
+}
+
+/// Does what the menu bar's item `id` asks.
+#[cfg(target_os = "macos")]
+fn menu_action(app: &tauri::AppHandle, id: &str) {
+    match id {
         "undo-placement" => {
             if let Err(err) = app.state::<EditMenu>().dispatch() {
                 error!(%err, "dispatching Edit → Undo");
@@ -1978,8 +2017,7 @@ fn menu(app: &tauri::App, app_display_name: &str) -> Result<Submenu<tauri::Wry>>
                 error!(%error, event, payload, "emitting a menu action");
             }
         }
-    });
-    Ok(edit)
+    }
 }
 
 fn open_config_file() -> Result<()> {
@@ -2899,12 +2937,16 @@ async fn copy_image(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> 
         .map_err(|error| format!("Copying the image to the clipboard: {error}"))
 }
 
-/// Asks where to save a file named `name`, starting in Downloads. `None`
-/// when the user cancels.
-async fn save_destination(app: &tauri::AppHandle, name: &str) -> Result<Option<PathBuf>, String> {
+/// Asks where to save a file named `name`, starting in Downloads, over the
+/// window labelled `parent`. `None` when the user cancels.
+async fn save_destination(
+    app: &tauri::AppHandle,
+    parent: &str,
+    name: &str,
+) -> Result<Option<PathBuf>, String> {
     #[cfg(target_os = "linux")]
     {
-        crate::file_dialog::save_file(app, name, app.path().download_dir().ok()).await
+        crate::file_dialog::save_file(app, parent, name, app.path().download_dir().ok()).await
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -2913,7 +2955,7 @@ async fn save_destination(app: &tauri::AppHandle, name: &str) -> Result<Option<P
         if let Ok(downloads) = app.path().download_dir() {
             dialog = dialog.set_directory(downloads);
         }
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(window) = app.get_webview_window(parent) {
             dialog = dialog.set_parent(&window);
         }
         dialog.save_file(move |path| {
@@ -2938,6 +2980,7 @@ async fn save_destination(app: &tauri::AppHandle, name: &str) -> Result<Option<P
 #[tauri::command]
 async fn save_file(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     request: tauri::ipc::Request<'_>,
 ) -> Result<Option<String>, String> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
@@ -2949,7 +2992,8 @@ async fn save_file(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| serde_json::from_str::<String>(value).ok())
         .ok_or("File request has no x-file-name header")?;
-    let Some(path) = save_destination(&app, &name).await? else {
+    // Over the window that asked: an artifact's own window saves its page's downloads.
+    let Some(path) = save_destination(&app, webview.label(), &name).await? else {
         return Ok(None);
     };
     tokio::fs::write(&path, bytes)
@@ -2969,7 +3013,7 @@ async fn save_attachment_as(
 ) -> Result<Option<String>, String> {
     let checked = handle(&hub, Request::OpenAttachment { path }).await?;
     let source = checked["path"].as_str().ok_or("Attachment path missing")?;
-    let Some(destination) = save_destination(&app, &name).await? else {
+    let Some(destination) = save_destination(&app, "main", &name).await? else {
         return Ok(None);
     };
     tokio::fs::copy(source, &destination)
@@ -3040,7 +3084,7 @@ async fn save_media_as(
         },
     )
     .await?;
-    let Some(destination) = save_destination(&app, &name).await? else {
+    let Some(destination) = save_destination(&app, "main", &name).await? else {
         return Ok(None);
     };
     let max_bytes: usize = 20 * 1024 * 1024;
@@ -3100,7 +3144,7 @@ async fn save_pdf_as(
         },
     )
     .await?;
-    let Some(destination) = save_destination(&app, &name).await? else {
+    let Some(destination) = save_destination(&app, "main", &name).await? else {
         return Ok(None);
     };
     let assembled = crate::page_preview::read_full_pdf(&hub.0, &path, &cwd, host).await?;

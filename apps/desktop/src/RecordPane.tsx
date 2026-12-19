@@ -50,6 +50,7 @@ import { Scratchpad, ThreadInstructions } from './ThreadInstructions';
 import { supportsRichHtmlPreview } from './briefHtml';
 import { BriefBar, findWarpCaptain, type BriefBarDocument } from './BriefBar';
 import { downloadBrief } from './briefDownload';
+import { openArtifactWindow } from './artifactWindow';
 import { BriefList } from './BriefList';
 import { briefArchived, briefUnread, setBriefState, useBriefState } from './briefState';
 import { PlanList } from './PlanList';
@@ -1528,6 +1529,18 @@ export function RecordPane({
     (brief: PlanSummary) => openBriefHandlerRef.current(brief),
     [],
   );
+  /** Opens a brief in a window of its own, beside this one. */
+  const openBriefWindow = (
+    brief: Pick<PlanSummary, 'id' | 'threadId' | 'host' | 'title'>,
+    owner: Thread | undefined,
+  ) =>
+    void openArtifactWindow({
+      id: brief.id,
+      threadId: brief.threadId,
+      host: fileHost(owner ?? { host: brief.host }) ?? null,
+      title: brief.title,
+      threadTitle: owner?.title,
+    });
   /** Pops an in-place brief out into its own tab and resets the Briefs tab back to the list. */
   const moveBriefToNewTab = (brief: Pick<PlanSummary, 'id' | 'threadId'>) => {
     // Flush any debounced source-editor edits before unmounting the inline PlanPane so
@@ -3758,6 +3771,11 @@ export function RecordPane({
                               ? () => moveBriefToNewTab(briefMeta)
                               : undefined
                           }
+                          onOpenWindow={
+                            briefMeta?.kind === 'brief'
+                              ? () => openBriefWindow(briefMeta, owner)
+                              : undefined
+                          }
                           viewSlot={workspace.active === tab.id ? setBriefView : undefined}
                         />
                         {owner && plan ? (
@@ -3932,6 +3950,11 @@ export function RecordPane({
                         onToggleArchive={
                           briefMeta?.kind === 'brief'
                             ? (archived) => archiveBrief(briefMeta, archived, tab)
+                            : undefined
+                        }
+                        onOpenWindow={
+                          briefMeta?.kind === 'brief'
+                            ? () => openBriefWindow(briefMeta, owner)
                             : undefined
                         }
                         viewSlot={workspace.active === tab.id ? setBriefView : undefined}

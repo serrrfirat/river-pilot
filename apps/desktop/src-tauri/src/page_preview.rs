@@ -1689,7 +1689,8 @@ pub fn protocol<R: Runtime>(
     request: HttpRequest<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    if ctx.webview_label() != "main" {
+    // Only River Pilot's own pages show previews: never a browser tab's page.
+    if !crate::artifact_window::is_app_window(ctx.webview_label()) {
         responder.respond(not_found());
         return;
     }

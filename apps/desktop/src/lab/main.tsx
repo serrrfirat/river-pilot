@@ -3,6 +3,7 @@ import { applyPalette, currentPalette } from '../colorTheme';
 import { NAVIGATION_KEY, type NavigationState } from '../navigation';
 import { runAction } from '../keys';
 import { startFlight } from './flightSim';
+import type { Batch } from '../rows';
 import { installHost } from './host';
 import { scenes, type Scene, type SceneName } from './scenes';
 
@@ -10,6 +11,7 @@ import { scenes, type Scene, type SceneName } from './scenes';
  * The UI lab: the real window on a fake host, with no daemon and no model.
  * `lab.html` lists the scenes; `lab.html?scene=threads&theme=light&palette=mac`
  * opens one in a mode and a theme, and `&app=next` in the new app (`src/next`).
+ * `&artifact=<id>` shows one of the scene's artifacts in its own window instead.
  * `&width=900` lays it out as a window that wide would, whatever the browser's
  * width: 900 has the workspace pane as a sheet, 480 the thread list too.
  */
@@ -63,6 +65,27 @@ async function open(scene: SceneName) {
   // the window an event a host or the menu bar would (`river-pilot-open-settings`).
   const lab = { ...report, emit };
   Object.assign(window, { __riverPilotLab: lab });
+  // `&artifact=<id>` opens that artifact in its own window (`artifact.html`) instead.
+  const artifact = params.get('artifact');
+  if (artifact) {
+    const [{ invoke }, { mountArtifactWindow }] = await Promise.all([
+      import('@tauri-apps/api/core'),
+      import('../artifactWindow/mount'),
+    ]);
+    const found = await invoke<{ threadId: string } | null>('workflow', {
+      threadId: '',
+      operation: 'plan',
+      input: { id: artifact },
+    });
+    const thread = found?.threadId ?? '';
+    // The thread's title, as the main window names it to the window it opens.
+    const rows = (scenes[scene].commands as { rows?: Batch }).rows;
+    const row = rows?.entries.find((entry) => entry.tbl === 'threads' && entry.key === thread);
+    const from = (row?.row?.body as { title?: string } | undefined)?.title;
+    const owner = new URLSearchParams({ artifact, thread, ...(from ? { from } : {}) });
+    mountArtifactWindow(`?${owner}`);
+    return;
+  }
   // `&app=next` opens the scene in the new app (src/next) instead of the classic window.
   const next = params.get('app') === 'next';
   if (next) document.documentElement.dataset.surface = 'next';

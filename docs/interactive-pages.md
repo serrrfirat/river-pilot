@@ -253,6 +253,26 @@ The artifact pane's **Read aloud** button reads the whole artifact, or the
 text selected in its page, with the same voices; it shows **Stop reading**
 while the artifact or its page speaks, and leaving the artifact stops it.
 
+### Its own window
+
+**Open in its own window** in an artifact's bar opens it in a window beside
+River Pilot's, one window per artifact (`artifact.html`,
+`apps/desktop/src-tauri/src/artifact_window.rs`). The window is River Pilot's
+own page, made as the main one is: the same web storage (theme, page grants,
+cached artifacts), the same navigation rule and the same preview bridge, and
+`river-pilot-page:` serves it previews as it does the main window, never a
+browser tab's page. It follows the artifact as its owner saves it, reading it
+again when an `artifacts` row of its thread changes. A page there has every
+tool it has in the pane (shared data, files, asking the model, connectors,
+reading aloud), through the thread that keeps the artifact, under the same
+consent; its replies to the thread (`ui/message`) are off, as are comments and
+versions, which stay in the main window. The bar names the thread, which
+brings the main window forward at it, and holds Read aloud and the page's
+permission toggles. On macOS the bar is the title bar and ⌘W closes the
+window (the menu bar's other actions bring the main window forward); on Linux
+and Windows the system draws the title bar and Ctrl+W closes it. A download
+from the page asks where to save over the window that asked.
+
 ## Templates
 
 An artifact's page can be a deck, a sheet, a whiteboard or a long document

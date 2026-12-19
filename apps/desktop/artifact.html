@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Artifact</title>
+    <style>
+      @layer startup {
+        :root {
+          color-scheme: light dark;
+          background: #fff;
+        }
+        @media (prefers-color-scheme: dark) {
+          :root {
+            background: #1c1c1c;
+          }
+        }
+        body {
+          margin: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- An artifact in a window of its own (src-tauri/src/artifact_window.rs). -->
+    <div id="root"></div>
+    <script type="module" src="/src/artifactWindow/main.ts"></script>
+  </body>
+</html>

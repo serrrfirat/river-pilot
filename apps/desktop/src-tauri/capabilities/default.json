@@ -1,10 +1,11 @@
 {
   "identifier": "default",
-  "windows": ["main"],
+  "windows": ["main", "artifact-*"],
   "permissions": [
     "core:default",
     "core:webview:allow-set-webview-zoom",
     "core:window:allow-set-theme",
+    "core:window:allow-set-title",
     "core:window:allow-set-effects",
     "core:window:allow-start-dragging",
     "core:window:allow-minimize",

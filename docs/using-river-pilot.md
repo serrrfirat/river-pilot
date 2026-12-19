@@ -356,6 +356,14 @@ so a new version keeps them and every window that lists it shows them.
 only the text you selected in it. Press it again, or open something else, to stop. A page
 an agent made can read aloud too, such as flashcards that say each word, while you use it.
 
+## An artifact in its own window
+
+**Open in its own window** in an artifact's bar opens it in a window of its own, to keep a
+deck, a dashboard or a board in view on another screen while you work. It updates as the
+agent saves new versions, and its pages work as they do beside the chat. Click the
+thread's name in the window's bar to go back to it. Comments and versions stay in River
+Pilot's main window.
+
 ## Slides, sheets and whiteboards
 
 Ask an agent for a deck, a sheet you can edit, a whiteboard or a long write-up and it makes

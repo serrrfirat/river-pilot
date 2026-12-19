@@ -127,6 +127,8 @@ export interface BriefBarProps {
   onToggleArchive?(archived: boolean): void;
   /** Shown when reading in-place inside the Briefs tab to move the brief into its own tab. */
   onMoveToNewTab?(): void;
+  /** Opens the artifact in a window of its own, beside River Pilot's. */
+  onOpenWindow?(): void;
   /** Receives the element, left of the icons, that the brief's view toggle portals into. */
   viewSlot?(element: HTMLDivElement | null): void;
 }
@@ -156,6 +158,7 @@ export function BriefBar({
   onDownload,
   onToggleArchive,
   onMoveToNewTab,
+  onOpenWindow,
   viewSlot,
 }: BriefBarProps) {
   useBriefState();
@@ -370,6 +373,26 @@ export function BriefBar({
               />
               <path
                 d={archived ? 'M8 11.4V7.8m0 0-1.6 1.6M8 7.8l1.6 1.6' : 'M6.3 8.8h3.4'}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+        )}
+        {brief && onOpenWindow && (
+          <button
+            type="button"
+            className="brief-bar-icon"
+            aria-label="Open in its own window"
+            title="Open in its own window"
+            onClick={onOpenWindow}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path
+                d="M5.5 5.5v-2a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M3.5 5.5h6a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1ZM2.5 8.2h8"
                 fill="none"
                 stroke="currentColor"
                 strokeWidth="1.4"
