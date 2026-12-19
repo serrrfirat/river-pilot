@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppliedThemeMode } from '../AppliedThemeMode';
 import { DaemonCapabilities, OpenThread, OpenWarp, ThreadTitles } from '../hooks';
+import { DecisionLink } from '../Markdown';
 import { ownerRuns, useAttachState, useDaemonCapabilities } from '../HostChip';
 import { REQUEST_OUTCOMES, followOutcomes } from '../outbox';
 import { reportUnscoped } from '../report';
@@ -20,6 +21,7 @@ import {
 } from './data/route';
 import { appStore, followHost, useApp } from './data/store';
 import { ChiefPage } from './pages/ChiefPage';
+import { DecisionCard } from './pages/Decisions';
 import { NeedsPage } from './pages/NeedsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { StartPage } from './pages/StartPage';
@@ -152,6 +154,11 @@ export function App() {
 
   const openThread = useCallback((id: string) => go({ page: 'thread', id }), []);
   const openWarp = useCallback((id: string) => go({ page: 'project', key: `warp:${id}` }), []);
+  // A decision an answer links shows as a card that opens it in its project's Decisions.
+  const decisionLink = useCallback(
+    (id: string, label: ReactNode) => <DecisionCard id={id} label={label} projects={projects} />,
+    [projects],
+  );
 
   let main;
   if (settings) main = <SettingsPanel page={settings} />;
@@ -164,6 +171,8 @@ export function App() {
         project={projects.find((each) => each.key === route.key)}
         needs={needs}
         projects={projects}
+        tab={route.tab}
+        decision={route.decision}
       />
     );
   else if (route.page === 'thread' && route.id !== chief?.id)
@@ -191,31 +200,33 @@ export function App() {
       <ThreadTitles value={titles}>
         <OpenThread value={openThread}>
           <OpenWarp value={openWarp}>
-            <AppliedThemeMode fail={fail} />
-            <div className="rp">
-              <div className={`app${customHeader ? ' has-wc' : ''}`}>
-                <Rail projects={projects} chief={chief} needs={needs} closed={closed} />
-                <main className="panel" key={settings ? 'settings' : routeKey(route)}>
-                  {main}
-                </main>
-              </div>
-              {palette && (
-                <Palette
-                  projects={projects}
-                  chief={chief}
-                  closed={closed}
-                  onNewThread={newThread}
-                  onClose={() => setPalette(false)}
-                />
-              )}
-              {customHeader && (
-                <div className="rp-wc">
-                  <WindowControls maximized={maximized} fail={fail} />
+            <DecisionLink value={decisionLink}>
+              <AppliedThemeMode fail={fail} />
+              <div className="rp">
+                <div className={`app${customHeader ? ' has-wc' : ''}`}>
+                  <Rail projects={projects} chief={chief} needs={needs} closed={closed} />
+                  <main className="panel" key={settings ? 'settings' : routeKey(route)}>
+                    {main}
+                  </main>
                 </div>
-              )}
-            </div>
-            {customHeader && <WindowResizeEdges active={!maximized} fail={fail} />}
-            <Toast />
+                {palette && (
+                  <Palette
+                    projects={projects}
+                    chief={chief}
+                    closed={closed}
+                    onNewThread={newThread}
+                    onClose={() => setPalette(false)}
+                  />
+                )}
+                {customHeader && (
+                  <div className="rp-wc">
+                    <WindowControls maximized={maximized} fail={fail} />
+                  </div>
+                )}
+              </div>
+              {customHeader && <WindowResizeEdges active={!maximized} fail={fail} />}
+              <Toast />
+            </DecisionLink>
           </OpenWarp>
         </OpenThread>
       </ThreadTitles>

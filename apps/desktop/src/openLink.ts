@@ -109,6 +109,7 @@ function opener(
       return () => openUrl(classified.url);
     case 'file':
       return openDocument && (() => openDocument(href));
+    case 'decision':
     case 'anchor':
     case 'unsupported':
       return undefined;

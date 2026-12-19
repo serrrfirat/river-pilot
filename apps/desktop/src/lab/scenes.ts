@@ -41,6 +41,7 @@ import {
   labArtifacts,
 } from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
+import { decisionsLab } from './fixtures/decisions';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
 import palette from './fixtures/palette.json';
@@ -751,6 +752,23 @@ function phonesScene(about: string, offer: PhoneOfferState, moving?: typeof movi
 }
 
 /** The busy week, with pages agents made waiting in the Artifacts library. */
+/** The populated project's Decisions, and the Chief answering why with one of them. */
+function decisionsScene(): Scene {
+  const base = populated();
+  const startupSnapshot = base.commands.snapshot as StartupSnapshot;
+  const chief = startupSnapshot.threads.find((thread) => thread.id === CHIEF)!;
+  const lab = decisionsLab(startupSnapshot.threads, chief, base.transcripts[CHIEF]);
+  return {
+    ...base,
+    about:
+      'Decisions in the new app: the sample project’s Decisions tab (workers’, the Chief’s and yours, one that can be undone), and the Chief answering why with a decision card.',
+    // Undo asks the deciding thread in its conversation.
+    commands: { ...base.commands, compose_send: null },
+    transcripts: { ...base.transcripts, [CHIEF]: lab.page },
+    threads: { ...base.threads, '': { ...base.threads[''], decisions: lab.answer } },
+  };
+}
+
 function artifactsScene(): Scene {
   const base = populated();
   const owners = [stationWork, finishedFix].filter((id): id is string => Boolean(id));
@@ -854,6 +872,7 @@ export const scenes = {
   ),
   populated: populated(),
   artifacts: artifactsScene(),
+  decisions: decisionsScene(),
   crowded: crowded(),
   flight: flight(),
   'chief-hint': { ...opened, about: 'The first invitation to set up a Chief of Staff.' },

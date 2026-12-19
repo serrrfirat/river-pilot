@@ -87,6 +87,9 @@ pub mod cursor_import;
 pub mod daily;
 #[cfg(all(test, unix))]
 mod daily_tests;
+pub mod decisions;
+#[cfg(test)]
+mod decisions_tests;
 pub mod delegation;
 #[cfg(test)]
 mod delegation_tests;

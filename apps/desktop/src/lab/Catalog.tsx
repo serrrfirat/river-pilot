@@ -49,7 +49,14 @@ export const groups: Record<string, SceneName[]> = {
     'empty-prs',
     'destinations',
   ],
-  Delegation: ['chief-hint', 'chief', 'chief-warp', 'chief-decisions', 'thread-decisions'],
+  Delegation: [
+    'chief-hint',
+    'chief',
+    'chief-warp',
+    'chief-decisions',
+    'thread-decisions',
+    'decisions',
+  ],
   'Settings & models': [
     'settings',
     'themes',

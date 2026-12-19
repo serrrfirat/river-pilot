@@ -4,12 +4,14 @@ import { useSyncExternalStore } from 'react';
 export type Route =
   | { page: 'chief'; tab?: ChiefTab; artifact?: string }
   | { page: 'needs'; id?: string }
-  | { page: 'project'; key: string }
+  | { page: 'project'; key: string; tab?: ProjectTab; decision?: string }
   | { page: 'thread'; id: string; tab?: ThreadTab }
   | { page: 'start' };
 
 export type ChiefTab = 'conversation' | 'daily' | 'artifacts' | 'memory';
 export type ThreadTab = 'conversation' | 'instructions' | 'scratchpad';
+/** A project opens on its updates; its decisions are a tab beside them. */
+export type ProjectTab = 'updates' | 'decisions';
 export type SettingsPage =
   'general' | 'models' | 'connectors' | 'agents' | 'computers' | 'look' | 'privacy';
 

@@ -1,11 +1,12 @@
 import { act, workflow } from '../../api';
-import { clearSent, composerDraft, sendRev } from '../../composerDrafts';
+import { clearSent, composerDraft, sendRev, updateComposerDraft } from '../../composerDrafts';
 import { NotCreated, confirm, hold, refuse } from '../../provisional';
 import { submit, type Delivery } from '../../outbox';
 import { report, reportUnscoped } from '../../report';
 import { localActions } from '../../hooks';
 import { promptOf, uploadsSettled } from '../conversation/attach';
 import type { Answer, Attachment, NeedsHuman, Skill, Thread } from '../../types';
+import { go } from './route';
 import { appStore, dropProvisional, showProvisional, transcripts } from './store';
 
 /**
@@ -66,6 +67,22 @@ export async function sendDraft(
   }
   clearSent(thread.id, current, clearedRev);
   return true;
+}
+
+/**
+ * Opens the Chief of Staff's conversation with `words` in its message box
+ * and the caret after them, for the user to finish and send.
+ */
+export function askChief(chief: Pick<Thread, 'id' | 'draft'>, words: string) {
+  composerDraft(chief);
+  updateComposerDraft(chief.id, (current) => ({ ...current, text: words }));
+  go({ page: 'chief', tab: 'conversation' });
+  requestAnimationFrame(() => {
+    const box = document.querySelector<HTMLTextAreaElement>('.rp .composer textarea');
+    if (!box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  });
 }
 
 export const stop = (id: string) =>

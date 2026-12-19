@@ -8,6 +8,7 @@ export type ClassifiedLink =
   | { kind: 'plan'; reference: string }
   | { kind: 'river-pilot'; url: string }
   | { kind: 'warp'; id: string }
+  | { kind: 'decision'; id: string }
   | { kind: 'web'; url: string; protocol: 'http:' | 'https:' }
   | { kind: 'contact'; url: string; protocol: 'mailto:' | 'tel:' }
   | { kind: 'file'; reference: FileReference }
@@ -31,7 +32,7 @@ const DEFAULT_APP_SCHEME_RE = new RegExp(`^${escapeRegex(DEFAULT_SCHEME)}:\\/\\/
 
 /**
  * Classifies a Markdown or document link destination using strict, deterministic rules:
- * - In-app links (`thread:`, `plan:`, `brief:`, `artifact:`, `river-pilot://`, `warp:`)
+ * - In-app links (`thread:`, `plan:`, `brief:`, `artifact:`, `river-pilot://`, `warp:`, `decision:`)
  * - Explicit web schemes (`https://`, `http://`) and contact schemes (`mailto:`, `tel:`)
  * - File references (`file://`, relative/absolute/`~/` paths, `file:line`, `file#L12C4`)
  * - Same-page `#anchor`
@@ -60,6 +61,10 @@ export function classifyLink(
 
   const warp = /^warp:([^\s]+)$/i.exec(href);
   if (warp) return { kind: 'warp', id: warp[1] };
+
+  // A decision an agent kept (`record_decision`), or `need:<card>` for the user's on a card.
+  const decision = /^decision:((?:need:)?[\w:-]{1,160})$/i.exec(href);
+  if (decision) return { kind: 'decision', id: decision[1] };
 
   if (/^https?:\/\//i.test(href)) {
     if (hasControlChars(href) || !URL.canParse(href)) return { kind: 'unsupported', href };

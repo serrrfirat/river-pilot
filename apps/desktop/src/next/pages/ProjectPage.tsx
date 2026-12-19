@@ -6,13 +6,14 @@ import type { PullRequest, Thread } from '../../types';
 import { useTranscript } from '../../useTranscript';
 import { leadOf, projectThreads, shapeOf, titleOf, type Project } from '../data/model';
 import { prState, usePrIndex } from '../data/prs';
-import { go } from '../data/route';
+import { go, type ProjectTab } from '../data/route';
 import { transcripts, useApp } from '../data/store';
-import { Head } from '../ui/Head';
+import { Head, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
 import { Shape } from '../ui/Shape';
 import { timeOf } from '../ui/time';
+import { DecisionsTab } from './Decisions';
 
 const NO_ITEMS: never[] = [];
 
@@ -29,15 +30,21 @@ function prsOf(project: Project, prs: readonly PullRequest[] | undefined): PullR
 
 /**
  * One project, opened from its name in the sidebar: its lead and the lead's
- * updates, what waits on you, its pull requests and its open threads.
+ * updates, what waits on you, its pull requests and its open threads. Its
+ * Decisions tab keeps the calls that shaped it, each with its reason.
  */
 export function ProjectPage({
   project,
   needs,
+  tab = 'updates',
+  decision,
 }: {
   project: Project | undefined;
   needs: readonly HumanNeed[];
   projects: readonly Project[];
+  tab?: ProjectTab;
+  /** The decision to open and show, when the Chief's answer opened it. */
+  decision?: string;
 }) {
   const index = usePrIndex();
   const home = useApp((state) => state.home);
@@ -73,6 +80,22 @@ export function ProjectPage({
             {lead ? (captain ? 'Led by its captain' : 'Led by one worker') : 'No lead'}
           </>
         }
+        tabs={
+          <Tabs
+            label={project.name}
+            tabs={[
+              ['updates', 'Updates'],
+              ['decisions', 'Decisions'],
+            ]}
+            value={tab}
+            onChange={(next) =>
+              go(
+                { page: 'project', key: project.key, ...(next === 'decisions' && { tab: next }) },
+                { replace: true },
+              )
+            }
+          />
+        }
         side={
           <>
             {waits ? (
@@ -95,12 +118,16 @@ export function ProjectPage({
       />
       <div className="th-body">
         <div className="pg">
-          <section className="pg-main">
-            <h3 className="pg-h">
-              {lead ? `Updates from ${captain ? 'its captain' : 'its worker'}` : 'Updates'}
-            </h3>
-            {lead ? <Feed thread={lead.thread} /> : <p className="ev-text">No updates yet.</p>}
-          </section>
+          {tab === 'decisions' ? (
+            <DecisionsTab project={project} focus={decision} />
+          ) : (
+            <section className="pg-main">
+              <h3 className="pg-h">
+                {lead ? `Updates from ${captain ? 'its captain' : 'its worker'}` : 'Updates'}
+              </h3>
+              {lead ? <Feed thread={lead.thread} /> : <p className="ev-text">No updates yet.</p>}
+            </section>
+          )}
           <aside className="pg-side">
             <div className="box">
               <header>Lead</header>

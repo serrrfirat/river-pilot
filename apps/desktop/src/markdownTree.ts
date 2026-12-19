@@ -62,7 +62,7 @@ export function createMarkdownParser(plugins: PluggableList, { keepBlockPosition
 
 const APP_SCHEME = getUrlScheme().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const ALLOWED_SCHEMES = new RegExp(
-  `^(?:https?:\\/\\/|mailto:|tel:|file:\\/\\/|thread:|plan:|brief:|artifact:|${APP_SCHEME}:\\/\\/|warp:)`,
+  `^(?:https?:\\/\\/|mailto:|tel:|file:\\/\\/|thread:|plan:|brief:|artifact:|${APP_SCHEME}:\\/\\/|warp:|decision:)`,
   'i',
 );
 const BLOCKED_SCHEMES = /^(?:javascript|vbscript|data):/i;

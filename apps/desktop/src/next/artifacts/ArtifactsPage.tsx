@@ -4,9 +4,9 @@ import { FOLDER_ICON } from '../../ArtifactFolders';
 import { artifactFolders, useArtifactPlaces } from '../../artifactPlaces';
 import { artifactView } from '../../artifactView';
 import { useBriefState } from '../../briefState';
-import { composerDraft, updateComposerDraft } from '../../composerDrafts';
 import { useBriefSummaries } from '../../planStore';
 import type { PlanSummary, Thread } from '../../types';
+import { askChief } from '../data/actions';
 import { projectOfThread, titleOf, type Project } from '../data/model';
 import { go } from '../data/route';
 import { useApp } from '../data/store';
@@ -122,16 +122,7 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
     });
   };
   const start = (words: string) => {
-    if (!chief) return;
-    composerDraft(chief);
-    updateComposerDraft(chief.id, (current) => ({ ...current, text: words }));
-    go({ page: 'chief', tab: 'conversation' });
-    requestAnimationFrame(() => {
-      const box = document.querySelector<HTMLTextAreaElement>('.rp .composer textarea');
-      if (!box) return;
-      box.focus();
-      box.setSelectionRange(box.value.length, box.value.length);
-    });
+    if (chief) askChief(chief, words);
   };
 
   const label: Record<LibraryFilter, string> = {

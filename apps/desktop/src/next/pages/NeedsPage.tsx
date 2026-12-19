@@ -21,6 +21,7 @@ import {
   dismissNotice,
   explain,
 } from '../data/actions';
+import { justDecided } from '../data/decisions';
 import { projectOfThread, titleOf, type Project } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { transcripts, useApp } from '../data/store';
@@ -230,8 +231,14 @@ function QuestionForm({ need, item, onDone }: { need: HumanNeed; item: Item; onD
       return { ...current, [question.id]: { ...each, selected, skipped: false } };
     });
 
-  const send = (values: Record<string, Answer>) =>
-    void answer(item.threadId, item.id, values).then(onDone, reportUnscoped);
+  // The answer joins its project's Decisions at once, and leaves again if it never lands.
+  const send = (values: Record<string, Answer>) => {
+    const unsay = justDecided(need, values);
+    void answer(item.threadId, item.id, values).then(onDone, (error: unknown) => {
+      unsay();
+      reportUnscoped(error);
+    });
+  };
 
   // A letter picks the only question's option; ⌘↵ sends.
   useEffect(() => {
@@ -561,7 +568,13 @@ function PlainBar({ need, onDone }: { need: HumanNeed; onDone(): void }) {
         <button
           className="btn pri lg"
           type="button"
-          onClick={() => void completeNeed(need).then(onDone, reportUnscoped)}
+          onClick={() => {
+            const unsay = justDecided(need, 'done');
+            void completeNeed(need).then(onDone, (error: unknown) => {
+              unsay();
+              reportUnscoped(error);
+            });
+          }}
         >
           Done
         </button>

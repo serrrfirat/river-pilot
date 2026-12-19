@@ -121,6 +121,8 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("restore_plan", Replay::Unsafe),
     ("build_plan", Replay::Unsafe),
     ("milestone", Replay::Unsafe),
+    ("decision", Replay::Unsafe),
+    ("decisions", Replay::Safe),
     ("revisions", Replay::Unsafe),
     ("artifact_versions", Replay::Safe),
     ("artifact_version", Replay::Safe),
@@ -291,6 +293,8 @@ const AGENT_OPERATIONS: &[&str] = &[
     crate::tools::DREAM_FINDINGS,
     crate::tools::DREAM_REPORT,
     "milestone",
+    "decision",
+    "decisions",
     "attach_pr",
     "detach_pr",
     "commit",
@@ -2756,6 +2760,24 @@ async fn execute_inner(
             .store
             .lock()
             .with_journal_actor(actor, |store| store.record_milestone(id, &input))?,
+        // Decisions are read and kept on the computer whose threads made
+        // them; a linked computer's own threads answer for theirs.
+        "decision" | "decisions" if peer_policy.is_some() => {
+            bail!("Decisions are read on the computer that keeps them")
+        }
+        "decision" if !agent => bail!("Agents record their own decisions"),
+        "decision" => state
+            .store
+            .lock()
+            .with_journal_actor(actor, |store| store.record_decision(id, &input))?,
+        "decisions" => {
+            let input: crate::decisions::FindDecisions =
+                serde_json::from_value(input).context("Invalid find_decisions request")?;
+            crate::needs_human::reconcile(core)?;
+            let reader = state.reader.lock();
+            let _snapshot = read_snapshot(&reader.conn)?;
+            reader.decisions(&input)?
+        }
         "revisions" => json!(state.store.lock().revisions(id, required(&input, "id")?)?),
         "artifact_versions" => json!(
             state
@@ -3758,6 +3780,7 @@ async fn execute_inner(
         "thread_diff",
         "thread_prs",
         "resolved_decisions",
+        "decisions",
         "share_providers",
         "share_list",
         "share_create",

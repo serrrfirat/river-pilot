@@ -664,6 +664,7 @@ impl Request {
                         | "thread_diff"
                         | "thread_prs"
                         | "resolved_decisions"
+                        | "decisions"
                 ) =>
             {
                 Lane::Data
@@ -1881,6 +1882,7 @@ fn is_mutating_workflow_op(operation: &str, input: &Value) -> bool {
         | "restore_plan"
         | "build_plan"
         | "milestone"
+        | "decision"
         | "commit"
         | "create_worktree"
         | "recreate_worktree"

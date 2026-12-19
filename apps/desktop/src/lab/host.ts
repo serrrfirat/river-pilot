@@ -177,6 +177,8 @@ export function installHost(scene: Scene): LabReport {
           if (operation === 'share_list') return { shares: [] };
           // A scene without artifacts has none: the new app's Chief counts unread ones.
           if (operation === 'plans') return { plans: [] };
+          // Nor decisions: a project's Decisions tab says what will land there.
+          if (operation === 'decisions') return { decisions: [] };
           if (operation === 'pr_preview')
             return replay(
               labPullRequest(String((args.input as { url?: unknown } | undefined)?.url)),

@@ -108,6 +108,15 @@ const TaskItemState = createContext<'in_progress' | 'next' | undefined>(undefine
  */
 export const CodeHeader = createContext(false);
 
+/**
+ * How an app shows a `decision:<id>` link in an answer, given the decision's
+ * id and the link's words. Without one (the classic app has no Decisions)
+ * the answer shows the words.
+ */
+export const DecisionLink = createContext<
+  ((id: string, label: ReactNode) => ReactNode) | undefined
+>(undefined);
+
 /** The language a fenced block names, as `language-…` on its `code`; `undefined` for none. */
 function codeLanguage(node: ExtraProps['node']): string | undefined {
   const code = node?.children.find((child) => child.type === 'element' && child.tagName === 'code');
@@ -338,6 +347,7 @@ const HighlightedCode = memo(function HighlightedCode({
 function MarkdownLink({ href, children, node }: ComponentProps<'a'> & ExtraProps) {
   const { open, chat, streaming, thread } = useContext(MarkdownContext);
   const capabilities = useContext(DaemonCapabilities);
+  const decisionLink = useContext(DecisionLink);
   if (node?.children.some((child) => child.type === 'element' && child.tagName === 'img')) {
     return <ImageLinkHref.Provider value={href}>{children}</ImageLinkHref.Provider>;
   }
@@ -355,6 +365,8 @@ function MarkdownLink({ href, children, node }: ComponentProps<'a'> & ExtraProps
       />
     );
   }
+  if (classified.kind === 'decision')
+    return <>{decisionLink && !streaming ? decisionLink(classified.id, children) : children}</>;
   if (classified.kind === 'plan')
     return (
       <InsideLink.Provider value={true}>

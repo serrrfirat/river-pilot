@@ -1,0 +1,213 @@
+/* ---------------------------------------------------------------- decisions
+   A project's page keeps the calls that shaped it (the board's Decisions tab): a filter by who
+   decided, one row per decision that opens in place, and the card an answer links. */
+.rp .seg.sm {
+  padding: 2px;
+  border-radius: 8px;
+}
+.rp .seg.sm button {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.rp .dc-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+.rp .dc-ask {
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .dc-ask .link {
+  font-size: 13px;
+}
+.rp .dcs {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp .dc {
+  border-bottom: 1px solid var(--line);
+}
+.rp .dc-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) 16px;
+  gap: 12px;
+  align-items: start;
+  padding: 13px 6px 13px 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+.rp .dc-row:hover {
+  background: var(--wash);
+}
+.rp .dc-row:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.rp .dc-row time {
+  padding-left: 6px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 21px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .dc-row > svg {
+  margin-top: 3px;
+  color: var(--mute);
+  transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rp .dc.is-open .dc-row > svg {
+  transform: rotate(180deg);
+}
+.rp .dc-m {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+}
+.rp .dc-m b {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+.rp .dc-m .badge {
+  align-self: center;
+}
+.rp .dc-why {
+  flex-basis: 100%;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mid);
+  text-wrap: pretty;
+}
+.rp .dc-by {
+  flex-basis: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .dc-av {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--wash2);
+  color: var(--mid);
+}
+.rp .dc.is-undone .dc-m b {
+  color: var(--mid);
+}
+.rp .dc-more {
+  display: grid;
+  gap: 10px;
+  padding: 0 6px 16px 86px;
+  animation: rp-fade 0.18s ease-out both;
+}
+.rp :is(.dc-under, .dc-undone) {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.rp :is(.dc-under, .dc-undone) > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mute);
+}
+.rp .dc-under .link {
+  flex: none;
+  font-size: 13px;
+}
+.rp .dc-refs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .dc-refs > span:first-child {
+  margin-right: 2px;
+}
+.rp .dc-refs .message-reference {
+  max-width: 280px;
+  font-weight: 500;
+}
+.rp .dc-more .acts {
+  display: flex;
+  gap: 6px;
+}
+.rp .dc-more .acts > .btn.ghost:first-child {
+  margin-left: -12px;
+}
+.rp .dc-empty {
+  padding: 14px 0;
+}
+
+/* The Chief's answer carries the decision it found. It sits in a paragraph, so it is a span. */
+.rp .dref {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--frame);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .dref-h {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rp .dref-h > :is(.dc-av, .cav) {
+  margin-top: 1px;
+}
+.rp .dref-h b {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.rp .dref-h small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .dref .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp .dc-more {
+    animation: none;
+  }
+  .rp .dc-row > svg {
+    transition: none;
+  }
+}
