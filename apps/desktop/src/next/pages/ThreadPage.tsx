@@ -12,6 +12,7 @@ import { markRead } from '../data/actions';
 import { leadOf, projectOfThread, titleOf, type Project } from '../data/model';
 import { go, type ThreadTab } from '../data/route';
 import { useApp } from '../data/store';
+import { useSending } from '../data/sending';
 import { Head, StatePill, Tabs } from '../ui/Head';
 import { modelLabel } from '../ui/models';
 import { ThreadMenu } from './ThreadMenu';
@@ -26,8 +27,12 @@ const TABS = [
 export function threadState(
   thread: Thread,
   waits: number,
+  /** A message of the user's is on its way: the thread is as good as working. */
+  sending = false,
 ): { tone: 'live' | 'warn' | 'idle'; text: string } {
   if (waits) return { tone: 'warn', text: 'Waits on you' };
+  if (sending && thread.status !== 'running' && thread.status !== 'delegating')
+    return { tone: 'live', text: 'Working' };
   if (thread.sleep) return { tone: 'idle', text: `Asleep until ${timeOf(thread.sleep.until)}` };
   switch (thread.status) {
     case 'running':
@@ -67,6 +72,7 @@ export function ThreadPage({
 }) {
   const thread = useApp((state) => state.threads.find((each) => each.id === id));
   const config = useApp((state) => state.config);
+  const sending = useSending(id);
   const unread = thread?.unread;
   useEffect(() => {
     if (unread) void markRead(id);
@@ -76,7 +82,7 @@ export function ThreadPage({
   const lead = project && leadOf(project);
   const speaker: Speaker = lead?.thread.id === id && lead.workers ? 'captain' : 'worker';
   const waits = needs.filter((need) => need.threadId === id && !need.dismissed).length;
-  const state = threadState(thread, waits);
+  const state = threadState(thread, waits, sending);
   const model = modelLabel(thread.model || config.defaultModel, config);
   const title = speaker === 'captain' ? `Captain of ${project?.name}` : titleOf(thread);
   return (

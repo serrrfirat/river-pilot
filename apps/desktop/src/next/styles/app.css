@@ -1751,3 +1751,15 @@
     transition: none;
   }
 }
+
+/* Working, from the frame a message is sent until the work itself shows: the same line the
+   work's fold starts with, so one hands over to the other without a jump. */
+.rp .wf.is-status {
+  animation: rp-fade 0.12s ease-out both;
+}
+.rp .wf.is-status .wf-h:hover {
+  background: none;
+}
+.rp .wf.is-live:not(.is-status) {
+  animation: none;
+}

@@ -20,6 +20,7 @@ import {
   titleOf,
 } from './data/model';
 import { ordered, useProjectOrder } from './data/projectOrder';
+import { useSending } from './data/sending';
 import { useShowChiefMood } from './ui/chief';
 import {
   closeSettings,
@@ -89,7 +90,16 @@ export function App() {
     [threads, warps, repoUrls, chief],
   );
   const needs = useMemo(() => needsOf({ needsHuman }), [needsHuman]);
-  useShowChiefMood(chief, needs);
+  // The Chief thinks from the frame a message to it shows, as its conversation says Working.
+  const chiefSending = useSending(chief?.id ?? '');
+  const chiefNow = useMemo(
+    () =>
+      chief && chiefSending && chief.status !== 'running' && chief.status !== 'delegating'
+        ? { ...chief, status: 'running' as const }
+        : chief,
+    [chief, chiefSending],
+  );
+  useShowChiefMood(chiefNow, needs);
   const closed = useMemo(
     () =>
       threads

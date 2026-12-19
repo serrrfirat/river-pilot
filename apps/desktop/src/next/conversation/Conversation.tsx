@@ -22,6 +22,7 @@ import { reportUnscoped } from '../../report';
 import { useThreadReferences } from '../../threadReferences';
 import type { Item, Thread } from '../../types';
 import { useTranscript } from '../../useTranscript';
+import { slotStatus } from '../../StatusSlot';
 import { groupWork, type WorkRun } from '../../WorkBlock';
 import { isMac } from '../../keys';
 import { ArtifactCard } from '../artifacts/ArtifactCard';
@@ -29,6 +30,7 @@ import { openBeside } from '../artifacts/beside';
 import { madeDocument } from '../artifacts/library';
 import { askInBranch, forkThread } from '../data/actions';
 import { isWorking, titleOf } from '../data/model';
+import { markSending } from '../data/sending';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
@@ -44,6 +46,13 @@ import { WorkFold } from './WorkFold';
 export type Speaker = 'chief' | 'captain' | 'worker';
 
 const NO_ITEMS: Item[] = [];
+/** The line under the latest entry while the thread is at work and its work has not shown yet. */
+const STATUS_WORDS = {
+  working: 'Working',
+  compacting: 'Compacting the conversation',
+  retry: 'Trying again',
+  delegating: 'Waiting on its threads',
+} as const;
 const AT_BOTTOM = 24;
 
 /**
@@ -95,8 +104,32 @@ export const Conversation = memo(function Conversation({
     );
   }, [items, queued, outbox, history.loaded]);
 
+  // A message on its way already counts as the next turn: Working shows with it, in the same
+  // frame, and gives way to the work itself once that arrives (`slotStatus`, as the classic chat).
+  const sending = pending.some((send) => send.state !== 'failed');
+  useLayoutEffect(() => {
+    markSending(thread.id, sending);
+    return () => markSending(thread.id, false);
+  }, [thread.id, sending]);
+  const status =
+    history.loaded || sending
+      ? slotStatus({
+          status: thread.status,
+          items,
+          compacting: !!thread.compacting,
+          retry: !!thread.retry,
+          sending,
+          waits: false,
+        })
+      : 'none';
   const working = isWorking(thread);
   const entries = useMemo(() => groupWork(items, working), [items, working]);
+  // Work already under way says Working on its own fold: one line says it, not two.
+  const folded = working && entries.at(-1)?.kind === 'work';
+  const statusWords =
+    status in STATUS_WORDS && !(status === 'working' && folded)
+      ? STATUS_WORDS[status as keyof typeof STATUS_WORDS]
+      : undefined;
   const names = useMemo(
     () => Object.fromEntries(threads.map((each) => [each.id, titleOf(each)])),
     [threads],
@@ -267,17 +300,31 @@ export const Conversation = memo(function Conversation({
                   );
                 })}
                 {pending.map(({ item, state, delivery }) => (
-                  <div className="me m-host is-pending" key={item.id}>
-                    <small>
-                      {state === 'failed'
-                        ? 'Not sent yet'
-                        : delivery === 'queue'
-                          ? 'After this turn'
-                          : 'Sending'}
-                    </small>
+                  // Once the host has it, it reads as sent while its turn starts.
+                  <div
+                    className={`me m-host${state === 'delivered' && delivery !== 'queue' ? '' : ' is-pending'}`}
+                    key={item.id}
+                  >
+                    {(state !== 'delivered' || delivery === 'queue') && (
+                      <small>
+                        {state === 'failed'
+                          ? 'Not sent yet'
+                          : delivery === 'queue'
+                            ? 'After this turn'
+                            : 'Sending'}
+                      </small>
+                    )}
                     <MyWords item={item} cwd={thread.cwd} references={references} />
                   </div>
                 ))}
+                {statusWords && (
+                  <div className="wf is-live is-status" role="status">
+                    <span className="wf-h">
+                      <span className="spin sm" />
+                      <b>{statusWords}</b>
+                    </span>
+                  </div>
+                )}
                 {!items.length && !pending.length && history.loaded && !before && (
                   <p className="conv-note">Nothing here yet. Say what you need below.</p>
                 )}

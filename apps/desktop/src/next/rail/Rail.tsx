@@ -23,6 +23,7 @@ import {
 } from '../data/model';
 import { isFolded as isPanelFolded, setFolded as setPanelFolded } from '../data/panels';
 import { moveProject } from '../data/projectOrder';
+import { useSending } from '../data/sending';
 import { go, openSettings, usePlace } from '../data/route';
 import { useApp } from '../data/store';
 import { ChiefAvatar, Wordmark } from '../ui/brand';
@@ -692,7 +693,13 @@ type RowProps = Pick<
 function TreeRow({ branch, parentTitle, captain, closable = true, ...row }: RowProps) {
   const { thread, children } = branch;
   const { current, counts, alerts, asking, onAsk, onClose, onKeep } = row;
-  const shape = shapeOf(thread, alerts[thread.id] ?? 0, parentTitle);
+  // A message on its way shows as work at once, as the conversation does.
+  const sending = useSending(thread.id);
+  const shape = shapeOf(
+    sending && thread.status !== 'delegating' ? { ...thread, status: 'running' } : thread,
+    alerts[thread.id] ?? 0,
+    parentTitle,
+  );
   const need = counts.get(thread.id) ?? 0;
   const on = current === thread.id;
   const title = titleOf(thread);

@@ -1,10 +1,14 @@
 /** Times as the new app says them. */
 
+// One formatter for every clock time: making one per call costs a long conversation each render.
+let clock: Intl.DateTimeFormat | undefined;
+
 /** The clock time of `at`, as this machine writes it. */
 export function timeOf(at: string): string {
   const date = new Date(at);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  clock ??= new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+  return clock.format(date);
 }
 
 /** Today, Yesterday, a weekday this week, else the date. */
