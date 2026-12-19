@@ -7,6 +7,7 @@ import type {
   Artifact,
   Config,
   Item,
+  ModelList,
   KeyAction,
   NeedsYouNotice,
   PhoneOfferState,
@@ -30,6 +31,7 @@ import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
 import { connectorsBackend, connectorTurn } from './fixtures/connectors';
+import { examplePreset, exampleSignIn, labProviders, providersLab } from './fixtures/providers';
 import {
   artifactCommentReads,
   artifactDataReads,
@@ -892,6 +894,39 @@ export const scenes = {
       backend: { ...recorded.backend, ...connectorsBackend('working') },
     },
   ),
+  providers: (() => {
+    const lab = providersLab(recorded.backend.models as unknown as ModelList);
+    return scene(
+      'Settings › Models in the new app: an Example account signed in, three key providers, Ollama not running, and the rest to add. A key under 20 characters is refused; a new sign-in finishes in 3 seconds.',
+      {
+        rows,
+        snapshot: {
+          ...snapshot,
+          config: {
+            ...snapshot.config,
+            providers: labProviders(snapshot.config.providers),
+            signIns: { example: exampleSignIn },
+          },
+        },
+        selected: finishedFix,
+        settingsPage: 'endpoints',
+        commands: lab.commands,
+        backend: {
+          ...recorded.backend,
+          ...lab.backend,
+          // A host that checks a provider by listing its models before it is saved.
+          attach: {
+            ...recorded.backend.attach,
+            daemon: {
+              ...recorded.backend.attach.daemon,
+              capabilities: [...recorded.backend.attach.daemon.capabilities, 'check_provider'],
+            },
+          },
+          provider_presets: [examplePreset, ...recorded.backend.provider_presets],
+        },
+      },
+    );
+  })(),
   'connector-calls': scene(
     'A thread reads a Linear issue through its connector, then files a follow-up, its calls named as a Claude Code thread names them: how connector calls read in the trace.',
     stationWaits([

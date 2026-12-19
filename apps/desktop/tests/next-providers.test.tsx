@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import { act as react } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, backend } from '../src/api';
+import { DaemonCapabilities } from '../src/hooks';
+import { appStore } from '../src/next/data/store';
+import { Providers } from '../src/next/settings/ProvidersPage';
+import type { ProviderConfig, ProviderPreset } from '../src/types';
+
+const native = vi.hoisted(() => ({
+  calls: [] as [string, Record<string, unknown> | undefined][],
+  statuses: {} as Record<string, Record<string, unknown>>,
+}));
+
+vi.mock('../src/api', () => ({ act: vi.fn(), backend: vi.fn(), workflow: vi.fn() }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('../src/openLink', () => ({
+  openWebUrl: vi.fn(async () => {}),
+  safeWebUrl: (url?: string) => url,
+}));
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: vi.fn(async (command: string, args?: Record<string, unknown>) => {
+    native.calls.push([command, args]);
+    if (command === 'vendor_sign_ins') return [];
+    const account = String(args?.account);
+    const status = (native.statuses[account] ??= {
+      signedIn: false,
+      ready: false,
+      requiresReauth: false,
+      email: null,
+      plan: null,
+      pending: false,
+      error: null,
+    });
+    if (command === 'sign_in_status') return { ...status };
+    if (command === 'sign_in_begin') {
+      status.pending = true;
+      return null;
+    }
+    if (command === 'sign_in_cancel') {
+      status.pending = false;
+      return null;
+    }
+    return null;
+  }),
+}));
+
+const template = (id: string, fields: Partial<ProviderConfig> = {}): ProviderConfig => ({
+  id,
+  name: id.charAt(0).toUpperCase() + id.slice(1),
+  api: 'chat',
+  baseUrl: `https://api.${id}.example/v1`,
+  auth: 'bearer',
+  credential: `env:${id.toUpperCase()}_API_KEY`,
+  ...fields,
+});
+const preset = (
+  id: string,
+  connect: ProviderPreset['connect'],
+  fields: Partial<ProviderPreset> = {},
+): ProviderPreset => ({
+  id,
+  name: id.charAt(0).toUpperCase() + id.slice(1),
+  description: `${id} models`,
+  connect,
+  default: false,
+  order: 10,
+  providers: [template(id)],
+  ...fields,
+});
+const presets: ProviderPreset[] = [
+  preset('anthropic', 'key'),
+  preset('openrouter', 'key', { keyUrl: 'https://openrouter.example/keys' }),
+  preset('example', 'sign-in', {
+    signIn: 'example',
+    oauth: { name: 'Example', issuer: 'https://auth.example.com', clientId: 'river-pilot' },
+    providers: [template('example', { credential: 'session:example' })],
+  }),
+  preset('custom', 'custom', { providers: [template('custom', { credential: 'none' })] }),
+];
+const anthropic = { ...template('anthropic'), preset: 'anthropic' };
+
+let container: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+let saved: Record<string, unknown>[];
+
+const button = (text: string, within: ParentNode = container) =>
+  [...within.querySelectorAll('button')].find((each) => each.textContent?.trim() === text);
+const card = (id: string) => container.querySelector(`[data-provider="${id}"]`);
+const addRow = (id: string) => container.querySelector(`[data-add="${id}"]`);
+const providers = () => appStore.get().config.providers;
+const flush = () => react(async () => await new Promise((resolve) => setTimeout(resolve, 0)));
+
+async function type(input: HTMLInputElement, value: string) {
+  await react(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+
+async function render() {
+  await react(async () =>
+    root.render(
+      <DaemonCapabilities value={['check_provider']}>
+        <Providers />
+      </DaemonCapabilities>,
+    ),
+  );
+  await flush();
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  native.calls = [];
+  native.statuses = {};
+  saved = [];
+  const config = appStore.get().config;
+  appStore.set({ config: { ...config, providers: [anthropic], signIns: {} } });
+  vi.mocked(act).mockImplementation(async (action) => {
+    const { patch } = action as { action: string; patch: Record<string, unknown> };
+    saved.push(patch);
+    return null;
+  });
+  vi.mocked(backend).mockImplementation(async (method, params) => {
+    if (method === 'provider_presets') return presets;
+    if (method === 'models')
+      return {
+        models: [
+          { id: 'anthropic/claude', model: 'claude', provider: 'anthropic', api: 'messages' },
+        ],
+        errors: [],
+      };
+    if (method === 'check_provider') {
+      const { provider } = params as { provider: ProviderConfig };
+      return provider.credential === 'token:too-short-key'
+        ? { error: 'HTTP 401 Unauthorized: invalid api key' }
+        : { models: ['large'] };
+    }
+    throw new Error(`unexpected ${method}`);
+  });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  react(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+it('shows each provider with how it stands, and offers the rest', async () => {
+  await render();
+  expect(card('anthropic')?.textContent).toContain('Connected · 1 model');
+  expect(button('Add key', addRow('openrouter')!)).toBeTruthy();
+  expect(button('Sign in', addRow('example')!)).toBeTruthy();
+  expect(button('Add', addRow('custom')!)).toBeTruthy();
+  expect(addRow('anthropic')).toBeNull();
+});
+
+it('a refused key stays in its form with why; a good one is saved as the preset’s', async () => {
+  await render();
+  await react(async () => button('Add key', addRow('openrouter')!)!.click());
+  const input = addRow('openrouter')!.querySelector<HTMLInputElement>('input')!;
+  expect(input.type).toBe('password');
+  await type(input, 'too-short-key');
+  await react(async () => button('Check key', addRow('openrouter')!)!.click());
+  await flush();
+  expect(addRow('openrouter')!.querySelector('.conn-err')?.textContent).toMatch(/key/i);
+  expect(addRow('openrouter')!.querySelector('input')!.value).toBe('too-short-key');
+  expect(saved).toEqual([]);
+
+  await type(addRow('openrouter')!.querySelector('input')!, 'a-key-that-is-long-enough');
+  await react(async () => button('Check key', addRow('openrouter')!)!.click());
+  await flush();
+  const added = providers().find((provider) => provider.id === 'openrouter');
+  expect(added).toMatchObject({
+    preset: 'openrouter',
+    credential: 'token:a-key-that-is-long-enough',
+  });
+  expect(saved.at(-1)).toEqual({ providers: [anthropic, added] });
+  expect(card('openrouter')?.className).toContain('is-new');
+});
+
+it('a sign-in is added and begins on one click; Cancel takes it back', async () => {
+  await render();
+  await react(async () => button('Sign in', addRow('example')!)!.click());
+  await flush();
+  expect(saved[0]).toEqual({ signIns: { example: presets[2].oauth } });
+  expect(providers().map(({ id }) => id)).toEqual(['anthropic', 'example']);
+  expect(native.calls.some(([command]) => command === 'sign_in_begin')).toBe(true);
+  await flush();
+  await react(async () => button('Cancel', card('example')!)!.click());
+  await flush();
+  expect(native.calls.some(([command]) => command === 'sign_in_cancel')).toBe(true);
+  expect(providers().map(({ id }) => id)).toEqual(['anthropic']);
+});
+
+it('Remove asks in place before the provider goes', async () => {
+  await render();
+  await react(async () =>
+    card('anthropic')!.querySelector<HTMLButtonElement>('[aria-expanded]')!.click(),
+  );
+  await react(async () => button('Remove…', card('anthropic')!)!.click());
+  expect(card('anthropic')!.textContent).toContain('Remove Anthropic?');
+  expect(saved).toEqual([]);
+  await react(async () => button('Remove', card('anthropic')!)!.click());
+  await flush();
+  expect(saved.at(-1)).toEqual({ providers: [] });
+  expect(card('anthropic')).toBeNull();
+});

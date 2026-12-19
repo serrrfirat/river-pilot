@@ -456,7 +456,7 @@ function ConnectorCard({
   const lit = highlight === 'connected' ? ' is-hi' : fresh ? ' is-new' : '';
   if (removing)
     return (
-      <div className="ord srow conn is-ask" data-connector={connector.id}>
+      <div className="ord srow conn is-ask" data-connector={connector.id} data-setting="connected">
         <div className="pa-top">
           <Tile name={name} preset={preset} custom={custom} />
           <div>
@@ -488,6 +488,7 @@ function ConnectorCard({
     <div
       className={`ord srow conn${open ? ' is-open' : ''}${lit}`}
       data-connector={connector.id}
+      data-setting="connected"
       data-state={connector.state}
       aria-busy={connector.pending || undefined}
     >
@@ -708,7 +709,11 @@ function AddRow({
   if (open && preset?.auth === 'token') {
     const help = preset.tokenUrl && safeWebUrl(preset.tokenUrl);
     return (
-      <div className={`ord srow prov-add is-open${lit}`} data-add={preset.id}>
+      <div
+        className={`ord srow prov-add is-open${lit}`}
+        data-add={preset.id}
+        data-setting="addConnector"
+      >
         <div className="pa-top">
           {tile}
           <div>
@@ -770,7 +775,11 @@ function AddRow({
     const address = url.trim();
     const valid = /^https:\/\/\S+\.\S+/.test(address);
     return (
-      <div className={`ord srow prov-add is-open${lit}`} data-add="custom">
+      <div
+        className={`ord srow prov-add is-open${lit}`}
+        data-add="custom"
+        data-setting="addConnector"
+      >
         <div className="pa-top">
           {tile}
           <div>
@@ -870,7 +879,11 @@ function AddRow({
     );
   }
   return (
-    <div className={`ord srow conn${lit}`} data-add={preset?.id ?? 'custom'}>
+    <div
+      className={`ord srow conn${lit}`}
+      data-add={preset?.id ?? 'custom'}
+      data-setting="addConnector"
+    >
       <div className="pa-top">
         {tile}
         <div>

@@ -135,6 +135,9 @@
   grid-template-columns: 1fr 1.6fr auto;
   gap: 8px;
 }
+.rp .conn-form.one {
+  grid-template-columns: minmax(0, 1fr);
+}
 .rp .conn-form label {
   display: flex;
   flex-direction: column;
@@ -191,7 +194,8 @@
 .rp .conn-d > .acts .grow {
   flex: 1;
 }
-.rp .prov-add form {
+/* a form of fields; a key's form is one row (.keyrow) */
+.rp .prov-add form:not(.keyrow) {
   display: grid;
   gap: 10px;
 }
@@ -202,4 +206,11 @@
 }
 .rp .conn-tok {
   flex: none;
+}
+
+/* Settings › Models: a key's links, side by side under its field */
+.rp .prov-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }

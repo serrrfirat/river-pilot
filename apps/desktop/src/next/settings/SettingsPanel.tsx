@@ -14,6 +14,7 @@ import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { ConnectorsPage } from './ConnectorsPage';
+import { Providers } from './ProvidersPage';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
 import { Group, Row, Select, SettingsContext, Switch } from './parts';
 
@@ -364,45 +365,9 @@ function Models() {
     return rows;
   };
   const efforts = modelEfforts(config.defaultModel);
-  const counts = new Map<string, number>();
-  for (const model of models)
-    if (model.provider) counts.set(model.provider, (counts.get(model.provider) ?? 0) + 1);
   return (
     <>
-      <Group title="Your providers" aside={`${config.providers.length} connected`}>
-        {config.providers.map((provider) => (
-          <Row
-            key={provider.id}
-            id="providers"
-            title={
-              <span className="pa-top">
-                <span className="tile">
-                  {(provider.name ?? provider.id).charAt(0).toUpperCase()}
-                </span>
-                <span>{provider.name ?? provider.id}</span>
-              </span>
-            }
-            about={
-              provider.api === 'claude-code'
-                ? 'Your own Claude Code on this computer, signed in by Claude Code itself'
-                : `${provider.baseUrl}${counts.get(provider.id) ? ` · ${counts.get(provider.id)} models` : ''}`
-            }
-          />
-        ))}
-        <Row
-          id="providers-add"
-          title="Add or change a provider"
-          about="Keys, sign-ins and custom URLs are in the classic Settings for now."
-        >
-          <button
-            className="btn sm ring"
-            type="button"
-            onClick={() => void openSurface('classic').catch(reportUnscoped)}
-          >
-            Open the classic Settings
-          </button>
-        </Row>
-      </Group>
+      <Providers />
       <Group title="New threads">
         <Row
           id="model"

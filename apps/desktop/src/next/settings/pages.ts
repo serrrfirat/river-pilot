@@ -48,6 +48,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['general', 'This computer', 'daily', 'Daily page', 'today list'],
     ['general', 'App', 'classic', 'Use the classic app', 'old previous switch back'],
     ['models', 'Your providers', 'providers', 'Providers', 'api key sign in connect'],
+    [
+      'models',
+      'Add another',
+      'providers-add',
+      'Add a provider',
+      'openai anthropic openrouter google ollama lm studio claude code chatgpt custom url key',
+    ],
     ['models', 'New threads', 'model', 'Model for new threads', 'default model'],
     ['models', 'New threads', 'effort', 'Effort', 'reasoning thinking'],
     ['models', 'New threads', 'reviewer', 'Reviews', 'reviewer model'],
