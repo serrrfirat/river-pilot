@@ -10,6 +10,10 @@
  * (`crates/core/src/artifact_data.rs`). `list_files`, `read_file` and
  * `write_file` keep the files the user picks in the page, which agents read
  * with `read_artifact_file` (`crates/core/src/artifact_files.rs`).
+ *
+ * `connectors` and `connector_read` read through the user's connectors
+ * (Linear, GitHub, Notion, …) with the tools their servers mark read-only,
+ * once the user allows the artifact (`crates/core/src/artifact_tools.rs`).
  */
 
 import { workflow } from './api';
@@ -99,7 +103,44 @@ export const ARTIFACT_TOOLS: readonly PageTool[] = [
   },
 ];
 
+/** The tools that read through the user's connectors, once the user allows the artifact. */
+export const CONNECTOR_TOOLS: readonly PageTool[] = [
+  {
+    name: 'connectors',
+    description:
+      'List the work tools the user connected River Pilot to (such as Linear, GitHub, Notion or Jira). Without connector: each connector, its state and its tool names. With connector: its tools with their input schemas and whether each is readOnly; query narrows them by name or description.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        connector: { type: 'string', description: 'A connector’s id or name.' },
+        query: { type: 'string', description: 'Only tools whose name or description has this.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'connector_read',
+    description:
+      'Run a connector tool its server marks read-only (readOnly in connectors), such as listing issues or reading a doc. It changes nothing. The result is the tool’s text, often JSON.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        connector: { type: 'string', description: 'The connector’s id, from connectors.' },
+        tool: { type: 'string', description: 'The tool’s name, from connectors.' },
+        arguments: { type: 'object', description: 'The tool’s arguments, as its schema says.' },
+      },
+      required: ['connector', 'tool'],
+      additionalProperties: false,
+    },
+  },
+];
+
+/** Whether `name` reads through the user's connectors, which the user allows per artifact. */
+export const isConnectorTool = (name: string) => CONNECTOR_TOOLS.some((tool) => tool.name === name);
+
 const OPERATIONS: Record<string, string> = {
+  connectors: 'artifact_tool',
+  connector_read: 'artifact_tool',
   read_data: 'artifact_data',
   write_data: 'write_artifact_data',
   list_files: 'artifact_files',
@@ -152,11 +193,17 @@ export async function callPageTool(
 ): Promise<ToolResult> {
   try {
     // Listing is reading with no name: a page cannot list by naming one.
-    const input = name === 'list_files' ? {} : args;
+    const input = isConnectorTool(name)
+      ? { tool: name, arguments: args }
+      : name === 'list_files'
+        ? {}
+        : args;
     const result = await workflow<unknown>(threadId, OPERATIONS[name], {
       ...input,
       id: artifactId,
     });
+    // A connector's tool answers in text, as MCP tools do.
+    if (typeof result === 'string') return { content: [{ type: 'text', text: result }] };
     const structured = ownKeys(result) ? result : { result };
     return {
       content: [{ type: 'text', text: JSON.stringify(structured) }],

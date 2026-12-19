@@ -143,6 +143,13 @@ per click, the rate limit), and every request gets a JSON-RPC answer:
   `call('ui/download-file', { contents: [{ type: 'resource', resource: { uri: 'votes.csv', mimeType: 'text/csv', text } }] })`
   (or base64 `blob` for bytes) in a click handler: River Pilot asks the user
   where to save it. `{ isError: true }` means they cancelled.
+- An artifact's page can read the user's connectors (Linear, GitHub, Notion,
+  …): `call('tools/call', { name: 'connectors', arguments: {} })` lists them
+  and their tools, and
+  `call('tools/call', { name: 'connector_read', arguments: { connector: 'linear', tool: 'list_issues', arguments: { … } } })`
+  runs a read-only one; `content[0].text` is its answer, often JSON. The
+  user allows each artifact once, so the first read can wait, and a page
+  without connectors gets an error result: show it and carry on.
 - An artifact's page can ask the thread's model with
   `call('sampling/createMessage', { messages: [{ role: 'user', content: { type: 'text', text } }], systemPrompt, maxTokens: 400 })`;
   the answer's `content.text` is the reply. The user allows each artifact
