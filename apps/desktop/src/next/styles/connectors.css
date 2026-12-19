@@ -1,0 +1,205 @@
+/* Settings › Connectors (settings/ConnectorsPage.tsx), ported from the design board's round 8:
+   one card each, its tools when open. */
+.rp .srow.conn {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+}
+.rp .srow.conn.is-open {
+  flex-direction: row;
+  gap: 0 16px;
+}
+.rp .srow.conn small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rp .srow.conn.is-ask {
+  background: var(--badbg);
+}
+.rp .srow.conn.is-ask .acts {
+  display: flex;
+  gap: 6px;
+}
+.rp .cdot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.rp .cdot.is-warn {
+  background: #f5a524;
+  box-shadow: 0 0 0 3px rgb(245 165 36 / 0.2);
+}
+.rp .cdot.is-off {
+  background: var(--field);
+}
+.rp .conn-d {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.rp .conn-d > .srow {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.rp .conn-tools {
+  display: grid;
+  gap: 7px;
+}
+.rp .conn-tools p {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.rp .conn-tools p b {
+  font-weight: 600;
+}
+.rp .conn-tools p .n {
+  font-size: 12.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .conn-tools p > span:last-child {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--mute);
+}
+.rp .conn-tools p + .chips + p {
+  margin-top: 6px;
+}
+.rp .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.rp .chips .chip.mono {
+  font-size: 11.5px;
+  color: var(--mid);
+}
+.rp .chip.more {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink);
+  font-weight: 600;
+}
+.rp .chip.more:hover {
+  background: var(--wash);
+}
+.rp .conn-adv {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  margin-left: -6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mid);
+}
+.rp .conn-adv:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .conn-advb {
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.rp .conn-advb .ev-row small {
+  max-width: 64%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .conn-d > .acts {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rp .conn-d > .acts .muted {
+  font-size: 12.5px;
+}
+.rp .conn-form {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr auto;
+  gap: 8px;
+}
+.rp .conn-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.rp .conn-form .fld {
+  width: 100%;
+}
+.rp .prov-add .acts {
+  display: flex;
+  gap: 6px;
+}
+.rp .conn-empty .bx {
+  padding: 14px 16px;
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .tile.xs {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.rp .srow.conn .tile,
+.rp .prov-add .tile {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .srow.conn .tile svg {
+  display: block;
+}
+.rp .cdot.is-bad {
+  background: var(--bad);
+}
+.rp .srow.conn small .spin.sm {
+  width: 11px;
+  height: 11px;
+}
+.rp .conn-err {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--bad);
+}
+.rp .conn-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rp .conn-d > .acts .grow {
+  flex: 1;
+}
+.rp .prov-add form {
+  display: grid;
+  gap: 10px;
+}
+.rp .prov-add .acts .spin.sm,
+.rp .keyrow .btn .spin.sm {
+  width: 12px;
+  height: 12px;
+}
+.rp .conn-tok {
+  flex: none;
+}

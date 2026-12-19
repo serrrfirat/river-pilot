@@ -10,6 +10,7 @@ import './styles/fonts.css';
 import './styles/pilot.css';
 import './styles/app.css';
 import './styles/artifacts.css';
+import './styles/connectors.css';
 
 /** Mounts the new app in the window's root, as the classic page mounts its own. */
 export function mount() {

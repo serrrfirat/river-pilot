@@ -23,6 +23,7 @@ const accepted = new Set([
   'compose_save_draft',
   'execute_edit_command',
   'frontend_loaded',
+  'open_artifact_window',
   'open_themes_folder',
   'reconnect_now',
   'release_restart',
@@ -174,6 +175,8 @@ export function installHost(scene: Scene): LabReport {
           if (perThread && operation in perThread)
             return replay(perThread[operation], (args.input ?? {}) as Record<string, unknown>);
           if (operation === 'share_list') return { shares: [] };
+          // A scene without artifacts has none: the new app's Chief counts unread ones.
+          if (operation === 'plans') return { plans: [] };
           if (operation === 'pr_preview')
             return replay(
               labPullRequest(String((args.input as { url?: unknown } | undefined)?.url)),

@@ -12,8 +12,9 @@ const NEW_FOLDER_ICON = `${FOLDER_ICON} M10 9.5v4M8 11.5h4`;
 const OUT_ICON = 'm6 6 8 8m0-8-8 8';
 const UNREAD_ICON = 'M10 7.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5Z';
 const ARCHIVE_ICON = 'M3 4.5h14v3H3Z M4.5 7.5V16h11V7.5 M8.5 10.5h3';
+// One app window, not two overlapping (that reads as Copy).
 const WINDOW_ICON =
-  'M17.5 7.5V5a1.5 1.5 0 0 0-1.5-1.5H3.5A1.5 1.5 0 0 0 2 5v8a1.5 1.5 0 0 0 1.5 1.5h3 M10.5 11h7v5.5h-7Z';
+  'M3.5 3.5h13A1.5 1.5 0 0 1 18 5v10a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15V5a1.5 1.5 0 0 1 1.5-1.5Z M2 7h16 M5.5 3.5V7 M8.5 3.5V7';
 
 /**
  * What can be done with one artifact where the user keeps it: pin it to the top of the library,

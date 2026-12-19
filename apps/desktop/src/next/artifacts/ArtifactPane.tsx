@@ -577,6 +577,8 @@ function Reader({
               onToggle={() => (commentsOpen ? closeComments() : openComments())}
             />
           )}
+          {/* The page's permissions (replies, the model, connectors) show here once asked. */}
+          <span className="art-perms" ref={setPerms} />
           {viewing === undefined && (
             <ReadAloudButton
               owner={artifact.id}
@@ -587,8 +589,6 @@ function Reader({
               selection={page && view === 'preview' ? pageSelection : undefined}
             />
           )}
-          {/* The page's permissions (replies, the model, connectors) show here once asked. */}
-          <span className="art-perms" ref={setPerms} />
         </span>
         <span className="grow" />
         <button
@@ -620,7 +620,7 @@ function Reader({
             title="Open in its own window"
             onClick={() => openOwnWindow(artifact, owner)}
           >
-            <Icon name="popout" size={14} />
+            <Icon name="window" size={14} />
           </button>
         )}
         {artifact.kind === 'brief' && (

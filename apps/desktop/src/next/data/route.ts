@@ -10,7 +10,8 @@ export type Route =
 
 export type ChiefTab = 'conversation' | 'daily' | 'artifacts' | 'memory';
 export type ThreadTab = 'conversation' | 'instructions' | 'scratchpad';
-export type SettingsPage = 'general' | 'models' | 'agents' | 'computers' | 'look' | 'privacy';
+export type SettingsPage =
+  'general' | 'models' | 'connectors' | 'agents' | 'computers' | 'look' | 'privacy';
 
 interface Place {
   route: Route;

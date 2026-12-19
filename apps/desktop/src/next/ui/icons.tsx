@@ -354,9 +354,23 @@ const P = {
     ['circle', { cx: '19', cy: '12', r: '1' }],
     ['circle', { cx: '5', cy: '12', r: '1' }],
   ],
-  popout: [
-    ['path', { d: 'M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4' }],
-    ['rect', { width: '10', height: '7', x: '12', y: '13', rx: '2' }],
+  plug: [
+    ['path', { d: 'M12 22v-5' }],
+    ['path', { d: 'M9 8V2' }],
+    ['path', { d: 'M15 8V2' }],
+    ['path', { d: 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z' }],
+  ],
+  server: [
+    ['rect', { width: '20', height: '8', x: '2', y: '2', rx: '2', ry: '2' }],
+    ['rect', { width: '20', height: '8', x: '2', y: '14', rx: '2', ry: '2' }],
+    ['line', { x1: '6', x2: '6.01', y1: '6', y2: '6' }],
+    ['line', { x1: '6', x2: '6.01', y1: '18', y2: '18' }],
+  ],
+  window: [
+    ['rect', { width: '20', height: '16', x: '2', y: '4', rx: '2' }],
+    ['path', { d: 'M10 4v4' }],
+    ['path', { d: 'M2 8h20' }],
+    ['path', { d: 'M6 4v4' }],
   ],
   deck: [
     ['path', { d: 'M2 3h20' }],

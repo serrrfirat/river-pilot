@@ -1,5 +1,5 @@
 import { getVersion } from '@tauri-apps/api/app';
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { openFileDialog } from '../../fileDialog';
 import { useHosts } from '../../hosts';
 import { useModelCatalog } from '../../model-catalog';
@@ -13,7 +13,9 @@ import { shortPath } from '../ui/path';
 import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
+import { ConnectorsPage } from './ConnectorsPage';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
+import { Group, Row, Select, SettingsContext, Switch } from './parts';
 
 const save = (patch: Record<string, unknown>) => void setConfig(patch).catch(reportUnscoped);
 
@@ -159,6 +161,7 @@ export function SettingsPanel({ page }: { page: SettingsPage }) {
                 <SettingsContext.Provider value={highlight}>
                   {page === 'general' && <General />}
                   {page === 'models' && <Models />}
+                  {page === 'connectors' && <ConnectorsPage />}
                   {page === 'agents' && <Agents />}
                   {page === 'computers' && <Computers />}
                   {page === 'look' && <Look />}
@@ -177,104 +180,6 @@ export function SettingsPanel({ page }: { page: SettingsPage }) {
         </div>
       </div>
     </div>
-  );
-}
-
-const SettingsContext = createContext<string | null>(null);
-
-function Group({
-  title,
-  aside,
-  children,
-}: {
-  title: string;
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
-  return (
-    <section className="box set-g">
-      <header>
-        {title}
-        {aside ? <span>{aside}</span> : null}
-      </header>
-      <div className="bx">{children}</div>
-    </section>
-  );
-}
-
-function Row({
-  id,
-  title,
-  about,
-  children,
-}: {
-  id: string;
-  title: ReactNode;
-  about?: ReactNode;
-  children?: ReactNode;
-}) {
-  const highlight = useContext(SettingsContext);
-  return (
-    <div className={`ord srow${highlight === id ? ' is-hi' : ''}`} data-setting={id}>
-      <div>
-        <b>{title}</b>
-        {about && <small>{about}</small>}
-      </div>
-      {children}
-    </div>
-  );
-}
-
-function Switch({
-  on,
-  label,
-  onChange,
-}: {
-  on: boolean;
-  label: string;
-  onChange(on: boolean): void;
-}) {
-  return (
-    <button
-      className={`switch${on ? ' is-on' : ''}`}
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={() => onChange(!on)}
-    >
-      <i />
-    </button>
-  );
-}
-
-function Select<T extends string>({
-  value,
-  options,
-  label,
-  onChange,
-}: {
-  value: T;
-  options: readonly (readonly [T, string])[];
-  label: string;
-  onChange(value: T): void;
-}) {
-  return (
-    <span className="selw">
-      <select
-        className="sel"
-        value={value}
-        aria-label={label}
-        onChange={(event) => onChange(event.target.value as T)}
-      >
-        {options.map(([key, text]) => (
-          <option key={key} value={key}>
-            {text}
-          </option>
-        ))}
-      </select>
-      <Icon name="down" size={14} />
-    </span>
   );
 }
 

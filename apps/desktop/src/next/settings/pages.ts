@@ -1,10 +1,16 @@
 import type { SettingsPage } from '../data/route';
 import type { IconName } from '../ui/icons';
 
-/** Settings' six pages, in order: key, title, icon, and what each holds. */
+/** Settings' seven pages, in order: key, title, icon, and what each holds. */
 export const SETTINGS_PAGES: readonly (readonly [SettingsPage, string, IconName, string])[] = [
   ['general', 'General', 'gear', 'Where projects live, what tells you things, and this computer.'],
   ['models', 'Models', 'cpu', 'Your providers, and the model each new thread starts with.'],
+  [
+    'connectors',
+    'Connectors',
+    'plug',
+    'Where your team works. Agents read issues, docs and errors there, signed in once on this computer.',
+  ],
   [
     'agents',
     'Agents',
@@ -46,6 +52,21 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['models', 'New threads', 'effort', 'Effort', 'reasoning thinking'],
     ['models', 'New threads', 'reviewer', 'Reviews', 'reviewer model'],
     ['models', 'Web search', 'web', 'Web search', 'search serper hosted'],
+    ['connectors', 'Connected', 'connected', 'Your connectors', 'mcp linear notion signed in'],
+    [
+      'connectors',
+      'Add another',
+      'addConnector',
+      'Add a connector',
+      'github basecamp jira confluence sentry linear notion mcp server url token oauth',
+    ],
+    [
+      'connectors',
+      'What agents may do',
+      'connChanges',
+      'Changes in connectors',
+      'file issue write comment ask permission',
+    ],
     ['agents', 'Ask me before', 'edits', 'File edits', 'approval policy permission'],
     ['agents', 'Ask me before', 'shell', 'Shell commands', 'approval policy permission terminal'],
     ['agents', 'Memory', 'memOn', 'Memory', 'remember'],
