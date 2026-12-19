@@ -178,6 +178,8 @@ export function labArtifacts(threadIds: string[]): Artifact[] {
     revision: index === 0 ? 3 : 1,
     at: `2026-12-1${8 - index}T1${index}:20:00Z`,
     unread: index === 0,
+    // Two folders, so the library shows its folder filter and column.
+    ...(index === 0 ? { folder: 'Reliability' } : index === 1 ? { folder: 'Launch' } : {}),
   }));
   made.push({
     id: 'lab-artifact-release',
@@ -188,22 +190,57 @@ export function labArtifacts(threadIds: string[]): Artifact[] {
     text: releaseNotes,
     revision: 2,
     at: '2026-12-14T15:05:00Z',
+    // The oldest artifact, pinned, so it leads the list.
+    pinned: true,
+    folder: 'Launch',
   });
   return made;
 }
 
-/** `plans` and `plan` answers for `artifacts`. */
+/**
+ * `plans` and `plan` answers for `artifacts`, and `set_brief_states`, which pins
+ * and files them in place as a daemon does.
+ */
 export function artifactReads(artifacts: Artifact[]): Record<string, unknown> {
-  const summaries = artifacts.map((artifact): PlanSummary => {
-    const summary: Partial<Artifact> = { ...artifact };
-    delete summary.text;
-    delete summary.html;
-    return summary as PlanSummary;
-  });
+  const summaries = () =>
+    artifacts.map((artifact): PlanSummary => {
+      const summary: Partial<Artifact> = { ...artifact };
+      delete summary.text;
+      delete summary.html;
+      return summary as PlanSummary;
+    });
+  type Update = {
+    id: string;
+    pinned?: boolean;
+    folder?: string;
+    unread?: boolean;
+    archived?: boolean;
+  };
   return {
-    plans: { plans: summaries },
+    plans: () => ({ plans: summaries() }),
     plan: (asked: { id?: string }) =>
       artifacts.find((artifact) => artifact.id === asked.id) ?? null,
+    set_brief_states: ({ updates = [] }: { updates?: Update[] }) => {
+      const updated = updates.flatMap((update) => {
+        const artifact = artifacts.find((each) => each.id === update.id);
+        if (!artifact) return [];
+        if (update.unread !== undefined) artifact.unread = update.unread;
+        if (update.archived !== undefined) artifact.archived = update.archived;
+        if (update.pinned !== undefined) artifact.pinned = update.pinned || undefined;
+        if (update.folder !== undefined) artifact.folder = update.folder.trim() || undefined;
+        return [
+          {
+            id: artifact.id,
+            threadId: artifact.threadId,
+            unread: artifact.unread,
+            archived: artifact.archived,
+            pinned: artifact.pinned === true,
+            folder: artifact.folder ?? '',
+          },
+        ];
+      });
+      return { updated, unsupported: [], failed: [] };
+    },
   };
 }
 

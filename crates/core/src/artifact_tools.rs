@@ -51,8 +51,8 @@ pub(crate) async fn run(
     input: &Value,
     lookup: impl Fn(&str) -> Option<Arc<dyn ToolPlugin>>,
 ) -> Result<Value> {
-    let call: Use = serde_json::from_value(input.clone())
-        .context("A read is {id, tool, arguments}")?;
+    let call: Use =
+        serde_json::from_value(input.clone()).context("A read is {id, tool, arguments}")?;
     ensure!(
         PAGE_TOOLS.contains(&call.tool.as_str()),
         "A page reads with {}, not {}",

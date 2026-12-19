@@ -9620,7 +9620,10 @@ body,
 }
 /* Reserve readable space for the flexible Title column even in narrow 420px side panes. */
 .brief-list .file-list-table {
-  min-width: 660px;
+  min-width: 720px;
+}
+.brief-list.has-folders .file-list-table {
+  min-width: 840px;
 }
 .plan-state {
   padding: 1px 6px;
@@ -9657,6 +9660,13 @@ body,
 .brief-thread.is-unread {
   color: var(--text);
   font-weight: 600;
+}
+.brief-folder {
+  display: block;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .brief-title {
   color: var(--text);
@@ -9778,6 +9788,125 @@ body,
   color: var(--text);
   border-color: color-mix(in srgb, var(--brief) 45%, var(--border));
   background: color-mix(in srgb, var(--brief) 12%, var(--canvas));
+}
+/* The folder filter reads as one of the toolbar's toggles: the same box, with a native list. */
+.brief-folder-filter {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 200px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  transition:
+    background 0.12s,
+    color 0.12s;
+}
+.brief-folder-filter:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+.brief-folder-filter[data-active] {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--brief) 45%, var(--border));
+  background: color-mix(in srgb, var(--brief) 12%, var(--canvas));
+}
+.brief-folder-filter:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.brief-folder-filter svg {
+  position: absolute;
+  left: 9px;
+  pointer-events: none;
+}
+.brief-folder-filter svg.brief-folder-chevron {
+  left: auto;
+  right: 8px;
+  width: 10px;
+  height: 10px;
+}
+.brief-folder-filter select {
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 24px 5px 27px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+}
+.brief-folder-filter select:focus-visible {
+  outline: none;
+}
+.artifact-folder-menu {
+  max-width: 280px;
+}
+.artifact-folder-menu [role='menuitem'] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-folder-menu [role='menuitem'][aria-current='true'] {
+  background: var(--selected);
+}
+.artifact-folder-menu svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--muted);
+}
+.artifact-folder-prompt {
+  position: fixed;
+  z-index: 200;
+  display: grid;
+  gap: 8px;
+  width: 260px;
+  max-width: calc(100vw - 16px);
+  padding: 12px;
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px #00000022;
+  font-size: 12px;
+}
+.artifact-folder-prompt label {
+  font-weight: 600;
+  color: var(--text);
+}
+.artifact-folder-prompt input {
+  padding: 6px 8px;
+}
+.artifact-folder-problem {
+  margin: 0;
+  color: var(--error);
+  font-size: 11px;
+}
+.artifact-folder-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.artifact-folder-prompt-actions button {
+  padding: 5px 12px;
 }
 .brief-list .file-list-table thead tr.file-list-bulk-active > :is(th, td) {
   background: color-mix(in srgb, var(--brief) 7%, var(--surface));

@@ -1060,6 +1060,7 @@ fn sqlite_wal_concurrent_writer_with_write_transactions_never_busy() -> Result<(
             host: None,
             unread: Some(false),
             archived: Some(true),
+            ..Default::default()
         }])?;
         let _ = store.revoke_pairing(&format!("phone-{i}"), "gen-1")?;
         let _ = log::prune(&store.conn, i as i64, 10)?;

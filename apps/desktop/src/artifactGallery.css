@@ -173,6 +173,18 @@
   background: var(--unread);
 }
 
+.artifact-tile-pin {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--brief);
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .artifact-tile-open:has(.artifact-tile-unread) .artifact-tile-title {
   font-weight: 600;
 }

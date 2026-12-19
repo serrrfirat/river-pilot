@@ -486,6 +486,10 @@ export interface Artifact {
   unread?: boolean;
   /** Whether a brief has been archived out of the active Briefs list. */
   archived?: boolean;
+  /** Whether the user pinned the artifact to the top of the library. */
+  pinned?: boolean;
+  /** The library folder the user filed the artifact in; absent when none. */
+  folder?: string;
   /** The revision Build last started the owner on. */
   builtRevision?: number;
   /** The request that Build started the owner on. */

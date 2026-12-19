@@ -119,9 +119,14 @@ async fn a_page_reads_through_connectors_for_its_own_thread_only() -> Result<()>
     .expect_err("only read tools");
     assert!(format!("{changing:#}").contains("Settings → Connectors"));
     // So is a host without connectors.
-    let missing = run(&core, &owner, &json!({"id": id, "tool": "connectors"}), |_| None)
-        .await
-        .expect_err("no connectors here");
+    let missing = run(
+        &core,
+        &owner,
+        &json!({"id": id, "tool": "connectors"}),
+        |_| None,
+    )
+    .await
+    .expect_err("no connectors here");
     assert!(format!("{missing:#}").contains("not set up on this computer"));
     assert_eq!(threads.lock().len(), 2, "nothing refused ran");
 
