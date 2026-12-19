@@ -183,6 +183,45 @@ export async function forkThread(thread: Pick<Thread, 'id'>, item?: string): Pro
   return created;
 }
 
+/**
+ * Asks `text` again in a branch of `thread`, for Retry and for an edited message: a fork with
+ * the thread's history through `before`, the item just before the message asked again, on
+ * `model` when one is chosen. The thread itself stays as it was. The message waits in the
+ * outbox until the fork's history has copied, and the fork starts on it then. A thread's first
+ * message has nothing before it, so its branch is a new thread in the same project, on the
+ * same model. Resolves the branch's id once it exists, to open it.
+ */
+export async function askInBranch(
+  thread: Thread,
+  before: string | undefined,
+  text: string,
+  { model, attachments = [] }: { model?: string; attachments?: Attachment[] } = {},
+): Promise<string> {
+  let id: string;
+  let made: Promise<unknown>;
+  if (before) {
+    id = (await forkThread(thread, before)).id;
+    made = Promise.resolve();
+  } else {
+    const fresh = createThread({ projectOf: thread.id, warp: thread.warp });
+    id = fresh.id;
+    made = fresh.created;
+  }
+  const runOn = model ?? (before ? undefined : thread.model || undefined);
+  const effort = thread.effort || appStore.get().config.defaultEffort;
+  void made
+    .then(
+      async () => {
+        if (runOn) await act({ action: 'set_model', id, model: runOn, effort });
+        await send({ id }, text, { attachments });
+      },
+      // A thread its host never made was reported where it was made.
+      () => {},
+    )
+    .catch((error: unknown) => report(error, id));
+  return id;
+}
+
 /** Answers a question or a decision a thread asked: shown at once, delivered by the outbox. */
 export const answer = (threadId: string, question: string, answers: Record<string, Answer>) =>
   localActions.answer(threadId, question, answers);

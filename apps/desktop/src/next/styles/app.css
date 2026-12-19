@@ -2,7 +2,8 @@
    and the app draws from real data — Markdown answers, the window's own chrome, search results in
    the rail, the conversation's notes, and Settings rows. Same tokens, same .rp scope. */
 
-.rp {
+.rp,
+:root[data-surface='next'] body {
   --syntax-keyword: #cf222e;
   --syntax-string: #0a3069;
   --syntax-literal: #0550ae;
@@ -10,7 +11,8 @@
   --syntax-invalid: #cf222e;
   --syntax-tag: #116329;
 }
-:root[data-theme='dark'] .rp {
+:root[data-theme='dark'] .rp,
+:root[data-theme='dark'][data-surface='next'] body {
   --syntax-keyword: #ff7b72;
   --syntax-string: #a5d6ff;
   --syntax-literal: #79c0ff;
@@ -345,6 +347,53 @@
   background: var(--wash2);
   color: var(--ink);
 }
+/* In an answer a block carries its language, Wrap and Copy in a strip, as the board draws it. */
+.rp .code-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 38px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--line);
+}
+.rp .code-lang {
+  flex: 1;
+  font: 500 11.5px var(--mono);
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .code-head button,
+.rp .markdown-code-block .code-head .copy-code {
+  position: static;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: auto;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  background: none;
+  opacity: 1;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mid);
+}
+.rp .code-head button:hover,
+.rp .markdown-code-block .code-head .copy-code:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .code-head .code-wrap[aria-pressed='true'] {
+  background: var(--wash2);
+  color: var(--ink);
+}
+.rp .markdown-code-block.is-wrap pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .rp .markdown-code-block .tok-keyword {
   color: var(--syntax-keyword);
 }
@@ -401,30 +450,60 @@
 .rp .markdown-table td:first-child {
   padding-left: 0;
 }
+/* A table sits in a card; its strip says "table" and holds Copy ▾ and, when it is wider than the
+   answer, Expand. */
+.rp .markdown-table-frame {
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.rp .markdown-table-clip {
+  padding: 0 14px 2px;
+}
+.rp .markdown-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.rp .markdown-table tr:last-child td {
+  border-bottom: 0;
+}
 .rp .markdown-table-tools {
-  position: absolute;
-  top: -30px;
-  right: 0;
   display: flex;
-  gap: 2px;
-  opacity: 0;
-  transition: opacity 0.12s;
+  align-items: center;
+  height: 36px;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--line);
 }
-.rp .markdown-table-block:hover .markdown-table-tools,
-.rp .markdown-table-tools[data-open] {
-  opacity: 1;
-}
-.rp .markdown-table-tools button {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-  display: grid;
-  place-items: center;
+.rp .markdown-table-tools::before {
+  content: 'table';
+  margin-right: auto;
+  font: 500 11.5px var(--mono);
   color: var(--mute);
 }
-.rp .markdown-table-tools button:hover {
+.rp .markdown-table-actions {
+  display: flex;
+  gap: 2px;
+}
+.rp .markdown-table-tools button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mid);
+  white-space: nowrap;
+}
+.rp .markdown-table-tools button:hover,
+.rp .markdown-table-tools button[aria-expanded='true'] {
   background: var(--wash);
   color: var(--ink);
+}
+.rp .markdown-table-tools svg {
+  flex: none;
 }
 .rp .file-reference {
   display: inline-flex;
@@ -767,4 +846,443 @@
   border-radius: 10px;
   object-fit: cover;
   box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* ---------------------------------------------------------------- references in answers
+   Pull requests, commits, threads and artifacts read as chips (the board's .rf): a pull request
+   shows its state in its icon, green open, violet merged, red when its checks fail. */
+.rp :is(.pr-reference, .commit-link, .message-reference) {
+  position: relative;
+  top: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 21px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  vertical-align: middle;
+  background: var(--wash);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.12s;
+}
+.rp :is(.pr-reference, .commit-link, .message-reference):hover,
+.rp .pr-reference[aria-describedby] {
+  background: var(--wash2);
+  text-decoration: none;
+}
+.rp .message-reference:disabled {
+  color: var(--mute);
+  cursor: default;
+}
+.rp .message-reference > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .message-reference.thread-mention {
+  max-width: 260px;
+}
+.rp .message-reference svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+.rp .commit-link {
+  font: 500 11.5px var(--mono);
+}
+.rp .pr-reference::before,
+.rp .commit-link::before {
+  content: '';
+  flex: none;
+  width: 13px;
+  height: 13px;
+  background: var(--mid);
+  -webkit-mask: var(--glyph) center / contain no-repeat;
+  mask: var(--glyph) center / contain no-repeat;
+}
+.rp .pr-reference {
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='18' cy='18' r='3'/%3E%3Ccircle cx='6' cy='6' r='3'/%3E%3Cpath d='M13 6h3a2 2 0 0 1 2 2v7M6 9v12'/%3E%3C/svg%3E");
+}
+.rp .pr-reference:has(.pr-reference-dot.merged) {
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='18' cy='18' r='3'/%3E%3Ccircle cx='6' cy='6' r='3'/%3E%3Cpath d='M6 21V9a9 9 0 0 0 9 9'/%3E%3C/svg%3E");
+}
+.rp .commit-link {
+  --glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='3.5'/%3E%3Cpath d='M3 12h5.5M15.5 12H21'/%3E%3C/svg%3E");
+}
+.rp .pr-reference:has(.pr-reference-dot.passed)::before {
+  background: var(--ok);
+}
+.rp .pr-reference:has(.pr-reference-dot.merged)::before {
+  background: var(--merged);
+}
+.rp .pr-reference:has(.pr-reference-dot.failed)::before {
+  background: var(--bad);
+}
+.rp .pr-reference:has(.pr-reference-dot.pending)::before {
+  background: var(--runc);
+}
+.rp .pr-reference:has(.pr-reference-dot.stale)::before {
+  opacity: 0.5;
+}
+.rp .pr-reference .pr-reference-dot {
+  display: none;
+}
+
+/* ---------------------------------------------------------------- layers classic pieces open on the body
+   Menus (Copy ▾ on a table, a link's right-click), a pull request's card and the lightbox are
+   drawn outside .rp, so they take the app's type here; the tokens sit on the body. */
+:root[data-surface='next'] :is(.context-menu, .thread-tooltip, .lightbox) {
+  font:
+    500 13.5px/1.45 Figtree,
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    sans-serif;
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  color: var(--ink);
+  text-align: left;
+}
+:root[data-surface='next'] :is(.context-menu, .thread-tooltip, .lightbox) button {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+:root[data-surface='next'] .context-menu {
+  position: fixed;
+  z-index: 200;
+  min-width: 220px;
+  padding: 6px;
+  display: grid;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 40px -16px rgb(0 0 0 / 0.32);
+  user-select: none;
+  -webkit-user-select: none;
+  animation: rp-card 0.14s ease-out both;
+}
+:root[data-surface='next'] .context-menu:focus {
+  outline: none;
+}
+:root[data-surface='next'] .context-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+:root[data-surface='next']
+  .context-menu
+  button:is(:hover, :focus-visible, [data-active='true']):not([aria-disabled='true']) {
+  background: var(--wash);
+  outline: none;
+}
+:root[data-surface='next'] .context-menu button[aria-disabled='true'] {
+  color: var(--mute);
+  cursor: default;
+}
+:root[data-surface='next'] .context-menu button.danger:not(:disabled) {
+  color: var(--bad);
+}
+:root[data-surface='next'] .context-menu button svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  color: var(--mute);
+}
+:root[data-surface='next'] .context-menu kbd {
+  margin-left: auto;
+  padding-left: 16px;
+  font: 500 12px var(--mono);
+  color: var(--mute);
+}
+:root[data-surface='next'] .context-menu hr {
+  margin: 5px 2px;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* A pull request's card, as the board's .hc: its repository and number, its title, its state. */
+:root[data-surface='next'] .thread-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  max-width: 340px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 40px -16px rgb(0 0 0 / 0.32);
+  color: var(--mid);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  pointer-events: none;
+  animation: rp-card 0.14s ease-out both;
+}
+:root[data-surface='next'] .thread-tooltip:is(.pr-preview, [data-interactive]) {
+  pointer-events: auto;
+}
+:root[data-surface='next'] .thread-tooltip.pr-preview {
+  width: 340px;
+  display: grid;
+  gap: 6px;
+}
+:root[data-surface='next'] .thread-tooltip strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+:root[data-surface='next'] .pr-preview-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+:root[data-surface='next'] .pr-preview-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 11.5px var(--mono);
+  color: var(--mute);
+}
+:root[data-surface='next'] .pr-preview-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+:root[data-surface='next'] .link-hover-action {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--mute);
+}
+:root[data-surface='next'] .link-hover-action:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+:root[data-surface='next'] .link-hover-action svg {
+  width: 13px;
+  height: 13px;
+}
+:root[data-surface='next'] .thread-tooltip-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+:root[data-surface='next'] .pr-reference-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--field);
+}
+:root[data-surface='next'] .pr-reference-dot.passed {
+  background: var(--ok);
+}
+:root[data-surface='next'] .pr-reference-dot.failed {
+  background: var(--bad);
+}
+:root[data-surface='next'] .pr-reference-dot.pending {
+  background: var(--runc);
+}
+:root[data-surface='next'] .pr-reference-dot.merged {
+  background: var(--merged);
+}
+:root[data-surface='next'] .pr-reference-dot.stale {
+  opacity: 0.45;
+}
+:root[data-surface='next'] .pr-preview-branches {
+  font: 500 11.5px var(--mono);
+  color: var(--mute);
+}
+
+/* The lightbox: an expanded table, a picture at full size. */
+:root[data-surface='next'] .lightbox {
+  width: calc(100vw - 64px);
+  height: calc(100vh - 64px);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 30px 80px -20px rgb(0 0 0 / 0.5);
+}
+:root[data-surface='next'] .lightbox[data-bounded] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+}
+:root[data-surface='next'] .lightbox[open] {
+  display: flex;
+  flex-direction: column;
+}
+:root[data-surface='next'] .lightbox::backdrop {
+  background: rgb(0 0 0 / 0.55);
+}
+:root[data-surface='next'] .lightbox[data-bare] {
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+:root[data-surface='next'] .lightbox header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0 8px 0 18px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-surface='next'] .lightbox header > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+:root[data-surface='next'] .lightbox header button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mid);
+}
+:root[data-surface='next'] .lightbox header button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+:root[data-surface='next'] .zoom-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+:root[data-surface='next'] .zoom-controls .zoom-percent {
+  min-width: 5ch;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-surface='next'] .zoom-viewer {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+:root[data-surface='next'] .zoom-viewer[data-dragging] {
+  cursor: grabbing;
+}
+:root[data-surface='next'] .zoom-viewer[data-fitted] {
+  cursor: default;
+}
+:root[data-surface='next'] .zoom-viewer img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  border-radius: 10px;
+  background: var(--bg);
+  transform-origin: 0 0;
+  -webkit-user-drag: none;
+}
+:root[data-surface='next'] .zoom-viewer img:not([data-placed]) {
+  visibility: hidden;
+}
+:root[data-surface='next'] .table-lightbox-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 18px 18px;
+}
+:root[data-surface='next'] .table-lightbox-content table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+:root[data-surface='next'] .table-lightbox-content th {
+  position: sticky;
+  top: 0;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--field);
+  background: var(--bg);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+  white-space: nowrap;
+}
+:root[data-surface='next'] .table-lightbox-content td {
+  max-width: 60ch;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+/* Retry under an answer: the same model or another; each runs in a fork. */
+.rp .retry-pop {
+  width: 300px;
+}
+.rp .retry-list {
+  max-height: 264px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.rp .retry-pop .mp-f {
+  margin-top: 4px;
+}
+.rp .mb .mn > button.is-busy {
+  cursor: progress;
+}
+.rp .mb .mn > button.is-busy .i {
+  animation: rp-spin 0.9s linear infinite;
 }

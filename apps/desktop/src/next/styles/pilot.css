@@ -3,7 +3,9 @@
    "Recommended". The word "Pilot" sits top-left, where the sidebar starts.
    Ported from the "River Pilot design" board (round 7), whose prototype draws the same classes;
    everything is scoped to .rp, the app's root, which fills the window. */
-.rp {
+/* The tokens sit on the body too, for the layers classic pieces open there (menus, hover cards). */
+.rp,
+:root[data-surface='next'] body {
   --shell: #262626;
   --bg: #ffffff;
   --frame: #fafafa;
@@ -25,6 +27,8 @@
   --bad: #b42318;
   --badbg: rgb(240 68 56 / 0.1);
   --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.rp {
   position: fixed;
   inset: 0;
   overflow: hidden;
@@ -40,7 +44,8 @@
   text-align: left;
   letter-spacing: -0.005em;
 }
-:root[data-theme='dark'] .rp {
+:root[data-theme='dark'] .rp,
+:root[data-theme='dark'][data-surface='next'] body {
   --shell: #262626;
   --bg: #171717;
   --frame: #1f1f1f;
@@ -2376,12 +2381,14 @@
   gap: 6px;
 }
 /* ================================================================ round 4: the rest of the harness */
-.rp {
+.rp,
+:root[data-surface='next'] body {
   --selbg: rgb(59 130 246 / 0.2);
   --mark: rgb(250 204 21 / 0.5);
   --markcur: #f5a524;
 }
-:root[data-theme='dark'] .rp {
+:root[data-theme='dark'] .rp,
+:root[data-theme='dark'][data-surface='next'] body {
   --selbg: rgb(96 165 250 / 0.3);
   --mark: rgb(250 204 21 / 0.3);
   --markcur: #f5a524;
@@ -5787,7 +5794,8 @@
    One quiet line for the work, then an answer that reads like a document. References are chips with
    a card; code, tables and artifacts carry their own small toolbars. The message box holds everything
    you add, and the model it goes to. */
-.rp {
+.rp,
+:root[data-surface='next'] body {
   --merged: #8250df;
   --mergedbg: rgb(130 80 223 / 0.12);
   --tk: #1f5fbf;
@@ -5795,7 +5803,8 @@
   --tn: #9a5b00;
   --runc: #b45309;
 }
-:root[data-theme='dark'] .rp {
+:root[data-theme='dark'] .rp,
+:root[data-theme='dark'][data-surface='next'] body {
   --merged: #b392f0;
   --mergedbg: rgb(179 146 240 / 0.16);
   --tk: #8ab4ff;

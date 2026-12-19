@@ -14,7 +14,7 @@ import { updateComposerDraft, composerDraft } from '../../composerDrafts';
 import { isPicture } from '../../attachmentPreviews';
 import { ChatMarkdown, FileHost, FileThread } from '../../hooks';
 import { fileHost } from '../../hosts';
-import { Markdown } from '../../Markdown';
+import { CodeHeader, Markdown } from '../../Markdown';
 import { PictureThumbnail } from '../../PictureThumbnail';
 import { acknowledge, acknowledgeListed, pendingSends, settleHeld, useOutbox } from '../../outbox';
 import { reportUnscoped } from '../../report';
@@ -22,13 +22,17 @@ import { useThreadReferences } from '../../threadReferences';
 import type { Item, Thread } from '../../types';
 import { useTranscript } from '../../useTranscript';
 import { groupWork, type WorkRun } from '../../WorkBlock';
-import { forkThread } from '../data/actions';
+import { isMac } from '../../keys';
+import { askInBranch, forkThread } from '../data/actions';
 import { isWorking, titleOf } from '../data/model';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { dayLabel, timeOf } from '../ui/time';
+import { useDismiss } from '../ui/dismiss';
+import { RetryMenu } from './ModelMenu';
+import { branchPoints, type BranchPoint } from './branches';
 import { WorkFold } from './WorkFold';
 
 /** Who speaks for the thread: the Chief, a captain, or a worker answering. */
@@ -96,6 +100,22 @@ export const Conversation = memo(function Conversation({
   const lastAnswer = useMemo(
     () => [...items].reverse().find((item) => item.kind === 'assistant' && item.text.trim())?.id,
     [items],
+  );
+
+  const branches = useMemo(
+    () => branchPoints(items, history.before !== null),
+    [items, history.before],
+  );
+  // The answer or message whose branch is being made: its button shows it at once.
+  const [branching, setBranching] = useState<string | null>(null);
+  const branch = useCallback(
+    (key: string, before: string | undefined, text: string, options: BranchOptions) => {
+      setBranching(key);
+      askInBranch(thread, before, text, options)
+        .then((id) => go({ page: 'thread', id }), reportUnscoped)
+        .finally(() => setBranching((current) => (current === key ? null : current)));
+    },
+    [thread],
   );
 
   const scroller = useRef<HTMLDivElement>(null);
@@ -170,74 +190,80 @@ export const Conversation = memo(function Conversation({
     <FileHost value={fileHost(thread) ?? null}>
       <FileThread value={thread.id}>
         <ChatMarkdown value>
-          <div className="th-body tail" ref={scroller} onScroll={onScroll}>
-            <div className="th-col">
-              {history.loading && !items.length && <p className="conv-note">Opening…</p>}
-              {before}
-              {entries.map((entry) => {
-                if (entry.kind === 'work') {
+          <CodeHeader value>
+            <div className="th-body tail" ref={scroller} onScroll={onScroll}>
+              <div className="th-col">
+                {history.loading && !items.length && <p className="conv-note">Opening…</p>}
+                {before}
+                {entries.map((entry) => {
+                  if (entry.kind === 'work') {
+                    return (
+                      <Fragment key={entry.id}>
+                        {dayOf(entry.id)}
+                        <WorkFold run={entry as WorkRun} titles={names} />
+                      </Fragment>
+                    );
+                  }
+                  const item = entry as Item;
                   return (
-                    <Fragment key={entry.id}>
-                      {dayOf(entry.id)}
-                      <WorkFold run={entry as WorkRun} titles={names} />
+                    <Fragment key={item.id}>
+                      {dayOf(item.id)}
+                      <Entry
+                        item={item}
+                        thread={thread}
+                        speaker={speaker}
+                        names={names}
+                        cwd={thread.cwd}
+                        references={references}
+                        latest={item.id === lastAnswer}
+                        branch={branches.get(item.id)}
+                        branching={branching === item.id}
+                        onBranch={branch}
+                        onQuote={quote}
+                        onFork={() =>
+                          void forkThread(thread, item.id).then(
+                            (created) => go({ page: 'thread', id: created.id }),
+                            reportUnscoped,
+                          )
+                        }
+                      />
                     </Fragment>
                   );
-                }
-                const item = entry as Item;
-                return (
-                  <Fragment key={item.id}>
-                    {dayOf(item.id)}
-                    <Entry
-                      item={item}
-                      speaker={speaker}
-                      names={names}
-                      cwd={thread.cwd}
-                      references={references}
-                      latest={item.id === lastAnswer}
-                      onQuote={quote}
-                      onFork={() =>
-                        void forkThread(thread, item.id).then(
-                          (created) => go({ page: 'thread', id: created.id }),
-                          reportUnscoped,
-                        )
-                      }
-                    />
-                  </Fragment>
-                );
-              })}
-              {pending.map(({ item, state, delivery }) => (
-                <div className="me m-host is-pending" key={item.id}>
-                  <small>
-                    {state === 'failed'
-                      ? 'Not sent yet'
-                      : delivery === 'queue'
-                        ? 'After this turn'
-                        : 'Sending'}
-                  </small>
-                  <MyWords item={item} cwd={thread.cwd} references={references} />
+                })}
+                {pending.map(({ item, state, delivery }) => (
+                  <div className="me m-host is-pending" key={item.id}>
+                    <small>
+                      {state === 'failed'
+                        ? 'Not sent yet'
+                        : delivery === 'queue'
+                          ? 'After this turn'
+                          : 'Sending'}
+                    </small>
+                    <MyWords item={item} cwd={thread.cwd} references={references} />
+                  </div>
+                ))}
+                {!items.length && !pending.length && history.loaded && !before && (
+                  <p className="conv-note">Nothing here yet. Say what you need below.</p>
+                )}
+                <div className="jump-w">
+                  <button
+                    className={`jump${away ? ' is-on' : ''}`}
+                    type="button"
+                    tabIndex={away ? 0 : -1}
+                    onClick={() => {
+                      const element = scroller.current;
+                      if (!element) return;
+                      pinned.current = true;
+                      element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+                    }}
+                  >
+                    <Icon name="down" size={14} stroke={2} />
+                    Jump to the latest
+                  </button>
                 </div>
-              ))}
-              {!items.length && !pending.length && history.loaded && !before && (
-                <p className="conv-note">Nothing here yet. Say what you need below.</p>
-              )}
-              <div className="jump-w">
-                <button
-                  className={`jump${away ? ' is-on' : ''}`}
-                  type="button"
-                  tabIndex={away ? 0 : -1}
-                  onClick={() => {
-                    const element = scroller.current;
-                    if (!element) return;
-                    pinned.current = true;
-                    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
-                  }}
-                >
-                  <Icon name="down" size={14} stroke={2} />
-                  Jump to the latest
-                </button>
               </div>
             </div>
-          </div>
+          </CodeHeader>
         </ChatMarkdown>
       </FileThread>
     </FileHost>
@@ -274,29 +300,62 @@ function MyWords({
   );
 }
 
+interface BranchOptions {
+  model?: string;
+  attachments?: Item['attachments'];
+}
+
 function Entry({
   item,
+  thread,
   speaker,
   names,
   cwd,
   references,
   latest,
+  branch,
+  branching,
+  onBranch,
   onQuote,
   onFork,
 }: {
   item: Item;
+  thread: Thread;
   speaker: Speaker;
   names: Record<string, string>;
   cwd: string;
   references: ReturnType<typeof useThreadReferences>;
   latest: boolean;
+  branch?: BranchPoint;
+  branching: boolean;
+  onBranch(key: string, before: string | undefined, text: string, options: BranchOptions): void;
   onQuote(text: string): void;
   onFork(): void;
 }) {
   const streaming = item.state === 'running';
+  const [editing, setEditing] = useState(false);
+  const retry =
+    branch && item.kind === 'assistant'
+      ? (model?: string) =>
+          onBranch(item.id, branch.before, branch.question.text, {
+            model,
+            attachments: branch.question.attachments,
+          })
+      : undefined;
   switch (item.kind) {
     case 'user': {
       const from = item.from && names[item.from];
+      if (editing && branch)
+        return (
+          <EditBox
+            text={item.text}
+            busy={branching}
+            onCancel={() => setEditing(false)}
+            onSend={(text) =>
+              onBranch(item.id, branch.before, text, { attachments: item.attachments })
+            }
+          />
+        );
       return (
         <div className="me m-host">
           {(from || item.scheduled) && (
@@ -306,7 +365,11 @@ function Entry({
             </small>
           )}
           <MyWords item={item} cwd={cwd} references={references} />
-          <MeBar text={item.text} at={item.at} />
+          <MeBar
+            text={item.text}
+            at={item.at}
+            onEdit={branch ? () => setEditing(true) : undefined}
+          />
         </div>
       );
     }
@@ -344,7 +407,15 @@ function Entry({
               </div>
               <div className="say-t md-body">{body}</div>
               {!streaming && (
-                <AnswerBar text={item.text} at={item.at} latest={latest} onQuote={onQuote} />
+                <AnswerBar
+                  thread={thread}
+                  text={item.text}
+                  at={item.at}
+                  latest={latest}
+                  retrying={branching}
+                  onRetry={retry}
+                  onQuote={onQuote}
+                />
               )}
             </div>
           </div>
@@ -358,9 +429,12 @@ function Entry({
           </div>
           {!streaming && (
             <AnswerBar
+              thread={thread}
               text={item.text}
               at={item.at}
               latest={latest}
+              retrying={branching}
+              onRetry={retry}
               onQuote={onQuote}
               onFork={onFork}
             />
@@ -423,21 +497,33 @@ function Asks({ item }: { item: Item }) {
   );
 }
 
-/** Under an answer: Copy, Quote, Fork from here, and when it was written. */
+/** Under an answer: Copy, Retry on any model, Quote, Fork from here, and when it was written. */
 function AnswerBar({
+  thread,
   text,
   at,
   latest,
+  retrying,
+  onRetry,
   onQuote,
   onFork,
 }: {
+  thread: Thread;
   text: string;
   at?: string;
   latest: boolean;
+  /** A retry of this answer is being forked. */
+  retrying: boolean;
+  /** Absent when there is no message of the user's to ask again. */
+  onRetry?(model?: string): void;
   onQuote(text: string): void;
   onFork?(): void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const retryWrap = useRef<HTMLSpanElement>(null);
+  const closeMenu = useCallback(() => setMenu(false), []);
+  useDismiss(retryWrap, menu, closeMenu);
   useEffect(() => {
     if (!copied) return;
     const timer = setTimeout(() => setCopied(false), 1500);
@@ -445,7 +531,7 @@ function AnswerBar({
   }, [copied]);
   return (
     <div
-      className={`mb${latest || copied ? ' is-on' : ''}`}
+      className={`mb${latest || copied || menu || retrying ? ' is-on' : ''}`}
       role="toolbar"
       aria-label="Answer actions"
     >
@@ -457,6 +543,32 @@ function AnswerBar({
       >
         <Icon name={copied ? 'check' : 'copy'} size={15} />
       </button>
+      {onRetry && (
+        <span className="mn" ref={retryWrap}>
+          <button
+            type="button"
+            className={retrying ? 'is-busy' : undefined}
+            aria-label={retrying ? 'Retrying in a fork' : 'Retry'}
+            title={retrying ? 'Retrying in a fork…' : 'Retry'}
+            aria-haspopup="menu"
+            aria-expanded={menu}
+            aria-busy={retrying}
+            disabled={retrying}
+            onClick={() => setMenu((open) => !open)}
+          >
+            <Icon name="refresh" size={15} />
+          </button>
+          {menu && (
+            <RetryMenu
+              thread={thread}
+              onRetry={(model) => {
+                setMenu(false);
+                onRetry(model);
+              }}
+            />
+          )}
+        </span>
+      )}
       <button
         type="button"
         aria-label="Quote in your message"
@@ -475,8 +587,8 @@ function AnswerBar({
   );
 }
 
-/** Under the user's own message: Copy. */
-function MeBar({ text, at }: { text: string; at?: string }) {
+/** Under the user's own message: Copy, and Edit where it can branch. */
+function MeBar({ text, at, onEdit }: { text: string; at?: string; onEdit?(): void }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -494,8 +606,95 @@ function MeBar({ text, at }: { text: string; at?: string }) {
       >
         <Icon name={copied ? 'check' : 'copy'} size={15} />
       </button>
+      {onEdit && (
+        <button type="button" aria-label="Edit" title="Edit" onClick={onEdit}>
+          <Icon name="pencil" size={15} />
+        </button>
+      )}
     </div>
   );
+}
+
+/**
+ * Your message, open to change. Sending asks the new words in a fork made just before it;
+ * this thread keeps the message as it was.
+ */
+function EditBox({
+  text,
+  busy,
+  onCancel,
+  onSend,
+}: {
+  text: string;
+  /** The fork is being made. */
+  busy: boolean;
+  onCancel(): void;
+  onSend(text: string): void;
+}) {
+  const [value, setValue] = useState(text);
+  const area = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = area.current!;
+    fit(element);
+    element.focus();
+    element.setSelectionRange(element.value.length, element.value.length);
+  }, []);
+  const ready = !!value.trim() && !busy;
+  return (
+    <div className="me m-host is-edit">
+      <small>You · editing</small>
+      <div className="edit-box">
+        <textarea
+          ref={area}
+          aria-label="Edit your message"
+          rows={3}
+          value={value}
+          onChange={(event) => {
+            setValue(event.target.value);
+            fit(event.target);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancel();
+            } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              if (ready) onSend(value.trim());
+            }
+          }}
+        />
+        <div className="edit-b">
+          <span>Sending asks this in a fork from here. This thread stays as it is.</span>
+          <span className="grow" />
+          <button className="btn sm ghost" type="button" onClick={onCancel}>
+            Cancel
+          </button>
+          <button
+            className="btn sm pri"
+            type="button"
+            disabled={!ready}
+            aria-busy={busy}
+            onClick={() => onSend(value.trim())}
+          >
+            {busy ? (
+              'Forking…'
+            ) : (
+              <>
+                Send <kbd>{isMac() ? '⌘↵' : 'Ctrl ↵'}</kbd>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Grows a text box with its text, up to a third of the window. */
+function fit(element: HTMLTextAreaElement) {
+  element.style.height = 'auto';
+  element.style.height = `${Math.min(element.scrollHeight, window.innerHeight / 3)}px`;
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? '';

@@ -102,6 +102,22 @@ const ImageLinkHref = createContext<string | undefined>(undefined);
 /** State of the enclosing Markdown `.task-list-item`, so its `.task-mark` registers when spinning. */
 const TaskItemState = createContext<'in_progress' | 'next' | undefined>(undefined);
 
+/**
+ * Code blocks here carry a header: their language, Wrap, and a labelled Copy. The new app
+ * (`src/next`) draws them so; the classic window keeps its hover-only Copy.
+ */
+export const CodeHeader = createContext(false);
+
+/** The language a fenced block names, as `language-…` on its `code`; `undefined` for none. */
+function codeLanguage(node: ExtraProps['node']): string | undefined {
+  const code = node?.children.find((child) => child.type === 'element' && child.tagName === 'code');
+  if (code?.type !== 'element' || !Array.isArray(code.properties.className)) return undefined;
+  const name = code.properties.className.find(
+    (each) => typeof each === 'string' && each.startsWith('language-'),
+  );
+  return typeof name === 'string' ? name.slice('language-'.length) || undefined : undefined;
+}
+
 const MarkdownContext = createContext<{
   cwd?: string;
   /** When the text was written, or first shown when that is unknown, in milliseconds: a time of
@@ -1412,7 +1428,9 @@ function CodeBlock({ children, node }: ComponentProps<'pre'> & ExtraProps) {
   const reset = useRef<ReturnType<typeof setTimeout>>(undefined);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
+  const [wrap, setWrap] = useState(false);
   const cut = useContext(CutText);
+  const header = useContext(CodeHeader) && diagram === undefined && math === undefined;
   useEffect(() => () => clearTimeout(reset.current), []);
   useLayoutEffect(() => {
     if (cut || !block.current) return;
@@ -1435,8 +1453,58 @@ function CodeBlock({ children, node }: ComponentProps<'pre'> & ExtraProps) {
     }
   }
 
+  const copyButton = !cut && (
+    <button
+      type="button"
+      className="copy-code"
+      aria-label={copied ? 'Code copied' : 'Copy code'}
+      title={copied ? 'Copied' : 'Copy code'}
+      onClick={() => {
+        copyCodeClicked(() => void copy());
+      }}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        width="14"
+        height="14"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        aria-hidden="true"
+      >
+        {copied ? (
+          <path d="m3 8 3 3 7-7" />
+        ) : (
+          <>
+            <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+            <path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
+          </>
+        )}
+      </svg>
+      {header && <span>{copied ? 'Copied' : 'Copy'}</span>}
+    </button>
+  );
+
   return (
-    <div className="markdown-code-block" ref={block}>
+    <div
+      className={`markdown-code-block${header ? ' has-head' : ''}${wrap ? ' is-wrap' : ''}`}
+      ref={block}
+    >
+      {header && (
+        <div className="code-head">
+          <span className="code-lang">{codeLanguage(node) ?? 'text'}</span>
+          <button
+            type="button"
+            className="code-wrap"
+            aria-pressed={wrap}
+            title={wrap ? 'Keep long lines on one line' : 'Wrap long lines'}
+            onClick={() => setWrap((on) => !on)}
+          >
+            Wrap
+          </button>
+          {copyButton}
+        </div>
+      )}
       {diagram !== undefined ? (
         <MermaidDiagram text={diagram} />
       ) : math !== undefined ? (
@@ -1444,36 +1512,7 @@ function CodeBlock({ children, node }: ComponentProps<'pre'> & ExtraProps) {
       ) : (
         <pre ref={content}>{children}</pre>
       )}
-      {!cut && (
-        <button
-          type="button"
-          className="copy-code"
-          aria-label={copied ? 'Code copied' : 'Copy code'}
-          title={copied ? 'Copied' : 'Copy code'}
-          onClick={() => {
-            copyCodeClicked(() => void copy());
-          }}
-        >
-          <svg
-            viewBox="0 0 16 16"
-            width="14"
-            height="14"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            aria-hidden="true"
-          >
-            {copied ? (
-              <path d="m3 8 3 3 7-7" />
-            ) : (
-              <>
-                <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-                <path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" />
-              </>
-            )}
-          </svg>
-        </button>
-      )}
+      {!header && copyButton}
       {error && <div role="alert">{error}</div>}
     </div>
   );

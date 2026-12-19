@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { Markdown } from '../src/Markdown';
+import { CodeHeader, Markdown } from '../src/Markdown';
 import { copyText } from '../src/clipboard';
 import { LanguageDescription } from '@codemirror/language';
 
@@ -89,4 +89,32 @@ it('updates unfinished streamed fences without retaining stale tokens or changin
   await render('```unknown-language\nplain text\n```');
   expect(container.querySelector('pre')?.textContent).toBe('plain text\n');
   expect(container.querySelector('code span')).toBeNull();
+});
+
+it('draws a header with the language, Wrap and a labelled Copy where a surface asks for one', async () => {
+  await act(async () =>
+    root.render(
+      <CodeHeader value>
+        <Markdown text={'```ts\nconst value = 1;\n```\n\n```\nplain\n```'} />
+      </CodeHeader>,
+    ),
+  );
+  const [typed, plain] = container.querySelectorAll('.markdown-code-block');
+  expect(typed.querySelector('.code-lang')?.textContent).toBe('ts');
+  expect(plain.querySelector('.code-lang')?.textContent).toBe('text');
+  const wrap = typed.querySelector<HTMLButtonElement>('.code-wrap')!;
+  expect(wrap.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => wrap.click());
+  expect(typed.classList.contains('is-wrap')).toBe(true);
+  expect(wrap.getAttribute('aria-pressed')).toBe('true');
+  const copy = typed.querySelector<HTMLButtonElement>('.code-head .copy-code')!;
+  expect(copy.textContent).toBe('Copy');
+  await act(async () => copy.click());
+  expect(copyText).toHaveBeenCalledWith('const value = 1;\n');
+});
+
+it('keeps the plain block, with no header, everywhere else', async () => {
+  await render('```ts\nconst value = 1;\n```');
+  expect(container.querySelector('.code-head')).toBeNull();
+  expect(container.querySelector('.markdown-code-block > .copy-code')).not.toBeNull();
 });

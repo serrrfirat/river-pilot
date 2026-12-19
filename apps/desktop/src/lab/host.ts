@@ -103,6 +103,34 @@ function replay(answer: unknown, asked?: Record<string, unknown>): unknown {
 }
 
 /**
+ * A pull request for any GitHub PR link a chat shows, so its preview card has something to
+ * show: an even number is merged, an odd one open with its checks passed.
+ */
+function labPullRequest(url: string) {
+  const match = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url);
+  if (!match) return { __error: 'Not a pull request link' };
+  const number = Number(match[3]);
+  const merged = number % 2 === 0;
+  return {
+    pr: {
+      id: `lab-pr-${number}`,
+      url,
+      title: merged ? 'Read tides from the new station feed' : 'Cache forecasts for ten minutes',
+      number,
+      state: merged ? 'MERGED' : 'OPEN',
+      isDraft: false,
+      headRefName: merged ? 'station-feed' : 'forecast-cache',
+      headRefOid: '0000000000000000000000000000000000000000',
+      baseRefName: 'main',
+      reviewDecision: merged ? 'APPROVED' : 'REVIEW_REQUIRED',
+      checks: 'passed',
+      mergeable: merged ? 'UNKNOWN' : 'MERGEABLE',
+      mergedAt: merged ? new Date(Date.now() - 86_400_000).toISOString() : null,
+    },
+  };
+}
+
+/**
  * Answers the window's calls from a scene, in place of the daemon. Plugin
  * calls (window, dialog, opener, clipboard) succeed and do nothing; events
  * work in-process, so the lab can emit what a host would.
@@ -146,6 +174,10 @@ export function installHost(scene: Scene): LabReport {
           if (perThread && operation in perThread)
             return replay(perThread[operation], (args.input ?? {}) as Record<string, unknown>);
           if (operation === 'share_list') return { shares: [] };
+          if (operation === 'pr_preview')
+            return replay(
+              labPullRequest(String((args.input as { url?: unknown } | undefined)?.url)),
+            );
           return accepted.has(`workflow ${operation}`) ? null : miss(`workflow ${operation}`);
         };
         // `&slow=1500` holds session imports that long, to watch them search and bring over.

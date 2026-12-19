@@ -122,4 +122,51 @@ export function ModelMenu({ thread, onDone }: { thread: Thread; onDone(): void }
   );
 }
 
+/**
+ * Retry under an answer: the same model, or any other the thread's computer offers. Each
+ * runs in a fork, so the answer on screen stays where it is.
+ */
+export function RetryMenu({
+  thread,
+  onRetry,
+}: {
+  thread: Thread;
+  /** Retries on `model`, or on the thread's own when absent. */
+  onRetry(model?: string): void;
+}) {
+  const config = useApp((state) => state.config);
+  const host = useHostDirectory((hosts) => fileHost(thread, hosts));
+  const catalog = useModelCatalog(config, host);
+  const list = 'list' in catalog ? catalog.list : undefined;
+  const current = thread.model || config.defaultModel;
+  const others = (list?.models ?? []).filter((model) => model.id !== current);
+  return (
+    <div className="menu-pop is-up retry-pop" role="menu" aria-label="Retry">
+      <button role="menuitem" type="button" onClick={() => onRetry()}>
+        <Icon name="refresh" size={15} />
+        <span>
+          Retry
+          <small>{modelParts(list, current).name || 'Same model'}, a fresh answer</small>
+        </span>
+      </button>
+      {others.length > 0 && <div className="mp-h">Retry with</div>}
+      <div className="retry-list">
+        {others.map((model) => {
+          const parts = modelParts(list, model.id);
+          return (
+            <button key={model.id} role="menuitem" type="button" onClick={() => onRetry(model.id)}>
+              <span className="dotm" aria-hidden="true" />
+              <span>
+                {parts.name}
+                <small>{parts.provider ?? model.providerName ?? ''}</small>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="mp-f">Runs in a fork. This answer stays here.</p>
+    </div>
+  );
+}
+
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
