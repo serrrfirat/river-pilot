@@ -166,7 +166,7 @@ it('styles brief tabs with --brief (not --warning) before and after loading, in 
 
     expect(tab('plan:brief-pending').classList.contains('brief-tab')).toBe(true);
     expect(tab('plan:brief-pending').classList.contains('plan-tab')).toBe(false);
-    expect(document.getElementById('tab-plan:brief-pending')!.textContent).toBe('Brief');
+    expect(document.getElementById('tab-plan:brief-pending')!.textContent).toBe('Artifact');
 
     expect(tab(`plan:${briefArtifact.id}`).classList.contains('brief-tab')).toBe(true);
     expect(tab(`plan:${briefArtifact.id}`).classList.contains('plan-tab')).toBe(false);

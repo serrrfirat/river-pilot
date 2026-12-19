@@ -1876,7 +1876,7 @@ fn menu(app: &tauri::App, app_display_name: &str) -> Result<Submenu<tauri::Wry>>
         .item(&opens("open_work_log", "Work Log")?)
         .item(&opens("open_prs", "Pull Requests")?)
         .item(&opens("open_plans", "Plans")?)
-        .item(&opens("open_briefs", "Briefs")?)
+        .item(&opens("open_briefs", "Artifacts")?)
         .item(&opens("open_daily", "Daily")?)
         .item(&opens("open_analytics", "Analytics")?)
         .item(&opens("open_simulator", "Simulator")?)

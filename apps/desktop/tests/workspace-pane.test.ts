@@ -74,10 +74,11 @@ describe('workspace pane store', () => {
     vi.stubGlobal('localStorage', local);
     vi.stubGlobal('sessionStorage', session);
     try {
-      expect(paneStart.get()).toBe('takeover');
-      // A legacy in-session choice is honored until localStorage holds a preference.
-      session.setItem('river-pilot-pane-placement', 'beside');
+      // With no choice the pane is a sidebar, so artifacts open beside the chat.
       expect(paneStart.get()).toBe('beside');
+      // A legacy in-session choice is honored until localStorage holds a preference.
+      session.setItem('river-pilot-pane-placement', 'takeover');
+      expect(paneStart.get()).toBe('takeover');
       paneStart.set('takeover');
       expect(local.getItem('river-pilot-pane-start')).toBe('takeover');
       expect(paneStart.get()).toBe('takeover');

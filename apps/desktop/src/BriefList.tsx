@@ -15,6 +15,8 @@ import {
   useBriefState,
   type BriefTarget,
 } from './briefState';
+import { ArtifactGallery, ArtifactViewSwitch } from './ArtifactGallery';
+import { artifactView } from './artifactView';
 import { downloadBrief } from './briefDownload';
 import { SaveIcon } from './contentActions';
 import { FileList, type FileColumn } from './FileList';
@@ -62,6 +64,7 @@ export function BriefList({
   fail?(error: unknown): void;
 }) {
   const briefStateVersion = useBriefState();
+  const view = artifactView.use();
   const searchSource = useId();
   const [all, setAll] = useState(true);
   const [filter, setFilter] = useState<BriefFilter>('all');
@@ -322,7 +325,7 @@ export function BriefList({
     <section
       ref={listRef}
       className="document-body brief-list"
-      aria-label="Briefs list"
+      aria-label="Artifacts list"
       hidden={hidden}
     >
       <header className="index-heading">
@@ -331,13 +334,14 @@ export function BriefList({
             <svg className="brief-index-icon" viewBox="0 0 20 20" aria-hidden="true">
               <path d="M5 2h7l3 3v13H5z M8 8h4 M8 11h4 M8 14h2" />
             </svg>
-            Briefs
+            Artifacts
           </h1>
         </div>
+        {index && <ArtifactViewSwitch />}
       </header>
       {error && (
         <div className="plan-load-error" role="alert">
-          <p>Couldn't load the briefs list: {error}</p>
+          <p>Couldn't load the artifacts list: {error}</p>
           <button type="button" onClick={retry}>
             Retry
           </button>
@@ -347,7 +351,7 @@ export function BriefList({
         <p className="muted" role="status">
           {index.unreachable.map((host) => (
             <span key={host.name} title={host.error}>
-              {host.name} unreachable; its briefs are not listed.{' '}
+              {host.name} unreachable; its artifacts are not listed.{' '}
             </span>
           ))}
           <button type="button" onClick={retry}>
@@ -355,10 +359,10 @@ export function BriefList({
           </button>
         </p>
       )}
-      {!index && !error && <p role="status">Loading briefs…</p>}
+      {!index && !error && <p role="status">Loading artifacts…</p>}
       {index && (
         <FileList
-          label="Briefs"
+          label="Artifacts"
           hidden={hidden}
           rows={rows}
           columns={columns}
@@ -380,6 +384,24 @@ export function BriefList({
             return indexed && indexed.revision >= brief.revision ? indexed.lower : undefined;
           }}
           onQueryChange={setSearchQuery}
+          grid={
+            view === 'gallery'
+              ? (matching) => (
+                  <ArtifactGallery
+                    rows={matching}
+                    label="Artifacts"
+                    brief={(row) => row.brief}
+                    unread={(row) => row.unread}
+                    owner={(row) => owner(row.brief)}
+                    open={({ brief }, ordered, options) => {
+                      const ids = ordered.map((entry) => entry.brief.id);
+                      if (options?.newTab && openInNewTab) openInNewTab(brief, ids);
+                      else open(brief, ids);
+                    }}
+                  />
+                )
+              : undefined
+          }
           open={({ brief }, ordered, options) => {
             const ids = ordered.map((entry) => entry.brief.id);
             if (options?.newTab && openInNewTab) {
@@ -399,7 +421,7 @@ export function BriefList({
                 <div
                   className="brief-bulk-actions"
                   role="group"
-                  aria-label="Selected brief actions"
+                  aria-label="Selected artifact actions"
                 >
                   <span className="brief-bulk-count">{visibleSelected.length} selected</span>
                   <button
@@ -529,7 +551,7 @@ export function BriefList({
           )}
           toolbar={
             <>
-              <div className="brief-filters" role="group" aria-label="Brief filter">
+              <div className="brief-filters" role="group" aria-label="Artifact filter">
                 {activeFilters.map((item) => (
                   <button
                     key={item.id}
@@ -567,12 +589,12 @@ export function BriefList({
           }
           empty={
             filter === 'unread'
-              ? 'No unread briefs.'
+              ? 'No unread artifacts.'
               : filter === 'archived'
-                ? 'No archived briefs.'
+                ? 'No archived artifacts.'
                 : all
-                  ? 'No briefs yet.'
-                  : 'This thread has no briefs.'
+                  ? 'No artifacts yet.'
+                  : 'This thread has no artifacts.'
           }
         />
       )}

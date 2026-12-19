@@ -224,7 +224,7 @@ const allViews = [
   {
     kind: 'briefs',
     action: 'open_briefs',
-    label: 'Briefs',
+    label: 'Artifacts',
     path: 'M5 2h7l3 3v13H5z M8 8h4 M8 11h4 M8 14h2',
   },
   {
@@ -1342,12 +1342,12 @@ export function RecordPane({
     planSummary(tab.artifactId)?.kind ??
     tab.artifactKind;
   function title(tab: WorkspaceTab) {
-    if (tab.kind === 'briefs') return 'Briefs';
+    if (tab.kind === 'briefs') return 'Artifacts';
     if (tab.kind !== 'file' && names[tab.id]) return names[tab.id];
     if ('path' in tab) return tab.path.split('/').pop() ?? tab.path;
     if (tab.kind === 'plan') {
       const plan = artifactMetadata(tab.artifactId);
-      return plan?.title ?? (artifactKind(tab) === 'brief' ? 'Brief' : 'Plan');
+      return plan?.title ?? (artifactKind(tab) === 'brief' ? 'Artifact' : 'Plan');
     }
     if (tab.kind === 'new-plan') return 'New plan';
     if (tab.kind === 'reader') return tab.title || 'Reader';
@@ -1359,7 +1359,7 @@ export function RecordPane({
   }
   const historyTitle = (tab: WorkspaceTab) =>
     tab.kind === 'briefs' && tab.briefId
-      ? artifactMetadata(tab.briefId)?.title || 'Briefs'
+      ? artifactMetadata(tab.briefId)?.title || 'Artifacts'
       : title(tab);
   /** `quiet` brings a document no one asked for just now in front without showing the pane. */
   const change = (
@@ -2688,9 +2688,9 @@ export function RecordPane({
     }
     if (tab.kind === 'browser') return tab.url || 'Browser';
     if (tab.kind === 'reader') return 'Reader';
-    if (tab.kind === 'plan') return artifactKind(tab) === 'brief' ? 'Brief' : 'Plan';
+    if (tab.kind === 'plan') return artifactKind(tab) === 'brief' ? 'Artifact' : 'Plan';
     if (tab.kind === 'new-plan') return 'Plan';
-    if (tab.kind === 'briefs') return tab.briefId ? 'Briefs' : 'View';
+    if (tab.kind === 'briefs') return tab.briefId ? 'Artifacts' : 'View';
     return 'View';
   };
   const tabIsDirty = (tab: WorkspaceTab): boolean => {
@@ -4298,7 +4298,7 @@ export function RecordPane({
                       void downloadBrief(menuBrief, tabMenu.anchor, fail);
                     }}
                   >
-                    Download brief
+                    Download artifact
                   </button>
                 )}
                 {tabMenuCommands && (

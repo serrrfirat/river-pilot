@@ -19,9 +19,11 @@ export const CreatedPlan = memo(function CreatedPlan({
   const plan = createdPlan(item);
   if (!plan) return <ToolLine item={item} />;
   const kind = CREATED_DOCUMENTS[item.tool?.name ?? ''];
+  // Briefs are shown to the user as artifacts.
+  const name = kind === 'brief' ? 'artifact' : kind;
   return (
-    <section className={`created-plan ${kind}`} aria-label={`Created ${kind}`}>
-      <span className="created-plan-label">Created {kind}</span>
+    <section className={`created-plan ${kind}`} aria-label={`Created ${name}`}>
+      <span className="created-plan-label">Created {name}</span>
       <strong>{plan.title}</strong>
       {plan.summary && <p>{plan.summary}</p>}
       <div className="created-plan-actions">
@@ -34,7 +36,7 @@ export const CreatedPlan = memo(function CreatedPlan({
             else openPlanClicked(open);
           }}
         >
-          View {kind}
+          View {name}
         </button>
       </div>
     </section>

@@ -330,7 +330,7 @@ describe('owner-chat jump from BriefBar through App', () => {
     expect(saved.document).toBe('plans');
   });
 
-  it('in wide beside mode switches chat to the owner while keeping the brief visible and lets Back to briefs stay on the list despite pending thread.document', async () => {
+  it('in wide beside mode switches chat to the owner while keeping the brief visible and lets Back to artifacts stay on the list despite pending thread.document', async () => {
     await mountApp('beside');
     const ownerButton = container.querySelector<HTMLButtonElement>('.brief-bar-owner')!;
 
@@ -350,10 +350,10 @@ describe('owner-chat jump from BriefBar through App', () => {
       'All nodes healthy.',
     );
 
-    // Clicking Back to briefs must show the Briefs list and NOT be hijacked by worker's older `plans` document.
+    // Clicking Back to artifacts must show the Briefs list and NOT be hijacked by worker's older `plans` document.
     await act(async () => {
       container
-        .querySelector<HTMLButtonElement>('.brief-bar button[aria-label="Back to briefs"]')!
+        .querySelector<HTMLButtonElement>('.brief-bar button[aria-label="Back to artifacts"]')!
         .click();
     });
     await flush();
@@ -447,8 +447,8 @@ describe('owner-chat jump from BriefBar through App', () => {
       'river-pilot-navigation',
       JSON.stringify({
         base: 0,
-        back: [{ location: { thread: CHIEF_ID, document: briefsListTab }, title: 'Briefs' }],
-        current: { location: { thread: CHIEF_ID, document: inlineBriefTab }, title: 'Briefs' },
+        back: [{ location: { thread: CHIEF_ID, document: briefsListTab }, title: 'Artifacts' }],
+        current: { location: { thread: CHIEF_ID, document: inlineBriefTab }, title: 'Artifacts' },
         forward: [],
       }),
     );
@@ -593,7 +593,7 @@ describe('owner-chat jump from BriefBar through App', () => {
               briefThreadId: WORKER_ID,
             },
           },
-          title: 'Briefs',
+          title: 'Artifacts',
         },
         forward: [],
       }),

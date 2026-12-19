@@ -26,7 +26,7 @@ export const SETTINGS_INDEX = [
       'Serper',
       'Memory',
       'Sidebar',
-      'Briefs',
+      'Artifacts',
       'HTML previews',
     ],
   },

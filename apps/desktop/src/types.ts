@@ -1873,7 +1873,7 @@ export const defaultConfig: Config = {
   sidebarTabs: { needsYou: false },
   webLinks: { defaultBrowser: false },
   prLinks: { defaultBrowser: false },
-  briefs: { richHtml: false },
+  briefs: { richHtml: true },
   statusBar: {},
   webSearch: { dailyLimit: 10_000, threadDailyLimit: 50, baseUrl: 'https://google.serper.dev' },
   worktrees: { branchPrefix: 'river-pilot/', location: 'adjacent', directory: '' },

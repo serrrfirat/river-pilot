@@ -2486,7 +2486,7 @@ export function App() {
         work: 'Work Log',
         changes: 'Changes',
         plans: 'Plans',
-        briefs: 'Briefs',
+        briefs: 'Artifacts',
         prs: 'PRs',
         'thread-prs': 'PRs',
         instructions: 'Instructions',
@@ -2502,7 +2502,7 @@ export function App() {
       };
       return withThread(
         tab.kind === 'plan' && tab.artifactKind === 'brief'
-          ? 'Brief'
+          ? 'Artifact'
           : tab.kind === 'reader' && tab.title
             ? tab.title
             : labels[tab.kind],

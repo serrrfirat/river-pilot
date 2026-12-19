@@ -56,6 +56,9 @@ export interface FileListProps<T> {
   detail?(row: T): ReactNode;
   section?(row: T): string | undefined;
   rowClassName?(row: T): string | undefined;
+  /** Lays the matching rows out some other way than the table, such as tiles; the search,
+   * sort and toolbar stay. Rows in a `section` keep their table. */
+  grid?(rows: T[]): ReactNode;
   /** While hidden, skips row sorting, filtering, and cell formatting while preserving list state. */
   hidden?: boolean;
   empty: ReactNode;
@@ -571,7 +574,7 @@ function FileListContent<T>(p: FileListProps<T>) {
           )}
         </div>
         {p.toolbar}
-        <div className="file-list-picker" ref={picker}>
+        <div className="file-list-picker" ref={picker} hidden={!!p.grid || undefined}>
           <button
             type="button"
             aria-label="Choose columns"
@@ -620,7 +623,7 @@ function FileListContent<T>(p: FileListProps<T>) {
             {table(rows, group)}
           </details>
         ) : (
-          <Fragment key="">{table(rows, p.label)}</Fragment>
+          <Fragment key="">{p.grid && rows.length ? p.grid(rows) : table(rows, p.label)}</Fragment>
         ),
       )}
       {!ranked.length && (

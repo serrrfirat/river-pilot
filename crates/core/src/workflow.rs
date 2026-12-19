@@ -2468,13 +2468,21 @@ async fn execute_inner(
             core.emit("river-pilot-open-document", id)?;
             plan_result(plan, agent)
         }
-        "create_brief" => plan_result(
-            state
-                .store
-                .lock()
-                .with_journal_actor(actor, |store| store.create_brief(id, input.clone()))?,
-            agent,
-        ),
+        "create_brief" => {
+            // An agent's new brief opens in its thread's pane beside the chat, as a new plan
+            // does; one the user saves from a reply is opened by the window that saved it.
+            let brief = state.store.lock().with_journal_actor(actor, |store| {
+                let brief = store.create_brief(id, input.clone())?;
+                if agent && let Some(artifact) = brief["id"].as_str() {
+                    store.patch(json!({"id": id, "document": format!("artifact:{artifact}")}))?;
+                }
+                Ok(brief)
+            })?;
+            if agent {
+                core.emit("river-pilot-open-document", id)?;
+            }
+            plan_result(brief, agent)
+        }
         "update_brief" => {
             let (brief, edit_image_refs) =
                 state.store.lock().with_journal_actor(actor, |store| {

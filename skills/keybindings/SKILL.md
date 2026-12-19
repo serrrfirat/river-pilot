@@ -58,7 +58,7 @@ what changed, and point them to Settings → Keyboard for anything rejected.
 - `open_work_log` (app): Open Work Log. Default unbound.
 - `open_instructions` (app): Open Instructions. Default unbound.
 - `open_plans` (app): Open Plans. Default unbound.
-- `open_briefs` (app): Open Briefs. Default unbound.
+- `open_briefs` (app): Open Artifacts. Default unbound.
 - `open_needs` (app): Open Status board. Default unbound.
 - `open_prs` (app): Open PRs. Default unbound.
 - `open_daily` (app): Open Daily. Default unbound.

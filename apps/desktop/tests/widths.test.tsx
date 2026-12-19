@@ -329,8 +329,8 @@ it('turns the workspace pane into a sheet under 1,100 px and keeps the conversat
   expect(shape()).toMatchObject({ sheet: undefined, right: 'hidden' });
 });
 
-it("with no choice, puts the pane's tabs in the chat's place at every width, with no pane button", async () => {
-  storage.delete('river-pilot-pane-start');
+it("with tabs chosen, puts the pane's tabs in the chat's place at every width, with no pane button", async () => {
+  storage.set('river-pilot-pane-start', 'takeover');
   storage.set('river-pilot-left', '400');
   storage.set('river-pilot-right', '500');
   await start();
@@ -357,7 +357,7 @@ it("with no choice, puts the pane's tabs in the chat's place at every width, wit
 });
 
 it('persists tabs vs sidebar from both the tab strip and settings across restarts', async () => {
-  storage.delete('river-pilot-pane-start');
+  storage.set('river-pilot-pane-start', 'takeover');
   storage.set('river-pilot-left', '400');
   storage.set('river-pilot-right', '500');
   const mountWithPicker = async () => {
