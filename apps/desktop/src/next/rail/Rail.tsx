@@ -151,11 +151,6 @@ export const Rail = memo(function Rail({
       .slice(0, 40);
   }, [projects, closed, query]);
 
-  const working = projects.reduce(
-    (total, project) => total + project.roots.flatMap(threadsIn).filter(isWorking).length,
-    0,
-  );
-
   return (
     <aside className="rail" aria-label="Pilot">
       <div className="rail-drag" data-tauri-drag-region />
@@ -218,16 +213,6 @@ export const Rail = memo(function Rail({
         <Icon name="inbox" size={18} />
         <span>Needs you</span>
         {needs.length ? <b className="count">{needs.length}</b> : <small>0</small>}
-      </button>
-      <button
-        className={`navi${!settings && route.page === 'projects' ? ' is-on' : ''}`}
-        type="button"
-        onClick={() => go({ page: 'projects' })}
-        aria-current={!settings && route.page === 'projects' ? 'page' : undefined}
-      >
-        <Icon name="grid" size={18} />
-        <span>Projects</span>
-        <small title={working ? `${working} working` : undefined}>{projects.length}</small>
       </button>
       {query ? (
         <div className="rail-tree" role="list" aria-label="Threads found">
@@ -409,6 +394,9 @@ interface CardProps {
 
 function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps) {
   const threads = project.roots.flatMap(threadsIn);
+  // The project's lead, marked on its row once it runs other threads: the captain.
+  const lead = leadOf(project);
+  const captain = lead?.workers ? lead.thread.id : undefined;
   const live = threads.filter(isWorking).length;
   const need = threads.reduce((total, thread) => total + (row.counts.get(thread.id) ?? 0), 0);
   const hasRows = project.roots.length > 0;
@@ -468,7 +456,7 @@ function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps
       {hasRows && !isFolded && (
         <div className="tg-rows">
           {project.roots.map((branch) => (
-            <TreeRow key={branch.thread.id} branch={branch} {...row} />
+            <TreeRow key={branch.thread.id} branch={branch} captain={captain} {...row} />
           ))}
         </div>
       )}
@@ -479,16 +467,17 @@ function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps
 type RowProps = Pick<
   CardProps,
   'current' | 'counts' | 'alerts' | 'asking' | 'onAsk' | 'onClose' | 'onKeep'
-> & { branch: ThreadBranch; parentTitle?: string };
+> & { branch: ThreadBranch; parentTitle?: string; captain?: string };
 
-function TreeRow({ branch, parentTitle, ...row }: RowProps) {
+function TreeRow({ branch, parentTitle, captain, ...row }: RowProps) {
   const { thread, children } = branch;
   const { current, counts, alerts, asking, onAsk, onClose, onKeep } = row;
   const shape = shapeOf(thread, alerts[thread.id] ?? 0, parentTitle);
   const need = counts.get(thread.id) ?? 0;
   const on = current === thread.id;
   const title = titleOf(thread);
-  const label = `${title}. ${shape.words}${need ? `. ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}`;
+  const leads = captain === thread.id;
+  const label = `${title}${leads ? ', captain of this project' : ''}. ${shape.words}${need ? `. ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}`;
   const keep = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const isAsking = asking === thread.id;
@@ -539,6 +528,11 @@ function TreeRow({ branch, parentTitle, ...row }: RowProps) {
           >
             <Shape {...shape} />
             <span className="tr-t">{title}</span>
+            {leads && (
+              <span className="tr-lead" title="Captain: runs the threads under it">
+                <Icon name="flag" size={12} stroke={2} />
+              </span>
+            )}
             {need ? (
               <b className="tr-n" aria-hidden="true">
                 {need}
@@ -559,7 +553,13 @@ function TreeRow({ branch, parentTitle, ...row }: RowProps) {
       {children.length > 0 && (
         <div className="tr-kids" role="group" aria-label={`Threads under ${title}`}>
           {children.map((child) => (
-            <TreeRow key={child.thread.id} branch={child} parentTitle={title} {...row} />
+            <TreeRow
+              key={child.thread.id}
+              branch={child}
+              parentTitle={title}
+              captain={captain}
+              {...row}
+            />
           ))}
         </div>
       )}

@@ -118,9 +118,17 @@ function Hello({ hasModel }: { hasModel: boolean }) {
             Choose a model first
           </button>
         )}
-        <button className="btn ring" type="button" onClick={() => go({ page: 'projects' })}>
-          <Icon name="grid" size={15} />
-          See your projects
+        <button
+          className="btn ring"
+          type="button"
+          onClick={() => {
+            const { id, created } = createThread({});
+            created.catch(() => {});
+            go({ page: 'thread', id });
+          }}
+        >
+          <Icon name="plus" size={15} stroke={2} />
+          Start a thread yourself
         </button>
       </div>
     </div>

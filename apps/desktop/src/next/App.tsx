@@ -20,7 +20,7 @@ import {
 import { appStore, followHost, useApp } from './data/store';
 import { ChiefPage } from './pages/ChiefPage';
 import { NeedsPage } from './pages/NeedsPage';
-import { ProjectPage, ProjectsPage } from './pages/ProjectsPage';
+import { ProjectPage } from './pages/ProjectPage';
 import { ThreadPage } from './pages/ThreadPage';
 import { Palette } from './palette/Palette';
 import { Rail } from './rail/Rail';
@@ -31,8 +31,9 @@ const customHeader =
   (platform.includes('linux') || platform.includes('win')) && '__TAURI_INTERNALS__' in window;
 
 /**
- * The new River Pilot: one window of three screens, the Chief of Staff,
- * Needs you and Projects, with the sidebar kept from the classic app.
+ * The new River Pilot: one window of two screens, the Chief of Staff and
+ * Needs you, beside the sidebar kept from the classic app, where every
+ * project's name opens its page and every thread sits under its project.
  * It reads the same host as the classic page, through `data/store.ts`.
  */
 export function App() {
@@ -138,9 +139,9 @@ export function App() {
       } else if (event.key === ']') {
         event.preventDefault();
         goForward();
-      } else if (key === '1' || key === '2' || key === '3') {
+      } else if (key === '1' || key === '2') {
         event.preventDefault();
-        go({ page: key === '1' ? 'chief' : key === '2' ? 'needs' : 'projects' });
+        go({ page: key === '1' ? 'chief' : 'needs' });
       }
     };
     window.addEventListener('keydown', onKey);
@@ -154,7 +155,6 @@ export function App() {
   if (settings) main = <SettingsPanel page={settings} />;
   else if (route.page === 'needs')
     main = <NeedsPage needs={needs} projects={projects} selected={route.id} />;
-  else if (route.page === 'projects') main = <ProjectsPage projects={projects} needs={needs} />;
   else if (route.page === 'project')
     main = (
       <ProjectPage

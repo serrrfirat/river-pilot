@@ -4,7 +4,6 @@ import { useSyncExternalStore } from 'react';
 export type Route =
   | { page: 'chief'; tab?: ChiefTab }
   | { page: 'needs'; id?: string }
-  | { page: 'projects' }
   | { page: 'project'; key: string }
   | { page: 'thread'; id: string; tab?: ThreadTab };
 
@@ -21,11 +20,13 @@ interface Place {
 }
 
 const KEY = 'river-pilot-next-place';
+const PAGES = new Set<string>(['chief', 'needs', 'project', 'thread']);
 
 function readPlace(): Place {
   try {
     const saved = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Partial<Place> | null;
-    if (saved?.route && typeof saved.route === 'object' && 'page' in saved.route)
+    // A place this version no longer has, such as the old Projects list, starts at the Chief.
+    if (saved?.route && typeof saved.route === 'object' && PAGES.has(saved.route.page))
       return { route: saved.route, back: [], forward: [], settings: null };
   } catch {
     // A place that does not read starts at the Chief.

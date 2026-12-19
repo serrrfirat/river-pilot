@@ -46,7 +46,6 @@ export function Palette({
         run: () => go({ page: 'chief' }),
       },
       { group: 'Go to', title: 'Needs you', icon: 'inbox', run: () => go({ page: 'needs' }) },
-      { group: 'Go to', title: 'Projects', icon: 'grid', run: () => go({ page: 'projects' }) },
     ];
     for (const project of projects) {
       places.push({

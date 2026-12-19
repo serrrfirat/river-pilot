@@ -4,23 +4,17 @@ import { openWebUrl, safeWebUrl } from '../../openLink';
 import { reportUnscoped } from '../../report';
 import type { PullRequest, Thread } from '../../types';
 import { useTranscript } from '../../useTranscript';
-import { createThread } from '../data/actions';
-import { isWorking, leadOf, projectThreads, shapeOf, titleOf, type Project } from '../data/model';
+import { leadOf, projectThreads, shapeOf, titleOf, type Project } from '../data/model';
 import { prState, usePrIndex } from '../data/prs';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
+import { shortPath } from '../ui/path';
 import { Shape } from '../ui/Shape';
-import { dayLabel, timeOf } from '../ui/time';
+import { timeOf } from '../ui/time';
 
 const NO_ITEMS: never[] = [];
-
-/** The user's home folder as `~`, so paths read as they do in a terminal. */
-export function shortPath(path: string, home: string): string {
-  if (home && (path === home || path.startsWith(`${home}/`))) return `~${path.slice(home.length)}`;
-  return path;
-}
 
 function waitsOn(project: Project, needs: readonly HumanNeed[]): number {
   const ids = new Set(projectThreads(project).map((thread) => thread.id));
@@ -33,158 +27,10 @@ function prsOf(project: Project, prs: readonly PullRequest[] | undefined): PullR
   return prs.filter((pr) => ids.has(pr.threadId) && !pr.mergedAt && pr.state !== 'CLOSED');
 }
 
-function PrPill({ pr }: { pr: PullRequest }) {
-  const state = prState(pr);
-  return (
-    <span className={`chip pr${state === 'ready' ? ' is-ok' : ''}`} title={pr.title}>
-      {state === 'running' ? (
-        <span className="spin sm" />
-      ) : (
-        <Icon name={state === 'failing' ? 'x' : 'check'} size={12} stroke={2.2} />
-      )}
-      #{pr.number}
-    </span>
-  );
-}
-
-function LeadChip({ project }: { project: Project }) {
-  const lead = leadOf(project);
-  if (!lead)
-    return (
-      <span className="lead is-none">
-        No lead<small>Nothing running</small>
-      </span>
-    );
-  return lead.workers ? (
-    <span className="lead">
-      <Icon name="flag" size={13} />
-      Captain<small>{lead.workers === 1 ? '1 worker' : `${lead.workers} workers`}</small>
-    </span>
-  ) : (
-    <span className="lead">
-      <Icon name="user" size={13} />
-      One worker<small>{titleOf(lead.thread)}</small>
-    </span>
-  );
-}
-
-/** What a project is doing now, in a line: its lead's state. */
-function latest(project: Project): { line: string; when: string } {
-  const threads = projectThreads(project);
-  const working = threads.filter(isWorking).length;
-  const last = threads
-    .map((thread) => thread.lastUsedAt ?? '')
-    .sort()
-    .at(-1);
-  const when = last ? `${dayLabel(last)} ${timeOf(last)}` : '';
-  if (working)
-    return { line: working === 1 ? 'One thread working' : `${working} threads working`, when };
-  if (!threads.length) return { line: 'Nothing open', when };
-  return {
-    line: threads.length === 1 ? 'One thread, idle' : `${threads.length} threads, idle`,
-    when,
-  };
-}
-
-/** Every project, one row each: its lead, what it is doing, its pull requests, and what waits. */
-export function ProjectsPage({
-  projects,
-  needs,
-}: {
-  projects: readonly Project[];
-  needs: readonly HumanNeed[];
-}) {
-  const index = usePrIndex();
-  const home = useApp((state) => state.home);
-  const working = projects.reduce(
-    (total, project) => total + projectThreads(project).filter(isWorking).length,
-    0,
-  );
-  return (
-    <>
-      <Head
-        title="Projects"
-        meta={`${projects.length === 1 ? '1 project' : `${projects.length} projects`} · ${working === 1 ? '1 thread' : `${working} threads`} working`}
-        side={
-          <button
-            className="btn sm ring"
-            type="button"
-            onClick={() => {
-              const { id, created } = createThread({});
-              created.catch(() => {});
-              go({ page: 'thread', id });
-            }}
-          >
-            <Icon name="plus" size={14} stroke={2} />
-            New thread
-          </button>
-        }
-      />
-      <div className="th-body">
-        <div className="pj-col">
-          <div className="box">
-            <header>
-              One row per project<span>What its lead is doing</span>
-            </header>
-            <div className="bx pj-list">
-              <div className="pj pj-h" aria-hidden="true">
-                <span>Project</span>
-                <span>Lead</span>
-                <span>Latest</span>
-                <span>Pull requests</span>
-                <span />
-              </div>
-              {projects.map((project) => {
-                const waits = waitsOn(project, needs);
-                const prs = prsOf(project, index?.prs);
-                const now = latest(project);
-                return (
-                  <button
-                    key={project.key}
-                    className="pj"
-                    type="button"
-                    onClick={() => go({ page: 'project', key: project.key })}
-                  >
-                    <span className="pj-name">
-                      <b>{project.name}</b>
-                      <small className="mono">{shortPath(project.cwd, home)}</small>
-                    </span>
-                    <LeadChip project={project} />
-                    <span className="pj-up">
-                      <span>{now.line}</span>
-                      {now.when && <small>{now.when}</small>}
-                    </span>
-                    <span className="pj-prs">
-                      {prs.length ? (
-                        prs.slice(0, 4).map((pr) => <PrPill key={pr.id} pr={pr} />)
-                      ) : (
-                        <small>No PRs</small>
-                      )}
-                    </span>
-                    <span className="pj-flag">
-                      {waits ? <span className="badge warn">Needs you</span> : null}
-                    </span>
-                  </button>
-                );
-              })}
-              {!projects.length && (
-                <p className="ev-text pj-none">
-                  No projects yet. Start one, or ask your Chief of Staff for something.
-                </p>
-              )}
-            </div>
-          </div>
-          <p className="sugg-note">
-            Each project has one lead: a captain once it runs other threads, otherwise its one
-            worker. Every open thread sits under its project in the sidebar.
-          </p>
-        </div>
-      </div>
-    </>
-  );
-}
-
-/** One project: its lead's updates, its pull requests and its open threads. */
+/**
+ * One project, opened from its name in the sidebar: its lead and the lead's
+ * updates, what waits on you, its pull requests and its open threads.
+ */
 export function ProjectPage({
   project,
   needs,
@@ -204,8 +50,8 @@ export function ProjectPage({
           <div className="empty-state">
             <b>This project is gone</b>
             <p>Its threads were closed or moved.</p>
-            <button className="btn ring" type="button" onClick={() => go({ page: 'projects' })}>
-              Open Projects
+            <button className="btn ring" type="button" onClick={() => go({ page: 'chief' })}>
+              Open your Chief of Staff
             </button>
           </div>
         </div>
@@ -219,15 +65,7 @@ export function ProjectPage({
   return (
     <>
       <Head
-        title={
-          <>
-            <button className="link" type="button" onClick={() => go({ page: 'projects' })}>
-              Projects
-            </button>
-            <span>/</span>
-            {project.name}
-          </>
-        }
+        title={project.name}
         meta={
           <>
             {project.cwd && <span className="mono">{shortPath(project.cwd, home)}</span>}
@@ -239,7 +77,7 @@ export function ProjectPage({
           <>
             {waits ? (
               <button className="badge warn" type="button" onClick={() => go({ page: 'needs' })}>
-                Needs you
+                {waits} {waits === 1 ? 'needs' : 'need'} you
               </button>
             ) : null}
             {lead && (

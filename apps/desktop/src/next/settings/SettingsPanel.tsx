@@ -9,7 +9,7 @@ import { chooseThemeMode, useThemeMode } from '../../themeMode';
 import { setConfig } from '../data/actions';
 import { closeSettings, openSettings, type SettingsPage } from '../data/route';
 import { useApp } from '../data/store';
-import { shortPath } from '../pages/ProjectsPage';
+import { shortPath } from '../ui/path';
 import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
@@ -728,7 +728,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['Go to, do, or ask', '⌘K'],
   ['New thread', '⌘N'],
   ['Search every thread', '⌘⇧F'],
-  ['Chief of Staff, Needs you, Projects', '⌘1 ⌘2 ⌘3'],
+  ['Chief of Staff, Needs you', '⌘1 ⌘2'],
   ['Back and forward', '⌘[ ⌘]'],
   ['Settings', '⌘,'],
   ['Send', '↵'],

@@ -573,9 +573,6 @@
 .rp .ev-row.as-btn:not(:disabled):hover {
   background: var(--frame);
 }
-.rp .pj-none {
-  padding: 16px 14px;
-}
 .rp button.badge {
   cursor: pointer;
 }
@@ -636,4 +633,16 @@
 }
 .rp .fd time {
   white-space: nowrap;
+}
+
+/* the sidebar marks a project's captain on its own row, where the overview used to say it */
+.rp .tr-lead {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: #9b9b9b;
+}
+.rp .tr.is-on .tr-lead,
+.rp .tr-b:hover .tr-lead {
+  color: #d4d4d4;
 }
