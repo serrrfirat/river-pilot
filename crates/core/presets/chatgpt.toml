@@ -35,6 +35,8 @@ annotations = true
 hostedSearch = true
 efforts = ["low", "medium", "high", "xhigh"]
 
-# The ChatGPT backend lists no models; these are the ones it serves.
+# The models are asked of the ChatGPT backend, as Codex asks them
+# (`Provider::lists_codex_models`), so new ones show up without a release.
+# These are offered too, and alone while that listing fails.
 [providers.models]
 fixed = ["gpt-6-luna", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra", "gpt-5.5-mini"]

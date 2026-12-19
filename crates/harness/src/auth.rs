@@ -489,6 +489,12 @@ pub async fn list_models(
         bail!("models: HTTP {status}: {}", refusal_text(&text));
     }
     let body: serde_json::Value = serde_json::from_str(&text).context("decoding model list")?;
+    // An OpenAI-shaped `data` list wins; Codex's own shape lists `models`.
+    if body["data"].is_null()
+        && let Some(models) = body["models"].as_array()
+    {
+        return Ok(codex_models(models));
+    }
     Ok(body["data"]
         .as_array()
         .context("model list has no data array")?
@@ -501,6 +507,49 @@ pub async fn list_models(
             })
         })
         .collect())
+}
+
+/// The models of a Codex-shaped listing (`{"models": [...]}`, as the ChatGPT
+/// backend answers `GET /models` for Codex): each by its `slug`, in its
+/// `priority` order, without those it marks for no model picker (a
+/// `visibility` other than `list`), as Codex's own picker leaves them out.
+fn codex_models(models: &[serde_json::Value]) -> Vec<crate::responses::ModelEntry> {
+    let mut listed: Vec<(i64, crate::responses::ModelEntry)> = models
+        .iter()
+        .filter(|model| {
+            model["visibility"]
+                .as_str()
+                .is_none_or(|shown| shown == "list")
+        })
+        .filter_map(|model| {
+            let efforts = model["supported_reasoning_levels"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|level| level["effort"].as_str().or_else(|| level.as_str()))
+                .map(str::to_owned)
+                .collect();
+            let images = model["input_modalities"]
+                .as_array()
+                .map(|kinds| kinds.iter().any(|kind| kind == "image"));
+            let entry = crate::responses::ModelEntry {
+                id: model["slug"]
+                    .as_str()
+                    .filter(|slug| !slug.is_empty())?
+                    .to_owned(),
+                owned_by: None,
+                chat: crate::responses::ChatCapabilities {
+                    images,
+                    context_length: model["context_window"].as_u64().filter(|n| *n > 0),
+                    efforts,
+                    ..Default::default()
+                },
+            };
+            Some((model["priority"].as_i64().unwrap_or(i64::MAX), entry))
+        })
+        .collect();
+    listed.sort_by_key(|(priority, _)| *priority);
+    listed.into_iter().map(|(_, entry)| entry).collect()
 }
 
 /// What a refused request's body says: a service error's own message and
@@ -576,6 +625,27 @@ pub async fn json_at(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_codex_listing_offers_the_pickers_models_in_their_order() {
+        let listing: serde_json::Value = serde_json::json!([
+            {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2,
+             "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
+             "context_window": 400000, "input_modalities": ["text", "image"]},
+            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+            {"slug": "codex-auto-review", "visibility": "hide", "priority": 0},
+            {"slug": "", "visibility": "list"},
+            {"display_name": "no slug"},
+            {"slug": "gpt-6-luna"}
+        ]);
+        let models = codex_models(listing.as_array().unwrap());
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]);
+        assert_eq!(models[1].chat.efforts, ["low", "high"]);
+        assert_eq!(models[1].chat.context_length, Some(400_000));
+        assert_eq!(models[1].chat.images, Some(true));
+        assert_eq!(models[0].chat.images, None);
+    }
 
     #[test]
     fn a_refusal_says_its_own_message_and_code() {

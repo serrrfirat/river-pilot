@@ -855,6 +855,15 @@ impl Catalog {
         }
         let listing = if provider.models.listed() {
             self.listing_until(provider, fresh, deadline).await?
+        } else if provider.lists_codex_models() {
+            // What the ChatGPT backend lists joins its fixed models, which
+            // are all it offers while that listing fails.
+            self.listing_until(provider, fresh, deadline)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::debug!(provider = %provider.id, error = %format!("{error:#}"), "listing ChatGPT's models failed; offering its fixed ones");
+                    Vec::new()
+                })
         } else {
             Vec::new()
         };
@@ -880,6 +889,19 @@ impl Catalog {
     /// none. `None` while it has never been listed.
     fn known_models(&self, provider: &Provider) -> Option<Vec<ModelEntry>> {
         self.accounts.require_ready(provider).ok()?;
+        if provider.lists_codex_models() {
+            let listed = self
+                .listings
+                .lock()
+                .get(&listing_key(provider))
+                .and_then(|slot| {
+                    slot.cached
+                        .read()
+                        .as_ref()
+                        .map(|entry| entry.models.clone())
+                });
+            return Some(self.offered(provider, listed.unwrap_or_default()));
+        }
         if !provider.models.listed() {
             return Some(self.offered(provider, Vec::new()));
         }

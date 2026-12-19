@@ -1001,6 +1001,42 @@ async fn a_signed_out_account_offers_no_models_and_routes_nowhere() {
     assert!(Catalog::default().models(&unknown, false).await.is_err());
 }
 
+/// A ChatGPT sign-in offers what its backend lists for Codex, so a model
+/// OpenAI adds there needs no release, beside its fixed models, which are
+/// all it offers when the listing fails.
+#[cfg(river_pilot_chatgpt_sign_in)]
+#[tokio::test]
+async fn a_chatgpt_sign_in_offers_what_its_backend_lists_else_its_fixed_models() {
+    let codex = json!({"models": [
+        {"slug": "gpt-6.2-astra", "visibility": "list", "priority": 2},
+        {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+        {"slug": "codex-auto-review", "visibility": "hide", "priority": 0},
+    ]})
+    .to_string();
+    let listing = ModelServer::start("200 OK", "Content-Type: application/json\r\n", &codex).await;
+    let missing = ModelServer::start("404 Not Found", "", "{}").await;
+    let ids = |models: Vec<ModelEntry>| models.into_iter().map(|m| m.id).collect::<Vec<_>>();
+    for (server, offered) in [
+        (
+            &listing,
+            ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-luna"].as_slice(),
+        ),
+        (&missing, ["gpt-6-luna"].as_slice()),
+    ] {
+        let mut seat = server.provider("chatgpt", Api::Responses);
+        seat.credential = Credential::Session("chatgpt".into());
+        seat.models.fixed = vec!["gpt-6-luna".into()];
+        let (_root, core) = core_with(config_with(vec![seat.clone()]), Some(true));
+        let models = core.state.catalog.models(&seat, false).await.unwrap();
+        assert_eq!(ids(models), offered);
+    }
+    let asked = listing.requests.lock().first().cloned().unwrap_or_default();
+    assert!(
+        asked.starts_with("GET /v1/models?client_version="),
+        "{asked}"
+    );
+}
+
 #[cfg(not(river_pilot_chatgpt_sign_in))]
 #[tokio::test]
 async fn a_chatgpt_provider_says_this_build_has_no_chatgpt_sign_in() {
