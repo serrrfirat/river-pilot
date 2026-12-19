@@ -1,0 +1,41 @@
+/* ---------------------------------------------------------------- the rest of Settings */
+
+/* why a check or a link didn't go through, in the row that tried */
+.rp .srow small .set-err {
+  display: block;
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.rp .srow .ctl2 .spin.sm {
+  width: 11px;
+  height: 11px;
+  margin-right: 2px;
+}
+.rp .sel:disabled {
+  opacity: 0.5;
+}
+
+/* what else a sheet that deletes wants you to know */
+.rp .sh-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 12px 10px 28px;
+  border-radius: 10px;
+  background: var(--wash);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.rp .sh-notes .mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.rp .ctl2.btns {
+  gap: 8px;
+}

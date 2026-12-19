@@ -74,11 +74,13 @@ export function Select<T extends string>({
   value,
   options,
   label,
+  disabled,
   onChange,
 }: {
   value: T;
   options: readonly (readonly [T, string])[];
   label: string;
+  disabled?: boolean;
   onChange(value: T): void;
 }) {
   return (
@@ -87,6 +89,7 @@ export function Select<T extends string>({
         className="sel"
         value={value}
         aria-label={label}
+        disabled={disabled}
         onChange={(event) => onChange(event.target.value as T)}
       >
         {options.map(([key, text]) => (

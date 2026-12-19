@@ -96,5 +96,8 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['look', 'Keyboard', 'keys', 'Shortcuts', 'keyboard keys bindings'],
     ['privacy', 'Where your data goes', 'telemetry', 'River Pilot itself', 'telemetry analytics'],
     ['privacy', 'Updates', 'updates', 'Check for updates automatically', 'update version'],
+    ['privacy', 'Updates', 'version', 'Check for updates now', 'update version restart install'],
+    ['privacy', 'Updates', 'channel', 'Update channel', 'release main nightly build'],
     ['privacy', 'Delete', 'delete', 'Delete all local history', 'erase remove history'],
+    ['privacy', 'Delete', 'reset', 'Full reset', 'erase factory new start over sign out'],
   ];

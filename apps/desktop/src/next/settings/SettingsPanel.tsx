@@ -17,6 +17,7 @@ import { Icon } from '../ui/icons';
 import { ClaudeShare } from './ClaudeShare';
 import { ConnectorsPage } from './ConnectorsPage';
 import { Providers } from './ProvidersPage';
+import { DeleteRows, UpdateRows } from './PrivacyParts';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
 import { Group, Row, Select, SettingsContext, Switch } from './parts';
 
@@ -707,22 +708,10 @@ function Privacy() {
             onChange={(automatic) => save({ updates: { automatic, asked: true } })}
           />
         </Row>
-        {version && <Row id="version" title={`River Pilot ${version}`} />}
+        <UpdateRows version={version} />
       </Group>
       <Group title="Delete">
-        <Row
-          id="delete"
-          title="Delete all local history"
-          about="Threads, messages and artifacts on this computer. Projects, their files and your settings stay. It’s in the classic Settings, where it asks you first."
-        >
-          <button
-            className="btn sm ring danger"
-            type="button"
-            onClick={() => void openSurface('classic').catch(reportUnscoped)}
-          >
-            Open the classic Settings
-          </button>
-        </Row>
+        <DeleteRows />
       </Group>
     </>
   );
