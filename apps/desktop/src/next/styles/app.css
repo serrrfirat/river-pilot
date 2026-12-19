@@ -646,3 +646,125 @@
 .rp .tr-b:hover .tr-lead {
   color: #d4d4d4;
 }
+
+/* the message box's words: a textarea with its @ chips drawn behind it (MentionTextarea) */
+.rp .mention-input {
+  position: relative;
+}
+.rp .mention-input > textarea {
+  display: block;
+  width: 100%;
+}
+.rp .mention-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: transparent;
+  pointer-events: none;
+}
+.rp .composer-mention {
+  color: transparent;
+  border-radius: 5px;
+  background: var(--wash2);
+  box-shadow: 0 0 0 1px var(--line);
+}
+/* the textarea draws the words; a chip lies over them, so its ground lets them through */
+.rp .composer-mention.composer-attachment {
+  position: relative;
+  padding: 2px 0;
+  border-radius: 6px;
+  background: var(--wash);
+  box-shadow: 0 0 0 1px var(--field);
+}
+.rp .composer-mention.composer-brief {
+  background: var(--okbg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 35%, transparent);
+}
+.rp .composer-chip-thumbnail {
+  position: absolute;
+  top: 50%;
+  left: 0.3em;
+  width: 1.05em;
+  height: 1.05em;
+  transform: translateY(-50%);
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+/* what goes with the message: skills, pictures, files still on their way */
+.rp .att7.img {
+  overflow: hidden;
+  background: var(--frame);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .att7.img .att-x {
+  top: 4px;
+  right: 4px;
+}
+.rp .att7-pic {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.rp .att7.is-up small {
+  font-variant-numeric: tabular-nums;
+}
+.rp .atts7 .att.skill small {
+  max-width: 260px;
+}
+
+/* the @ and / lists */
+.rp .pop.mention .mp-list {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rp .pop.mention .mp-row > .i {
+  flex: none;
+}
+.rp .mp-pic {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  object-fit: cover;
+}
+
+/* what you wrote: one bubble, its Markdown kept plain, its pictures beneath */
+.rp .me-t {
+  max-width: 100%;
+  padding: 9px 13px;
+  border-radius: 14px;
+  border-top-right-radius: 4px;
+  background: var(--wash);
+  font-size: 14.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.rp .me .me-t p {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  font-size: inherit;
+}
+.rp .me-t p + p,
+.rp .me-t :is(ul, ol, pre, blockquote) {
+  margin-top: 8px;
+}
+.rp .me-pics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.rp .me-pic {
+  display: block;
+  width: 120px;
+  height: 90px;
+  border-radius: 10px;
+  object-fit: cover;
+  box-shadow: inset 0 0 0 1px var(--line);
+}

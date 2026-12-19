@@ -11,8 +11,11 @@ import {
 } from 'react';
 import { copyText } from '../../clipboard';
 import { updateComposerDraft, composerDraft } from '../../composerDrafts';
-import { ChatMarkdown, FileThread } from '../../hooks';
+import { isPicture } from '../../attachmentPreviews';
+import { ChatMarkdown, FileHost, FileThread } from '../../hooks';
+import { fileHost } from '../../hosts';
 import { Markdown } from '../../Markdown';
+import { PictureThumbnail } from '../../PictureThumbnail';
 import { acknowledge, acknowledgeListed, pendingSends, settleHeld, useOutbox } from '../../outbox';
 import { reportUnscoped } from '../../report';
 import { useThreadReferences } from '../../threadReferences';
@@ -164,80 +167,112 @@ export const Conversation = memo(function Conversation({
   };
 
   return (
-    <FileThread value={thread.id}>
-      <ChatMarkdown value>
-        <div className="th-body tail" ref={scroller} onScroll={onScroll}>
-          <div className="th-col">
-            {history.loading && !items.length && <p className="conv-note">Opening…</p>}
-            {before}
-            {entries.map((entry) => {
-              if (entry.kind === 'work') {
+    <FileHost value={fileHost(thread) ?? null}>
+      <FileThread value={thread.id}>
+        <ChatMarkdown value>
+          <div className="th-body tail" ref={scroller} onScroll={onScroll}>
+            <div className="th-col">
+              {history.loading && !items.length && <p className="conv-note">Opening…</p>}
+              {before}
+              {entries.map((entry) => {
+                if (entry.kind === 'work') {
+                  return (
+                    <Fragment key={entry.id}>
+                      {dayOf(entry.id)}
+                      <WorkFold run={entry as WorkRun} titles={names} />
+                    </Fragment>
+                  );
+                }
+                const item = entry as Item;
                 return (
-                  <Fragment key={entry.id}>
-                    {dayOf(entry.id)}
-                    <WorkFold run={entry as WorkRun} titles={names} />
+                  <Fragment key={item.id}>
+                    {dayOf(item.id)}
+                    <Entry
+                      item={item}
+                      speaker={speaker}
+                      names={names}
+                      cwd={thread.cwd}
+                      references={references}
+                      latest={item.id === lastAnswer}
+                      onQuote={quote}
+                      onFork={() =>
+                        void forkThread(thread, item.id).then(
+                          (created) => go({ page: 'thread', id: created.id }),
+                          reportUnscoped,
+                        )
+                      }
+                    />
                   </Fragment>
                 );
-              }
-              const item = entry as Item;
-              return (
-                <Fragment key={item.id}>
-                  {dayOf(item.id)}
-                  <Entry
-                    item={item}
-                    speaker={speaker}
-                    names={names}
-                    cwd={thread.cwd}
-                    references={references}
-                    latest={item.id === lastAnswer}
-                    onQuote={quote}
-                    onFork={() =>
-                      void forkThread(thread, item.id).then(
-                        (created) => go({ page: 'thread', id: created.id }),
-                        reportUnscoped,
-                      )
-                    }
-                  />
-                </Fragment>
-              );
-            })}
-            {pending.map(({ item, state, delivery }) => (
-              <div className="me m-host is-pending" key={item.id}>
-                <small>
-                  {state === 'failed'
-                    ? 'Not sent yet'
-                    : delivery === 'queue'
-                      ? 'After this turn'
-                      : 'Sending'}
-                </small>
-                <p>{item.text}</p>
+              })}
+              {pending.map(({ item, state, delivery }) => (
+                <div className="me m-host is-pending" key={item.id}>
+                  <small>
+                    {state === 'failed'
+                      ? 'Not sent yet'
+                      : delivery === 'queue'
+                        ? 'After this turn'
+                        : 'Sending'}
+                  </small>
+                  <MyWords item={item} cwd={thread.cwd} references={references} />
+                </div>
+              ))}
+              {!items.length && !pending.length && history.loaded && !before && (
+                <p className="conv-note">Nothing here yet. Say what you need below.</p>
+              )}
+              <div className="jump-w">
+                <button
+                  className={`jump${away ? ' is-on' : ''}`}
+                  type="button"
+                  tabIndex={away ? 0 : -1}
+                  onClick={() => {
+                    const element = scroller.current;
+                    if (!element) return;
+                    pinned.current = true;
+                    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+                  }}
+                >
+                  <Icon name="down" size={14} stroke={2} />
+                  Jump to the latest
+                </button>
               </div>
-            ))}
-            {!items.length && !pending.length && history.loaded && !before && (
-              <p className="conv-note">Nothing here yet. Say what you need below.</p>
-            )}
-            <div className="jump-w">
-              <button
-                className={`jump${away ? ' is-on' : ''}`}
-                type="button"
-                tabIndex={away ? 0 : -1}
-                onClick={() => {
-                  const element = scroller.current;
-                  if (!element) return;
-                  pinned.current = true;
-                  element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
-                }}
-              >
-                <Icon name="down" size={14} stroke={2} />
-                Jump to the latest
-              </button>
             </div>
           </div>
-        </div>
-      </ChatMarkdown>
-    </FileThread>
+        </ChatMarkdown>
+      </FileThread>
+    </FileHost>
   );
 });
+
+/**
+ * What the user wrote, as they wrote it: its line breaks kept, its @ threads,
+ * files and artifacts as chips, and the pictures it carried beneath.
+ */
+function MyWords({
+  item,
+  cwd,
+  references,
+}: {
+  item: Item;
+  cwd: string;
+  references: ReturnType<typeof useThreadReferences>;
+}) {
+  const pictures = (item.attachments ?? []).filter((each) => isPicture(each.mediaType));
+  return (
+    <>
+      <div className="me-t">
+        <Markdown text={item.text} at={item.at} breaks cwd={cwd} {...references} />
+      </div>
+      {pictures.length > 0 && (
+        <div className="me-pics">
+          {pictures.map((picture) => (
+            <PictureThumbnail key={picture.path} path={picture.path} className="me-pic" />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 function Entry({
   item,
@@ -270,7 +305,7 @@ function Entry({
               {from ? `From ${from}` : 'Scheduled'}
             </small>
           )}
-          <p>{item.text}</p>
+          <MyWords item={item} cwd={cwd} references={references} />
           <MeBar text={item.text} at={item.at} />
         </div>
       );

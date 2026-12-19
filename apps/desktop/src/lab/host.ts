@@ -118,6 +118,7 @@ export function installHost(scene: Scene): LabReport {
   // The thread rows as the lab's host holds them, moved by the window's drags.
   let held = scene.commands.rows as Batch | undefined;
   let previews = 0;
+  let saved = 0;
   mockWindows('main');
   mockIPC(
     (command, payload) => {
@@ -177,6 +178,15 @@ export function installHost(scene: Scene): LabReport {
         return { session: `lab-preview-${++previews}`, url, sha256: '' };
       }
       if (command === 'page_preview_close' && !(command in scene.commands)) return null;
+      // The lab keeps no files and sees no names: a saved attachment is named by its first bytes.
+      if (command === 'save_attachment' && payload instanceof Uint8Array) {
+        const id = ++saved;
+        // The host names a saved file by its SHA-256; any 64 hex digits read as one.
+        const path = `/lab/attachments/${String(id).padStart(64, '0')}`;
+        return payload[0] === 0x89 && payload[1] === 0x50
+          ? { path: `${path}.png`, name: `picture-${id}.png`, mediaType: 'image/png' }
+          : { path: `${path}.txt`, name: `notes-${id}.txt`, mediaType: 'text/plain' };
+      }
       if (command in scene.commands) return replay(scene.commands[command], args);
       return accepted.has(command) ? null : miss(command);
     },

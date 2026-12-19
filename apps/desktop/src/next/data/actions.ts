@@ -4,6 +4,7 @@ import { NotCreated, confirm, hold, refuse } from '../../provisional';
 import { submit, type Delivery } from '../../outbox';
 import { report, reportUnscoped } from '../../report';
 import { localActions } from '../../hooks';
+import { promptOf, uploadsSettled } from '../conversation/attach';
 import type { Answer, Attachment, NeedsHuman, Skill, Thread } from '../../types';
 import { appStore, dropProvisional, showProvisional, transcripts } from './store';
 
@@ -40,8 +41,11 @@ export async function sendDraft(
   thread: Pick<Thread, 'id' | 'draft'>,
   { delivery = 'steer', skills = [] }: { delivery?: Delivery; skills?: Skill[] } = {},
 ): Promise<boolean> {
+  composerDraft(thread);
+  // Files still on their way up land first; one that fails was reported and stays out.
+  await uploadsSettled(thread.id);
   const current = composerDraft(thread);
-  const prompt = current.text.trim();
+  const prompt = promptOf(current.text, current.attachments);
   if (!prompt && !current.attachments.length) return false;
   const clearedRev = sendRev();
   try {
