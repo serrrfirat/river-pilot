@@ -10909,6 +10909,8 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "build_plan"
             | "milestone"
             | "revisions"
+            | "artifact_versions"
+            | "artifact_version"
             | "export"
             | "switch_workspace"
             | "workspace"

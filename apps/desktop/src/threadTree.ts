@@ -261,10 +261,18 @@ export function branchContains(branch: ThreadBranch, id: string): boolean {
   return branch.thread.id === id || branch.children.some((child) => branchContains(child, id));
 }
 
-/** The children a family draws: a finished delegation only while it holds `selected`. */
+/**
+ * The children a family draws: a finished delegation only while it holds `selected`, unless it
+ * still stands beside its parent (not retired, in the parent's placement), as a session imported
+ * under the one it was spawned from does.
+ */
 export function shownChildren(branch: ThreadBranch, selected: string): ThreadBranch[] {
   return branch.children.filter(
-    (child) => child.thread.delegation !== 'finished' || branchContains(child, selected),
+    (child) =>
+      child.thread.delegation !== 'finished' ||
+      (child.thread.placement !== 'retired' &&
+        child.thread.placement === branch.thread.placement) ||
+      branchContains(child, selected),
   );
 }
 

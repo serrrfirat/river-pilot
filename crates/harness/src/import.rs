@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::item::{Content, FunctionCall, FunctionCallTag, Item, Message, MessageTag, Role};
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Codex,
@@ -32,6 +32,60 @@ pub struct Candidate {
     /// daemon too old to name projects. Imports put each project's threads in a warp of this name.
     #[serde(default)]
     pub project: Option<String>,
+    /// The session's id in its tool: Claude Code's session id (its transcript's file name) or
+    /// Codex's thread id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The id of the session it was spawned from, where the Claude or Codex app nests it under
+    /// one. An import puts it under the thread that session was imported as.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// Already imported as a thread that still exists, so another import would make a copy.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub imported: bool,
+}
+
+/// What the Claude and Codex apps know about a session beyond its transcript: the title their
+/// sidebars show, the project it sits under, the session it was spawned from, and whether it is
+/// archived or one the tool ran for itself.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppSession {
+    pub title: Option<String>,
+    /// The app's own project or section for it, by name, else the folder it was started in.
+    pub project: Option<String>,
+    /// The folder it was started in, for one that ran in a worktree the app has since removed.
+    pub folder: Option<String>,
+    /// The id of the session it was spawned from.
+    pub parent: Option<String>,
+    pub archived: bool,
+    /// One the tool ran for itself, such as a subagent or a review: not the user's work.
+    pub helper: bool,
+}
+
+/// The apps' sessions, by tool and session id (see `Candidate::session`).
+#[derive(Clone, Debug, Default)]
+pub struct Known {
+    sessions: HashMap<(Source, String), AppSession>,
+}
+
+impl Known {
+    /// What the Claude app on this machine knows about its Code sessions (`Roots::claude_app`).
+    pub fn claude_app(roots: &Roots) -> Self {
+        let mut known = Self::default();
+        let home = home_dir();
+        for (id, session) in claude_app_sessions(&roots.claude_app, home.as_deref()) {
+            known.insert(Source::Claude, id, session);
+        }
+        known
+    }
+
+    pub fn insert(&mut self, source: Source, id: String, session: AppSession) {
+        self.sessions.insert((source, id), session);
+    }
+
+    pub fn get(&self, source: Source, id: &str) -> Option<&AppSession> {
+        self.sessions.get(&(source, id.to_owned()))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -51,15 +105,13 @@ pub struct Roots {
     pub codex: PathBuf,
     pub cursor: PathBuf,
     pub claude: PathBuf,
+    /// The Claude desktop app's own data: its Code session records and sidebar sections.
+    pub claude_app: PathBuf,
 }
 
 impl Roots {
     pub fn from_env() -> Self {
-        let home = std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let home = home_dir().unwrap_or_default();
         let pick = |var: &str, default: PathBuf| {
             std::env::var_os(var).map(PathBuf::from).unwrap_or(default)
         };
@@ -67,8 +119,209 @@ impl Roots {
             codex: pick("RIVER_PILOT_CODEX_HOME", home.join(".codex")),
             cursor: pick("RIVER_PILOT_CURSOR_HOME", home.join(".cursor")),
             claude: pick("RIVER_PILOT_CLAUDE_HOME", home.join(".claude")),
+            claude_app: pick("RIVER_PILOT_CLAUDE_APP_HOME", claude_app_dir(&home)),
         }
     }
+}
+
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from)
+}
+
+/// Where the Claude desktop app keeps its data on this platform.
+fn claude_app_dir(home: &Path) -> PathBuf {
+    let nonempty = |var: &str| {
+        std::env::var_os(var)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Claude")
+    } else if cfg!(windows) {
+        nonempty("APPDATA")
+            .unwrap_or_else(|| home.join("AppData/Roaming"))
+            .join("Claude")
+    } else {
+        nonempty("XDG_CONFIG_HOME")
+            .unwrap_or_else(|| home.join(".config"))
+            .join("Claude")
+    }
+}
+
+/// Largest app record or settings file read, so a stray huge file cannot hold up the listing.
+const APP_FILE_LIMIT: u64 = 16 << 20;
+
+fn app_json(path: &Path) -> Option<Value> {
+    let meta = fs_err::symlink_metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > APP_FILE_LIMIT {
+        return None;
+    }
+    serde_json::from_str(&fs_err::read_to_string(path).ok()?).ok()
+}
+
+/// Subfolders of `dir`, never following a symlink.
+fn subfolders(dir: &Path) -> Vec<(String, PathBuf)> {
+    fs_err::read_dir(dir)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| {
+                    (
+                        entry.file_name().to_string_lossy().into_owned(),
+                        entry.path(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The Claude app's Code sessions, by Claude Code session id (`cliSessionId`, the transcript's
+/// file name). Each record is `claude-code-sessions/<account>/<org>/local_<id>.json`; the
+/// sections the user made in the sidebar, and which sessions they hold, are in
+/// `claude_desktop_config.json` under `preferences.epitaxyPrefs["dframe-group-scopes"]`, by
+/// `<account>/<org>`. A session spawned from another sits in its parent's section. A session in
+/// no section is under the folder it was started in (`originCwd`), as the app groups them.
+fn claude_app_sessions(app: &Path, home: Option<&Path>) -> HashMap<String, AppSession> {
+    struct Record {
+        scope: String,
+        local: String,
+        cli: String,
+        title: Option<String>,
+        origin: Option<String>,
+        parent: Option<String>,
+        archived: bool,
+    }
+    let text = |value: &Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let mut records = Vec::new();
+    for (account, account_dir) in subfolders(&app.join("claude-code-sessions")) {
+        for (org, org_dir) in subfolders(&account_dir) {
+            let Ok(entries) = fs_err::read_dir(&org_dir) else {
+                continue;
+            };
+            for entry in entries.flatten().filter(regular_file) {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let Some(stem) = name.strip_suffix(".json") else {
+                    continue;
+                };
+                if !stem.starts_with("local_") {
+                    continue;
+                }
+                let Some(record) = app_json(&entry.path()) else {
+                    continue;
+                };
+                let Some(cli) = text(&record["cliSessionId"]) else {
+                    continue;
+                };
+                let spawned = &record["spawnedFrom"];
+                records.push(Record {
+                    scope: format!("{account}/{org}"),
+                    local: text(&record["sessionId"]).unwrap_or_else(|| stem.to_owned()),
+                    cli,
+                    title: text(&record["title"]),
+                    origin: text(&record["originCwd"]).or_else(|| text(&record["cwd"])),
+                    parent: text(&spawned["sessionId"]).or_else(|| text(spawned)),
+                    archived: record["isArchived"] == true,
+                });
+            }
+        }
+    }
+    // The user's own sections: their names, and the section each session was put in.
+    let mut sections: HashMap<(String, String), String> = HashMap::new();
+    if let Some(config) = app_json(&app.join("claude_desktop_config.json"))
+        && let Some(scopes) =
+            config["preferences"]["epitaxyPrefs"]["dframe-group-scopes"].as_object()
+    {
+        for (scope, groups) in scopes {
+            let names: HashMap<&str, &str> = groups["groups"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|group| Some((group["id"].as_str()?, group["name"].as_str()?)))
+                .filter(|(_, name)| !name.trim().is_empty())
+                .collect();
+            for (key, group) in groups["assignments"].as_object().into_iter().flatten() {
+                let Some(local) = key.strip_prefix("code:") else {
+                    continue;
+                };
+                let id = group
+                    .as_str()
+                    .or_else(|| group["groupId"].as_str())
+                    .or_else(|| group["id"].as_str());
+                if let Some(name) = id.and_then(|id| names.get(id)) {
+                    sections.insert((scope.clone(), local.to_owned()), name.trim().to_owned());
+                }
+            }
+        }
+    }
+    let by_local: HashMap<(&str, &str), &Record> = records
+        .iter()
+        .map(|record| ((record.scope.as_str(), record.local.as_str()), record))
+        .collect();
+    let section = |record: &Record| {
+        let mut seen = HashSet::new();
+        let mut at = Some(record);
+        while let Some(record) = at {
+            if !seen.insert(record.local.as_str()) {
+                break;
+            }
+            if let Some(name) = sections.get(&(record.scope.clone(), record.local.clone())) {
+                return Some(name.clone());
+            }
+            at = record
+                .parent
+                .as_deref()
+                .and_then(|parent| by_local.get(&(record.scope.as_str(), parent)).copied());
+        }
+        None
+    };
+    records
+        .iter()
+        .map(|record| {
+            let parent = record
+                .parent
+                .as_deref()
+                .and_then(|parent| by_local.get(&(record.scope.as_str(), parent)))
+                .map(|parent| parent.cli.clone());
+            let project = section(record).or_else(|| {
+                record
+                    .origin
+                    .as_deref()
+                    .and_then(|origin| folder_project(Path::new(origin), home))
+            });
+            (
+                record.cli.clone(),
+                AppSession {
+                    title: record.title.clone(),
+                    project,
+                    folder: record.origin.clone(),
+                    parent,
+                    archived: record.archived,
+                    helper: false,
+                },
+            )
+        })
+        .collect()
+}
+
+/// A folder's own name, as the apps name a project by the folder it was opened on; `None` for
+/// the home folder.
+fn folder_project(folder: &Path, home: Option<&Path>) -> Option<String> {
+    if home.is_some_and(|home| folder == home) {
+        return None;
+    }
+    let name = folder.file_name()?.to_string_lossy();
+    (!name.is_empty()).then(|| name.into_owned())
 }
 
 pub const MISSING_RESULT: &str = "(result not recorded in the imported transcript)";
@@ -92,11 +345,7 @@ pub fn encode_project_path(cwd: &Path, leading_dash: bool) -> String {
 /// for a folder with no name, which belong to no project. Nothing above the home folder counts
 /// as the repository, so a home folder kept in Git does not swallow every session.
 pub fn project_of(cwd: &Path) -> Option<String> {
-    let home = std::env::var_os("HOME")
-        .filter(|v| !v.is_empty())
-        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
-        .map(PathBuf::from);
-    project_under(cwd, home.as_deref())
+    project_under(cwd, home_dir().as_deref())
 }
 
 fn project_under(cwd: &Path, home: Option<&Path>) -> Option<String> {
@@ -141,35 +390,41 @@ fn main_repository(git_file: &Path) -> Option<PathBuf> {
     }
 }
 
-pub fn discover(roots: &Roots, cwd: &Path) -> Vec<Candidate> {
+/// Every session that ran in `cwd` or a folder inside it, newest first, as `known` names and
+/// nests them, without those the apps archived or ran for themselves.
+pub fn discover(roots: &Roots, cwd: &Path, known: &Known) -> Vec<Candidate> {
     let mut found = Vec::new();
     found.extend(discover_codex(
         &roots.codex.join("sessions"),
         cwd,
         &codex_titles(&roots.codex),
+        known,
     ));
     let cursor_dir = roots
         .cursor
         .join("projects")
         .join(encode_project_path(cwd, false))
         .join("agent-transcripts");
-    found.extend(discover_dir(&cursor_dir, Source::Cursor, cwd, true));
+    found.extend(discover_dir(&cursor_dir, Source::Cursor, cwd, true, known));
     let claude_dir = roots
         .claude
         .join("projects")
         .join(encode_project_path(cwd, true));
-    found.extend(discover_dir(&claude_dir, Source::Claude, cwd, false));
+    found.extend(discover_dir(&claude_dir, Source::Claude, cwd, false, known));
     found.sort_by(|a, b| b.modified.cmp(&a.modified));
     found
 }
 
 /// The newest Claude Code and Codex sessions on this machine, from every project, newest first:
-/// at most `limit`, each with the folder it ran in, which still exists. The number of histories
-/// read is bounded, not only the result: a session is ruled out from its first lines (a subagent,
-/// or a folder that is gone) before its history is read, and at most `limit * 3` histories are
-/// read whole, newest first. Only regular files are read: a symlink or a FIFO named `.jsonl` is
-/// skipped, and the walk never follows a symlinked folder.
-pub fn discover_recent(roots: &Roots, limit: usize) -> Vec<Candidate> {
+/// at most `limit`, each with a folder to work in that still exists (the folder it ran in, else,
+/// for one whose worktree is gone, the folder the app started it in), titled, put in projects
+/// and nested as `known` says. The number of histories read is bounded, not only the result: a
+/// session is ruled out from its first lines (a subagent, one archived, or a folder that is
+/// gone) before its history is read, and at most `limit * 3` histories are read whole, newest
+/// first. Only regular files are read: a symlink or a FIFO named `.jsonl` is skipped, and the
+/// walk never follows a symlinked folder. Codex's compressed rollouts (`.jsonl.zst`) are read
+/// as well as plain ones.
+pub fn discover_recent(roots: &Roots, limit: usize, known: &Known) -> Vec<Candidate> {
     let mut files: Vec<(SystemTime, Source, PathBuf)> = Vec::new();
     let mut codex = Vec::new();
     walk(&roots.codex.join("sessions"), &mut codex);
@@ -179,80 +434,154 @@ pub fn discover_recent(roots: &Roots, limit: usize) -> Vec<Candidate> {
             .map(|path| (Source::Codex, path))
             .filter_map(dated),
     );
-    if let Ok(projects) = fs_err::read_dir(roots.claude.join("projects")) {
-        for project in projects.flatten() {
-            let Ok(entries) = fs_err::read_dir(project.path()) else {
-                continue;
-            };
-            files.extend(
-                entries
-                    .flatten()
-                    .filter(regular_file)
-                    .map(|entry| entry.path())
-                    .filter(|path| path.extension().is_some_and(|e| e == "jsonl"))
-                    .map(|path| (Source::Claude, path))
-                    .filter_map(dated),
-            );
-        }
+    for (_, project) in subfolders(&roots.claude.join("projects")) {
+        let Ok(entries) = fs_err::read_dir(&project) else {
+            continue;
+        };
+        files.extend(
+            entries
+                .flatten()
+                .filter(regular_file)
+                .map(|entry| entry.path())
+                .filter(|path| is_transcript(path))
+                .map(|path| (Source::Claude, path))
+                .filter_map(dated),
+        );
     }
     files.sort_by_key(|(time, _, _)| std::cmp::Reverse(*time));
     let names = codex_titles(&roots.codex);
     files
         .into_iter()
-        .filter(|(_, source, path)| worth_reading(*source, path))
+        .filter_map(|(_, source, path)| Some((source, look(source, &path, known)?, path)))
         .take(limit * 3)
-        .filter_map(|(_, source, path)| {
-            let text = fs_err::read_to_string(&path).ok()?;
+        .filter_map(|(source, folder, path)| {
+            let text = read_transcript(&path).ok()?;
             let imported = match source {
                 Source::Codex => parse_codex(&text).ok()?,
                 Source::Claude => parse_claude(&text).ok()?,
                 Source::Cursor => parse_cursor(&text).ok()?,
             };
-            let cwd = imported.cwd?;
-            if imported.items.is_empty() || imported.subagent || !Path::new(&cwd).is_dir() {
+            if imported.items.is_empty() || imported.subagent {
                 return None;
             }
-            Some(Candidate {
-                source,
-                modified: modified(&path),
-                path: path.to_string_lossy().into_owned(),
-                project: project_of(Path::new(&cwd)),
-                cwd: Some(cwd),
-                title: named(&names, imported.id.as_deref()).unwrap_or(imported.title),
-            })
+            Some(candidate(source, &path, folder, imported, &names, known))
         })
         .take(limit)
         .collect()
 }
 
-/// Whether a session can be offered, from its first lines alone: it names the folder it ran in,
-/// that folder still exists, and (for Codex) it is not one of the tool's own subagents.
-fn worth_reading(source: Source, path: &Path) -> bool {
+/// A candidate for the session at `path`, read as `imported`, to work in `cwd`: the title the
+/// app shows for it, else the tool's own name for it, else its first words; the app's project
+/// for it, else its repository's; and the session the app nests it under.
+fn candidate(
+    source: Source,
+    path: &Path,
+    cwd: String,
+    imported: Imported,
+    names: &HashMap<String, String>,
+    known: &Known,
+) -> Candidate {
+    let session = imported.id.clone().or_else(|| transcript_id(path));
+    let app = session.as_deref().and_then(|id| known.get(source, id));
+    let title = app
+        .and_then(|app| app.title.as_deref())
+        .map(title_of)
+        .or_else(|| named(names, imported.id.as_deref()))
+        .unwrap_or(imported.title);
+    Candidate {
+        source,
+        modified: modified(path),
+        path: path.to_string_lossy().into_owned(),
+        project: app
+            .and_then(|app| app.project.clone())
+            .or_else(|| project_of(Path::new(&cwd))),
+        cwd: Some(cwd),
+        title,
+        parent: app.and_then(|app| app.parent.clone()),
+        session,
+        imported: false,
+    }
+}
+
+/// The folder a session can be brought over to work in, from its first lines alone, or `None`
+/// where it cannot be offered: one of the tool's own subagents or helpers, one the app archived,
+/// or one whose folder is gone (where the app started it in another folder that is still there,
+/// a worktree it has since removed, that folder).
+fn look(source: Source, path: &Path, known: &Known) -> Option<String> {
     use std::io::BufRead;
-    let Ok(file) = fs_err::File::open(path) else {
-        return false;
-    };
+    let lines = transcript_lines(path)?;
+    let stem = transcript_id(path);
     // Claude Code writes the folder on its first conversation records; a few dozen lines find it.
-    for line in std::io::BufReader::new(file).lines().take(64) {
-        let Ok(record) = serde_json::from_str::<Value>(&line.unwrap_or_default()) else {
+    for line in lines.lines().take(64) {
+        let Ok(record) = serde_json::from_str::<Value>(&line.ok()?) else {
             continue;
         };
-        let (cwd, subagent) = match source {
+        let (cwd, subagent, id) = match source {
             Source::Codex => (
                 &record["payload"]["cwd"],
                 record["payload"]["source"].get("subagent").is_some(),
+                record["payload"]["id"]
+                    .as_str()
+                    .or(record["payload"]["session_id"].as_str())
+                    .map(str::to_owned),
             ),
-            _ => (&record["cwd"], false),
+            _ => (&record["cwd"], false, stem.clone()),
         };
         if let Some(cwd) = cwd.as_str() {
-            return !subagent && Path::new(cwd).is_dir();
+            let app = id.as_deref().and_then(|id| known.get(source, id));
+            if subagent || app.is_some_and(|app| app.archived || app.helper) {
+                return None;
+            }
+            return [Some(cwd), app.and_then(|app| app.folder.as_deref())]
+                .into_iter()
+                .flatten()
+                .find(|folder| Path::new(folder).is_dir())
+                .map(str::to_owned);
         }
         // A rollout says everything on its first line.
         if source == Source::Codex {
-            return false;
+            return None;
         }
     }
-    false
+    None
+}
+
+/// Whether `path` names a transcript: `.jsonl`, or Codex's compressed `.jsonl.zst`.
+fn is_transcript(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.ends_with(".jsonl") || name.ends_with(".jsonl.zst")
+}
+
+/// The session id a transcript's file name carries: Claude Code names each by its session.
+pub fn transcript_id(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_string_lossy();
+    let name = name.strip_suffix(".zst").unwrap_or(&name);
+    let id = name.strip_suffix(".jsonl")?;
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+/// The whole text of a transcript, decompressed where Codex compressed it.
+pub fn read_transcript(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    transcript_lines(path)
+        .with_context(|| format!("opening {}", path.display()))?
+        .read_to_string(&mut text)
+        .with_context(|| format!("reading {}", path.display()))?;
+    Ok(text)
+}
+
+/// A reader over a transcript's lines, decompressing a `.zst` one as it goes, so its first lines
+/// can be read without the rest.
+fn transcript_lines(path: &Path) -> Option<Box<dyn std::io::BufRead>> {
+    let file = fs_err::File::open(path).ok()?;
+    if path.extension().is_some_and(|e| e == "zst") {
+        Some(Box::new(std::io::BufReader::new(
+            zstd::stream::read::Decoder::new(file).ok()?,
+        )))
+    } else {
+        Some(Box::new(std::io::BufReader::new(file)))
+    }
 }
 
 fn dated((source, path): (Source, PathBuf)) -> Option<(SystemTime, Source, PathBuf)> {
@@ -293,8 +622,8 @@ fn civil_from_days(z: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-/// Every `.jsonl` regular file under `dir`. Symlinks are never followed, so a link cycle cannot
-/// keep the walk going, and a FIFO is never opened.
+/// Every transcript (`.jsonl`, or `.jsonl.zst`) that is a regular file under `dir`. Symlinks are
+/// never followed, so a link cycle cannot keep the walk going, and a FIFO is never opened.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs_err::read_dir(dir) else {
         return;
@@ -306,7 +635,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         if kind.is_dir() {
             walk(&path, out);
-        } else if kind.is_file() && path.extension().is_some_and(|e| e == "jsonl") {
+        } else if kind.is_file() && is_transcript(&path) {
             out.push(path);
         }
     }
@@ -356,15 +685,23 @@ fn named(names: &HashMap<String, String>, id: Option<&str>) -> Option<String> {
     id.and_then(|id| names.get(id)).map(|name| title_of(name))
 }
 
-fn discover_codex(sessions: &Path, cwd: &Path, names: &HashMap<String, String>) -> Vec<Candidate> {
+fn discover_codex(
+    sessions: &Path,
+    cwd: &Path,
+    names: &HashMap<String, String>,
+    known: &Known,
+) -> Vec<Candidate> {
     let mut files = Vec::new();
     walk(sessions, &mut files);
     files
         .into_iter()
         .filter_map(|path| {
-            let text = fs_err::read_to_string(&path).ok()?;
-            let first = text.lines().next()?;
-            let meta: Value = serde_json::from_str(first).ok()?;
+            // The header says where it ran: only a rollout from here is read whole.
+            let first = {
+                use std::io::BufRead;
+                transcript_lines(&path)?.lines().next()?.ok()?
+            };
+            let meta: Value = serde_json::from_str(&first).ok()?;
             if meta["type"] != "session_meta" {
                 return None;
             }
@@ -372,31 +709,33 @@ fn discover_codex(sessions: &Path, cwd: &Path, names: &HashMap<String, String>) 
             if !matches_cwd(&session_cwd, cwd) {
                 return None;
             }
-            let imported = parse_codex(&text).ok()?;
-            if imported.subagent {
+            let imported = parse_codex(&read_transcript(&path).ok()?).ok()?;
+            let app = imported
+                .id
+                .as_deref()
+                .and_then(|id| known.get(Source::Codex, id));
+            if imported.subagent || app.is_some_and(|app| app.archived || app.helper) {
                 return None;
             }
-            let title = named(names, imported.id.as_deref())
-                .or_else(|| first_user_text(&imported.items))
-                .unwrap_or_else(|| {
-                    path.file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned()
-                });
-            Some(Candidate {
-                source: Source::Codex,
-                modified: modified(&path),
-                path: path.to_string_lossy().into_owned(),
-                project: project_of(Path::new(&session_cwd)),
-                cwd: Some(session_cwd),
-                title,
-            })
+            Some(candidate(
+                Source::Codex,
+                &path,
+                session_cwd,
+                imported,
+                names,
+                known,
+            ))
         })
         .collect()
 }
 
-fn discover_dir(dir: &Path, source: Source, cwd: &Path, recursive: bool) -> Vec<Candidate> {
+fn discover_dir(
+    dir: &Path,
+    source: Source,
+    cwd: &Path,
+    recursive: bool,
+    known: &Known,
+) -> Vec<Candidate> {
     let mut files = Vec::new();
     if recursive {
         walk(dir, &mut files);
@@ -421,29 +760,39 @@ fn discover_dir(dir: &Path, source: Source, cwd: &Path, recursive: bool) -> Vec<
             if imported.items.is_empty() {
                 return None;
             }
+            let app = transcript_id(&path).and_then(|id| known.get(source, &id).cloned());
+            if app.is_some_and(|app| app.archived) {
+                return None;
+            }
             let session_cwd = imported
                 .cwd
+                .clone()
                 .unwrap_or_else(|| cwd.to_string_lossy().into_owned());
-            Some(Candidate {
+            Some(candidate(
                 source,
-                modified: modified(&path),
-                path: path.to_string_lossy().into_owned(),
-                project: project_of(Path::new(&session_cwd)),
-                cwd: Some(session_cwd),
-                title: imported.title,
-            })
+                &path,
+                session_cwd,
+                imported,
+                &HashMap::new(),
+                known,
+            ))
         })
         .collect()
 }
 
+/// The session at `path`, with its id: the one its file says (Codex's rollout header), else the
+/// one its file name carries (Claude Code's).
 pub fn load(source: Source, path: &Path) -> Result<Imported> {
-    let text =
-        fs_err::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    match source {
+    let text = read_transcript(path)?;
+    let mut imported = match source {
         Source::Codex => parse_codex(&text),
         Source::Cursor => parse_cursor(&text),
         Source::Claude => parse_claude(&text),
+    }?;
+    if imported.id.is_none() {
+        imported.id = transcript_id(path);
     }
+    Ok(imported)
 }
 
 fn first_user_text(items: &[Item]) -> Option<String> {
@@ -1058,8 +1407,9 @@ mod tests {
             codex: root.join("codex"),
             cursor: root.join("cursor"),
             claude: root.join("claude"),
+            claude_app: root.join("claude-app"),
         };
-        let found = discover(&roots, &cwd);
+        let found = discover(&roots, &cwd, &Known::default());
         let sources: Vec<Source> = found.iter().map(|c| c.source).collect();
         assert_eq!(found.len(), 3, "{found:?}");
         assert!(sources.contains(&Source::Codex));
@@ -1146,6 +1496,7 @@ mod tests {
             codex: dir.path().join("codex"),
             cursor: dir.path().join("cursor"),
             claude: dir.path().join("claude"),
+            claude_app: dir.path().join("claude-app"),
         };
         let work = dir.path().join("work");
         fs_err::create_dir_all(&work).unwrap();
@@ -1183,7 +1534,7 @@ mod tests {
             .join("\n"),
         )
         .unwrap();
-        let found = discover_recent(&roots, 10);
+        let found = discover_recent(&roots, 10, &Known::default());
         let titles: Vec<&str> = found.iter().map(|c| c.title.as_str()).collect();
         assert_eq!(titles, vec!["Fix the retry loop"]);
     }
@@ -1195,6 +1546,7 @@ mod tests {
             codex: dir.path().join("codex"),
             cursor: dir.path().join("cursor"),
             claude: dir.path().join("claude"),
+            claude_app: dir.path().join("claude-app"),
         };
         let work = dir.path().join("work");
         fs_err::create_dir_all(&work).unwrap();
@@ -1230,15 +1582,15 @@ mod tests {
             .unwrap();
             at(&path, 10 + index);
         }
-        assert_eq!(discover_recent(&roots, 1).len(), 1);
+        assert_eq!(discover_recent(&roots, 1, &Known::default()).len(), 1);
         // Newer still, and readable but empty: each costs a read, and only `limit * 3` are read.
         for index in 0..20 {
             let path = sessions.join(format!("empty-{index}.jsonl"));
             fs_err::write(&path, meta(serde_json::json!("vscode"))).unwrap();
             at(&path, index);
         }
-        assert!(discover_recent(&roots, 1).is_empty());
-        assert_eq!(discover_recent(&roots, 10).len(), 1);
+        assert!(discover_recent(&roots, 1, &Known::default()).is_empty());
+        assert_eq!(discover_recent(&roots, 10, &Known::default()).len(), 1);
     }
 
     /// Only regular files are read: a symlinked folder that loops back is never followed, and a
@@ -1252,6 +1604,7 @@ mod tests {
             codex: dir.path().join("codex"),
             cursor: dir.path().join("cursor"),
             claude: dir.path().join("claude"),
+            claude_app: dir.path().join("claude-app"),
         };
         let work = dir.path().join("work");
         fs_err::create_dir_all(&work).unwrap();
@@ -1273,7 +1626,7 @@ mod tests {
         let project = roots.claude.join("projects/p");
         fs_err::create_dir_all(&project).unwrap();
         fifo(project.join("pipe.jsonl"));
-        let found = discover_recent(&roots, 10);
+        let found = discover_recent(&roots, 10, &Known::default());
         assert_eq!(
             found
                 .iter()
@@ -1290,6 +1643,7 @@ mod tests {
             codex: dir.path().join("codex"),
             cursor: dir.path().join("cursor"),
             claude: dir.path().join("claude"),
+            claude_app: dir.path().join("claude-app"),
         };
         let [one, two, gone] = ["one", "two", "gone"].map(|name| dir.path().join(name));
         fs_err::create_dir_all(&one).unwrap();
@@ -1327,7 +1681,7 @@ mod tests {
             CLAUDE.replace("/work/repo", &json_path(&gone)),
             5,
         );
-        let found = discover_recent(&roots, 10);
+        let found = discover_recent(&roots, 10, &Known::default());
         let summary: Vec<(Source, Option<String>)> =
             found.iter().map(|c| (c.source, c.cwd.clone())).collect();
         assert_eq!(
@@ -1337,7 +1691,7 @@ mod tests {
                 (Source::Codex, Some(one.to_string_lossy().into_owned())),
             ]
         );
-        assert_eq!(discover_recent(&roots, 1).len(), 1);
+        assert_eq!(discover_recent(&roots, 1, &Known::default()).len(), 1);
     }
 
     #[test]
@@ -1349,6 +1703,7 @@ mod tests {
             codex: dir.path().join("codex"),
             cursor: dir.path().join("cursor"),
             claude: dir.path().join("claude"),
+            claude_app: dir.path().join("claude-app"),
         };
         let codex = roots.codex.join("sessions");
         let cursor = roots
@@ -1367,7 +1722,7 @@ mod tests {
             fs_err::write(codex.join(format!("rollout-{index}.jsonl")), &transcript).unwrap();
             fs_err::write(cursor.join(format!("session-{index}.jsonl")), CURSOR).unwrap();
         }
-        let found = discover(&roots, &cwd);
+        let found = discover(&roots, &cwd, &Known::default());
         assert_eq!(found.len(), 220);
         for source in [Source::Codex, Source::Cursor] {
             assert_eq!(
@@ -1398,7 +1753,7 @@ mod tests {
         let home = dir.path().join("home");
         // A repository, a folder deep inside it, and a linked worktree kept elsewhere, as
         // Claude Code and Codex make them.
-        let repo = home.join("code/chief-of-staff");
+        let repo = home.join("code/release-train");
         let deep = repo.join("crates/core");
         fs_err::create_dir_all(&deep).unwrap();
         fs_err::create_dir_all(repo.join(".git/worktrees/fix")).unwrap();
@@ -1416,9 +1771,9 @@ mod tests {
         fs_err::create_dir_all(home.join(".git")).unwrap();
 
         let project = |path: &Path| project_under(path, Some(&home));
-        assert_eq!(project(&repo).as_deref(), Some("chief-of-staff"));
-        assert_eq!(project(&deep).as_deref(), Some("chief-of-staff"));
-        assert_eq!(project(&worktree).as_deref(), Some("chief-of-staff"));
+        assert_eq!(project(&repo).as_deref(), Some("release-train"));
+        assert_eq!(project(&deep).as_deref(), Some("release-train"));
+        assert_eq!(project(&worktree).as_deref(), Some("release-train"));
         assert_eq!(project(&plain).as_deref(), Some("notes"));
         assert_eq!(project(&home), None);
 
@@ -1427,5 +1782,202 @@ mod tests {
         fs_err::create_dir_all(&orphan).unwrap();
         fs_err::write(orphan.join(".git"), "gitdir: /nowhere/.git/worktrees/x\n").unwrap();
         assert_eq!(project(&orphan).as_deref(), Some("orphan"));
+    }
+
+    fn json_path(path: &Path) -> String {
+        let encoded = serde_json::to_string(path.to_str().unwrap()).unwrap();
+        encoded[1..encoded.len() - 1].to_owned()
+    }
+
+    fn written(path: &Path, text: &str, age: u64) {
+        fs_err::create_dir_all(path.parent().unwrap()).unwrap();
+        fs_err::write(path, text).unwrap();
+        let at = SystemTime::now() - std::time::Duration::from_secs(age);
+        fs_err::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    /// Codex compresses older rollouts; they are offered, named and read like plain ones.
+    #[test]
+    fn compressed_codex_rollouts_are_found_and_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = Roots {
+            codex: dir.path().join("codex"),
+            cursor: dir.path().join("cursor"),
+            claude: dir.path().join("claude"),
+            claude_app: dir.path().join("claude-app"),
+        };
+        let work = dir.path().join("work");
+        fs_err::create_dir_all(&work).unwrap();
+        let rollout = roots
+            .codex
+            .join("sessions/2026/11/24/rollout-2026-11-24T14-57-11-s1.jsonl.zst");
+        fs_err::create_dir_all(rollout.parent().unwrap()).unwrap();
+        let text = CODEX.replace("/work/repo", &json_path(&work));
+        fs_err::write(&rollout, zstd::encode_all(text.as_bytes(), 3).unwrap()).unwrap();
+
+        let found = discover_recent(&roots, 10, &Known::default());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].title, "Find the retry bug");
+        assert_eq!(found[0].session.as_deref(), Some("s1"));
+        assert_eq!(discover(&roots, &work, &Known::default()).len(), 1);
+        let loaded = load(Source::Codex, &rollout).unwrap();
+        assert_eq!(loaded.id.as_deref(), Some("s1"));
+        assert!(!loaded.items.is_empty());
+        // What the Codex app knows: a thread it archived, or one it ran for itself, is left out.
+        for session in [
+            AppSession {
+                archived: true,
+                ..AppSession::default()
+            },
+            AppSession {
+                helper: true,
+                ..AppSession::default()
+            },
+        ] {
+            let mut known = Known::default();
+            known.insert(Source::Codex, "s1".into(), session);
+            assert!(discover_recent(&roots, 10, &known).is_empty());
+            assert!(discover(&roots, &work, &known).is_empty());
+        }
+    }
+
+    /// The Claude app's Code sessions keep the app's titles, the sections the user made (a
+    /// spawned session in its parent's), the folder the app grouped the rest by, and which
+    /// session each was spawned from; an archived one is left out, and one whose worktree is
+    /// gone works in the folder the app started it in.
+    #[test]
+    fn claude_app_sessions_keep_their_titles_sections_and_nesting() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let roots = Roots {
+            codex: dir.path().join("codex"),
+            cursor: dir.path().join("cursor"),
+            claude: home.join(".claude"),
+            claude_app: dir.path().join("claude-app"),
+        };
+        let repo = home.join("release-train");
+        let other = home.join("ledger");
+        fs_err::create_dir_all(&repo).unwrap();
+        fs_err::create_dir_all(&other).unwrap();
+        let gone_worktree = repo.join(".claude/worktrees/gone");
+        let sessions = roots.claude_app.join("claude-code-sessions/acct/org");
+        let record = |local: &str, cli: &str, extra: serde_json::Value| {
+            let mut body = serde_json::json!({
+                "sessionId": local,
+                "cliSessionId": cli,
+                "cwd": repo,
+                "originCwd": repo,
+            });
+            for (key, value) in extra.as_object().unwrap() {
+                body[key] = value.clone();
+            }
+            fs_err::create_dir_all(&sessions).unwrap();
+            fs_err::write(sessions.join(format!("{local}.json")), body.to_string()).unwrap();
+        };
+        record(
+            "local_lead",
+            "lead",
+            serde_json::json!({"title": "Plan the release train"}),
+        );
+        record(
+            "local_child",
+            "child",
+            serde_json::json!({"title": "Draft the rollout checklist", "spawnedFrom": {"sessionId": "local_lead"}}),
+        );
+        record(
+            "local_fin",
+            "ledger",
+            serde_json::json!({"title": "Ledger", "cwd": other, "originCwd": other}),
+        );
+        record(
+            "local_old",
+            "old",
+            serde_json::json!({"title": "Old", "isArchived": true}),
+        );
+        record(
+            "local_wt",
+            "wt",
+            serde_json::json!({"title": "Worktree", "cwd": gone_worktree}),
+        );
+        fs_err::write(
+            roots.claude_app.join("claude_desktop_config.json"),
+            serde_json::json!({"preferences": {"epitaxyPrefs": {"dframe-group-scopes": {"acct/org": {
+                "groups": [{"id": "g1", "name": "Releases", "mode": "manual"}],
+                "assignments": {"code:local_lead": "g1"},
+            }}}}})
+            .to_string(),
+        )
+        .unwrap();
+        for (cli, folder, age) in [
+            ("lead", &repo, 50),
+            ("child", &repo, 40),
+            ("ledger", &other, 30),
+            ("old", &repo, 20),
+            ("wt", &gone_worktree, 10),
+        ] {
+            written(
+                &roots.claude.join(format!("projects/-x/{cli}.jsonl")),
+                &CLAUDE.replace("/work/repo", &json_path(folder)),
+                age,
+            );
+        }
+
+        let known = Known {
+            sessions: claude_app_sessions(&roots.claude_app, Some(&home))
+                .into_iter()
+                .map(|(id, session)| ((Source::Claude, id), session))
+                .collect(),
+        };
+        let found = discover_recent(&roots, 10, &known);
+        let summary: Vec<_> = found
+            .iter()
+            .map(|c| {
+                (
+                    c.session.as_deref().unwrap(),
+                    c.title.as_str(),
+                    c.project.as_deref(),
+                    c.parent.as_deref(),
+                    c.cwd.as_deref().map(|cwd| Path::new(cwd).to_path_buf()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    "wt",
+                    "Worktree",
+                    Some("release-train"),
+                    None,
+                    Some(repo.clone())
+                ),
+                (
+                    "ledger",
+                    "Ledger",
+                    Some("ledger"),
+                    None,
+                    Some(other.clone())
+                ),
+                (
+                    "child",
+                    "Draft the rollout checklist",
+                    Some("Releases"),
+                    Some("lead"),
+                    Some(repo.clone())
+                ),
+                (
+                    "lead",
+                    "Plan the release train",
+                    Some("Releases"),
+                    None,
+                    Some(repo.clone())
+                ),
+            ]
+        );
     }
 }

@@ -18,7 +18,7 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
-import { artifactReads, labArtifacts } from './fixtures/artifacts';
+import { artifactReads, artifactVersionReads, labArtifacts } from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -74,7 +74,7 @@ const transcripts = recorded.transcripts as unknown as Record<string, Transcript
 /** Sessions other tools left on the lab's machine, for first-run setup to offer. */
 const recentSessions = [
   ['claude', 'Fix the flaky retry test in the scheduler', 'scheduler', '2026-11-24'],
-  ['codex', 'Add pagination to the orders endpoint', 'storefront', '2026-11-24'],
+  ['claude', 'Add pagination to the orders endpoint', 'storefront', '2026-11-24'],
   ['claude', 'Why does the build cache miss on CI?', 'backend', '2026-11-23'],
   ['codex', 'Port the settings page to the new form components', 'dashboard', '2026-11-22'],
   ['claude', 'Draft the migration plan for Postgres 17', 'infra', '2026-11-21'],
@@ -92,6 +92,11 @@ const recentSessions = [
   title,
   modified: `${day}T09:00:00Z`,
   project: folder,
+  session: `lab-${index}`,
+  // Spawned from the pagination session, so the list nests it there.
+  ...(index === 6 ? { parent: 'lab-1' } : {}),
+  // Brought over before.
+  ...(index === 7 ? { imported: true } : {}),
 }));
 
 const startup = {
@@ -609,13 +614,26 @@ function phonesScene(about: string, offer: PhoneOfferState, moving?: typeof movi
 function artifactsScene(): Scene {
   const base = populated();
   const owners = [stationWork, finishedFix].filter((id): id is string => Boolean(id));
-  const reads = artifactReads(labArtifacts(owners));
+  const artifacts = labArtifacts(owners);
+  const reads = artifactReads(artifacts);
+  const versions = artifactVersionReads(artifacts);
   const startupSnapshot = base.commands.snapshot as StartupSnapshot;
   return {
     ...base,
     about:
       'The busy week with three pages agents made, open in the Artifacts library beside the chat.',
     runs: 'open_briefs',
+    // The daemon saves HTML artifacts, so an earlier page can be restored.
+    backend: {
+      ...base.backend,
+      attach: {
+        ...recorded.backend.attach,
+        daemon: {
+          ...recorded.backend.attach.daemon,
+          capabilities: [...recorded.backend.attach.daemon.capabilities, 'rich_html_briefs'],
+        },
+      },
+    },
     commands: {
       ...base.commands,
       snapshot: {
@@ -623,7 +641,11 @@ function artifactsScene(): Scene {
         config: { ...startupSnapshot.config, briefs: { richHtml: true } },
       },
     },
-    threads: { ...base.threads, '': { ...base.threads[''], ...reads } },
+    threads: {
+      ...base.threads,
+      '': { ...base.threads[''], ...reads },
+      ...Object.fromEntries(owners.map((id) => [id, { ...base.threads[id], ...versions }])),
+    },
   };
 }
 

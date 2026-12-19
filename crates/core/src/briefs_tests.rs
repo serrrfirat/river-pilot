@@ -76,6 +76,92 @@ fn a_brief_round_trips_through_the_store() -> Result<()> {
 }
 
 #[tokio::test]
+async fn versions_list_each_revision_without_its_body_and_read_one_whole() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let core = core(root.path())?;
+    let (owner, other) = {
+        let mut store = core.state.store.lock();
+        (thread(&mut store, "Writer")?, thread(&mut store, "Other")?)
+    };
+    let page = "<!DOCTYPE html><html><body><h1>Deploys \u{2014} 142</h1></body></html>";
+    let made = execute(
+        &core,
+        &owner,
+        "create_brief",
+        json!({"title":"Deploys","summary":"This week","text":page}),
+        false,
+    )
+    .await?;
+    let id = made["id"].as_str().unwrap().to_owned();
+    execute(
+        &core,
+        &owner,
+        "update_note",
+        json!({"id": id, "revision": 1, "name": "Deploy failures", "plan": "# Deploys\n\nNow Markdown.", "format": "markdown"}),
+        false,
+    )
+    .await?;
+
+    let versions = execute(&core, &owner, "artifact_versions", json!({"id": id}), false).await?;
+    let versions = versions.as_array().context("a list")?;
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0]["revision"], 2, "newest first");
+    assert_eq!(versions[0]["title"], "Deploy failures");
+    assert_eq!(versions[0]["html"], false);
+    assert_eq!(versions[1]["revision"], 1);
+    assert_eq!(versions[1]["title"], "Deploys");
+    assert_eq!(versions[1]["summary"], "This week");
+    assert_eq!(versions[1]["html"], true);
+    assert!(versions[1]["at"].as_str().is_some_and(|at| !at.is_empty()));
+    assert!(
+        versions[1]["bytes"].as_u64().unwrap() >= page.len() as u64,
+        "bytes count the page, multibyte characters included: {}",
+        versions[1]
+    );
+    assert!(
+        versions.iter().all(|version| version.get("html").is_some()
+            && version.get("text").is_none()
+            && version.get("body").is_none()),
+        "no body crosses: {versions:?}"
+    );
+
+    let first = execute(
+        &core,
+        &owner,
+        "artifact_version",
+        json!({"id": id, "revision": 1}),
+        false,
+    )
+    .await?;
+    assert_eq!(first["revision"], 1);
+    assert_eq!(first["html"], page);
+    assert_eq!(first["title"], "Deploys");
+
+    let missing = execute(
+        &core,
+        &owner,
+        "artifact_version",
+        json!({"id": id, "revision": 9}),
+        false,
+    )
+    .await
+    .expect_err("a revision never saved is not kept");
+    assert!(missing.to_string().contains("Version 9"), "{missing}");
+    let foreign = execute(
+        &core,
+        &other,
+        "artifact_version",
+        json!({"id": id, "revision": 1}),
+        false,
+    )
+    .await
+    .expect_err("another thread's document is not this thread's to read");
+    assert!(foreign.to_string().contains("another thread"), "{foreign}");
+    core.state.agent.shutdown();
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_agent_s_new_brief_opens_in_its_thread_and_a_saved_reply_does_not() -> Result<()> {
     struct Opened(std::sync::Mutex<Vec<Value>>);
     impl Events for Opened {

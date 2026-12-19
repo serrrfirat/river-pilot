@@ -89,12 +89,12 @@ const inProject = (
 
 it('lists sessions under their projects, newest project first, and loose ones last', async () => {
   await render([
-    inProject(0, 'chief-of-staff'),
+    inProject(0, 'release-train'),
     inProject(1, null),
-    inProject(2, 'fin'),
-    inProject(3, 'chief-of-staff', '/code/.claude/worktrees/fix'),
+    inProject(2, 'ledger'),
+    inProject(3, 'release-train', '/code/.claude/worktrees/fix'),
   ]);
-  expect(projects()).toEqual(['chief-of-staff', 'fin', 'No project']);
+  expect(projects()).toEqual(['release-train', 'ledger', 'No project']);
   expect(rows().map((row) => row.querySelector('.setup-import-title')?.textContent)).toEqual([
     'Session 0',
     'Session 3',
@@ -104,14 +104,14 @@ it('lists sessions under their projects, newest project first, and loose ones la
   // The project is named above; a worktree says which one, and a session at the project's
   // root needs no folder.
   expect(status(1)).toContain('fix ·');
-  expect(status(0)).not.toContain('chief-of-staff');
+  expect(status(0)).not.toContain('release-train');
 });
 
 it('imports each project into a warp of its name, in the order shown', async () => {
   const imports = await render([
-    inProject(0, 'chief-of-staff'),
-    inProject(1, 'fin'),
-    inProject(2, 'chief-of-staff'),
+    inProject(0, 'release-train'),
+    inProject(1, 'ledger'),
+    inProject(2, 'release-train'),
     inProject(3, null),
   ]);
   await act(async () => button('Import 4 sessions')!.click());
@@ -121,17 +121,68 @@ it('imports each project into a warp of its name, in the order shown', async () 
       return [path, warp];
     }),
   ).toEqual([
-    ['/sessions/0.jsonl', 'chief-of-staff'],
-    ['/sessions/2.jsonl', 'chief-of-staff'],
-    ['/sessions/1.jsonl', 'fin'],
+    ['/sessions/0.jsonl', 'release-train'],
+    ['/sessions/2.jsonl', 'release-train'],
+    ['/sessions/1.jsonl', 'ledger'],
     ['/sessions/3.jsonl', undefined],
   ]);
 });
 
+it('puts each session spawned from another right under it, and imports the parent first', async () => {
+  const imports = await render([
+    { ...inProject(0, 'release-train'), session: 'child', parent: 'lead' },
+    { ...inProject(1, 'release-train'), session: 'other' },
+    { ...inProject(2, 'release-train'), session: 'grandchild', parent: 'child' },
+    { ...inProject(3, 'release-train'), session: 'lead' },
+    // Its parent is not in the list: it stands alone.
+    { ...inProject(4, 'release-train'), session: 'stray', parent: 'gone' },
+  ]);
+  expect(
+    rows().map((row) => [
+      row.querySelector('.setup-import-title')?.textContent,
+      row.getAttribute('style'),
+    ]),
+  ).toEqual([
+    ['Session 1', null],
+    ['Session 3', null],
+    ['Session 0', '--depth: 1;'],
+    ['Session 2', '--depth: 2;'],
+    ['Session 4', null],
+  ]);
+  await act(async () => button('Import 5 sessions')!.click());
+  expect(
+    imports.mock.calls.map(([input]) => {
+      const { path, parent } = input as { path: string; parent?: string };
+      return [path, parent];
+    }),
+  ).toEqual([
+    ['/sessions/1.jsonl', undefined],
+    ['/sessions/3.jsonl', undefined],
+    ['/sessions/0.jsonl', 'lead'],
+    ['/sessions/2.jsonl', 'child'],
+    ['/sessions/4.jsonl', 'gone'],
+  ]);
+});
+
+it('says which sessions were imported before, and leaves them out of the run', async () => {
+  const imports = await render([
+    { ...inProject(0, 'ledger'), imported: true },
+    inProject(1, 'ledger'),
+  ]);
+  expect(status(0)).toBe('Already imported');
+  expect(rows()[0].querySelector('input')!.disabled).toBe(true);
+  // A project with one session left to choose needs no tick of its own.
+  expect(container.querySelector('[aria-label="Import every session in ledger"]')).toBeNull();
+  await act(async () => button('Import 1 session')!.click());
+  expect(imports.mock.calls.map(([input]) => (input as { path: string }).path)).toEqual([
+    '/sessions/1.jsonl',
+  ]);
+});
+
 it('chooses a whole project at once from its name, and shows when only part of it is chosen', async () => {
-  await render([inProject(0, 'fin'), inProject(1, 'fin'), inProject(2, 'other')]);
+  await render([inProject(0, 'ledger'), inProject(1, 'ledger'), inProject(2, 'other')]);
   const projectTick = () =>
-    container.querySelector<HTMLInputElement>('[aria-label="Import every session in fin"]')!;
+    container.querySelector<HTMLInputElement>('[aria-label="Import every session in ledger"]')!;
   // A project of one has no tick of its own: its row is the whole of it.
   expect(container.querySelector('[aria-label="Import every session in other"]')).toBeNull();
   expect(projectTick().checked).toBe(true);

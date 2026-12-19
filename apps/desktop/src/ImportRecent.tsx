@@ -14,10 +14,14 @@ type Progress = 'importing' | 'imported' | 'failed';
 
 const folderName = (cwd: string | null) => cwd?.split('/').filter(Boolean).pop() ?? '';
 
-/** Sessions under one project, as Claude Code and Codex list them; `name` is null for none. */
+/**
+ * Sessions under one project, as Claude Code and Codex list them; `name` is null for none. Each
+ * session spawned from another follows it, `depths` deep (by path; absent for one at the top).
+ */
 export interface ProjectSessions {
   name: string | null;
   sessions: ImportCandidate[];
+  depths: ReadonlyMap<string, number>;
 }
 
 /**
@@ -29,7 +33,8 @@ const projectOf = (candidate: ImportCandidate) =>
 
 /**
  * `sessions` by project, each project where its newest session falls in the newest-first list,
- * its sessions newest first, and the sessions with no project last.
+ * its sessions newest first with each one spawned from another right under it, and the sessions
+ * with no project last.
  */
 export function byProject(sessions: readonly ImportCandidate[]): ProjectSessions[] {
   const groups = new Map<string | null, ImportCandidate[]>();
@@ -41,10 +46,36 @@ export function byProject(sessions: readonly ImportCandidate[]): ProjectSessions
   }
   const named = [...groups].filter(([name]) => name !== null);
   const loose = groups.get(null);
-  return [
-    ...named.map(([name, each]) => ({ name, sessions: each })),
-    ...(loose ? [{ name: null, sessions: loose }] : []),
-  ];
+  return [...named, ...(loose ? [[null, loose] as const] : [])].map(([name, each]) => ({
+    name,
+    ...nested(each),
+  }));
+}
+
+/** `sessions`, newest first, each one spawned from another of them right under it. */
+function nested(sessions: readonly ImportCandidate[]) {
+  const byId = new Map(sessions.flatMap((each) => (each.session ? [[each.session, each]] : [])));
+  const children = new Map<ImportCandidate, ImportCandidate[]>();
+  const roots: ImportCandidate[] = [];
+  for (const session of sessions) {
+    const parent = session.parent ? byId.get(session.parent) : undefined;
+    if (parent && parent !== session)
+      children.set(parent, [...(children.get(parent) ?? []), session]);
+    else roots.push(session);
+  }
+  const ordered: ImportCandidate[] = [];
+  const depths = new Map<string, number>();
+  const visit = (session: ImportCandidate, depth: number) => {
+    if (depths.has(session.path)) return;
+    depths.set(session.path, depth);
+    ordered.push(session);
+    for (const child of children.get(session) ?? []) visit(child, depth + 1);
+  };
+  for (const root of roots) visit(root, 0);
+  // A loop of sessions each spawned from the next has no top: each stands alone.
+  for (const session of sessions) visit(session, 0);
+  for (const [path, depth] of depths) if (!depth) depths.delete(path);
+  return { sessions: ordered, depths };
 }
 
 /**
@@ -107,7 +138,9 @@ export function ImportRecent({
     ) : null;
   // In the order the list shows them, by project, which is the order a run brings them over.
   const shown = byProject(all ? found : found.slice(0, FIRST)).flatMap((each) => each.sessions);
-  const chosen = shown.filter((each) => !left.has(each.path) && progress[each.path] !== 'imported');
+  // Brought over: in this run, or as a thread before.
+  const done = (each: ImportCandidate) => each.imported || progress[each.path] === 'imported';
+  const chosen = shown.filter((each) => !left.has(each.path) && !done(each));
   const busy = Object.values(progress).includes('importing');
 
   async function bring(candidate: ImportCandidate) {
@@ -122,6 +155,7 @@ export function ImportRecent({
         title: candidate.title,
         humanCreated: true,
         ...(candidate.project ? { warp: candidate.project } : {}),
+        ...(candidate.parent ? { parent: candidate.parent } : {}),
       });
       setProgress((current) => ({ ...current, [candidate.path]: 'imported' }));
       return true;
@@ -141,6 +175,7 @@ export function ImportRecent({
       case 'failed':
         return 'Couldn’t import';
       default: {
+        if (candidate.imported) return 'Already imported';
         const when = localTimestamp(candidate.modified, 'date') ?? '';
         // The project names the folder above; a worktree or subfolder says where in it.
         const folder = folderName(candidate.cwd);
@@ -150,7 +185,7 @@ export function ImportRecent({
   };
 
   // What can still be chosen: shown and not brought over yet.
-  const open = shown.filter((each) => progress[each.path] !== 'imported');
+  const open = shown.filter((each) => !done(each));
   const everyOne = open.length > 0 && open.every((each) => !left.has(each.path));
   const choose = (paths: readonly string[], on: boolean) =>
     setLeft((current) => {
@@ -189,7 +224,7 @@ export function ImportRecent({
       <div className="setup-import-projects">
         {byProject(shown).map((project) => {
           const label = project.name ?? 'No project';
-          const pending = project.sessions.filter((each) => progress[each.path] !== 'imported');
+          const pending = project.sessions.filter((each) => !done(each));
           const picked = pending.filter((each) => !left.has(each.path)).length;
           return (
             <section
@@ -223,10 +258,21 @@ export function ImportRecent({
               </label>
               <ul>
                 {project.sessions.map((candidate) => {
-                  const state = progress[candidate.path];
+                  // Brought over before this list opened: no tick turns for it.
+                  const state =
+                    progress[candidate.path] ?? (candidate.imported ? 'earlier' : undefined);
                   const on = !left.has(candidate.path);
+                  const depth = project.depths.get(candidate.path);
                   return (
-                    <li key={candidate.path} data-on={on || undefined} data-state={state}>
+                    <li
+                      key={candidate.path}
+                      data-on={on || undefined}
+                      data-state={state}
+                      data-nested={depth ? true : undefined}
+                      style={
+                        depth ? ({ '--depth': Math.min(depth, 3) } as CSSProperties) : undefined
+                      }
+                    >
                       <label>
                         <ToolMark source={candidate.source} />
                         <span className="setup-import-title">{candidate.title}</span>
@@ -234,8 +280,8 @@ export function ImportRecent({
                         <input
                           type="checkbox"
                           aria-label={`Import ${candidate.title}`}
-                          checked={on || state === 'imported'}
-                          disabled={busy || state === 'imported'}
+                          checked={on || done(candidate)}
+                          disabled={busy || done(candidate)}
                           onChange={() => choose([candidate.path], !on)}
                         />
                       </label>

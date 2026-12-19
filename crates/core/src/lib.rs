@@ -53,6 +53,7 @@ mod briefs_tests;
 pub mod chatgpt;
 pub mod claude_code;
 pub mod client_view;
+pub mod codex_app;
 pub mod compose;
 #[cfg(all(test, unix))]
 mod compose_tests;

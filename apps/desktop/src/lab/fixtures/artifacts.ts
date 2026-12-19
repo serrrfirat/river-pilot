@@ -1,3 +1,4 @@
+import type { ArtifactVersion } from '../../artifactVersions';
 import type { Artifact, PlanSummary } from '../../types';
 
 /**
@@ -123,5 +124,100 @@ export function artifactReads(artifacts: Artifact[]): Record<string, unknown> {
     plans: { plans: summaries },
     plan: (asked: { id?: string }) =>
       artifacts.find((artifact) => artifact.id === asked.id) ?? null,
+  };
+}
+
+/** The dashboard's two earlier versions: a Markdown note, then a first page. */
+function earlierDashboards(current: Artifact): Artifact[] {
+  const firstPage = dashboard
+    .replaceAll('Deploy failures by service', 'Deploy failures this week')
+    .replace('Last 7 days across 142 deploys. Checkout is the outlier.', 'Checkout fails most.')
+    .replace('<b>142</b>', '<b>118</b>')
+    .replace('<b>17</b>', '<b>11</b>')
+    .replace('<b>12%</b>', '<b>9%</b>')
+    .replace(
+      /<div class="row"><span>billing<\/span>.*?<\/div><\/div><output>2<\/output><\/div>\n/,
+      '',
+    )
+    .replace(
+      /<div class="row"><span>edge<\/span>.*?<\/div><\/div><output>1<\/output><\/div>\n/,
+      '',
+    );
+  return [
+    {
+      ...current,
+      title: 'Deploy failures this week',
+      summary: 'Checkout fails most.',
+      html: firstPage,
+      text: '# Deploy failures this week\n\nCheckout fails most.',
+      revision: 2,
+      at: '2026-12-18T09:05:00Z',
+    },
+    {
+      ...current,
+      title: 'Deploy failures',
+      summary: 'First pass from the deploy log.',
+      html: undefined,
+      text: [
+        '# Deploy failures',
+        '',
+        'Checkout failed 6 of 40 deploys this week. Search and auth failed twice each.',
+        '',
+        '| Service | Failed |',
+        '| --- | --- |',
+        '| checkout | 6 |',
+        '| search | 2 |',
+        '| auth | 2 |',
+      ].join('\n'),
+      revision: 1,
+      at: '2026-12-17T16:40:00Z',
+    },
+  ];
+}
+
+const versionOf = (body: Artifact): ArtifactVersion => ({
+  revision: body.revision,
+  at: body.at ?? '',
+  title: body.title,
+  summary: body.summary ?? '',
+  html: Boolean(body.html),
+  bytes: new TextEncoder().encode(body.html || body.text).length,
+});
+
+/**
+ * `artifact_versions`, `artifact_version` and `update_note` answers for the
+ * threads owning `artifacts`: the dashboard keeps two earlier versions, and a
+ * restore saves a new one.
+ */
+export function artifactVersionReads(artifacts: Artifact[]): Record<string, unknown> {
+  const kept = new Map(
+    artifacts.map((artifact) => [
+      artifact.id,
+      artifact.revision > 1 ? [artifact, ...earlierDashboards(artifact)] : [artifact],
+    ]),
+  );
+  return {
+    artifact_versions: (asked: { id?: string }) => (kept.get(asked.id ?? '') ?? []).map(versionOf),
+    artifact_version: (asked: { id?: string; revision?: number }) =>
+      kept.get(asked.id ?? '')?.find((body) => body.revision === asked.revision) ?? {
+        __error: `Version ${asked.revision} of this document is not kept`,
+      },
+    update_note: (asked: { id?: string; name?: string; overview?: string; plan?: string }) => {
+      const versions = kept.get(asked.id ?? '');
+      const current = versions?.[0];
+      if (!versions || !current) return { __error: 'Note not found in this thread' };
+      const page = /^\s*<(!doctype|html)/i.test(asked.plan ?? '');
+      const saved: Artifact = {
+        ...current,
+        title: asked.name ?? current.title,
+        summary: asked.overview ?? current.summary,
+        html: page ? asked.plan : undefined,
+        text: page ? `# ${asked.name}\n\n${asked.overview}` : (asked.plan ?? current.text),
+        revision: current.revision + 1,
+        at: new Date().toISOString(),
+      };
+      versions.unshift(saved);
+      return saved;
+    },
   };
 }

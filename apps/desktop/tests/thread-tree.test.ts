@@ -15,6 +15,7 @@ import {
   orderedWhileClosing,
   keepCreated,
   retiredThreadGroups,
+  shownChildren,
   threadSegments,
   threadTree,
   warpActivity,
@@ -379,7 +380,12 @@ describe('delegated thread sidebar', () => {
   ])('reveals finished children only for selection (%s)', (selected, visible) => {
     const [branch] = threadTree([
       thread('parent'),
-      thread('done', { title: 'Done work', parent: 'parent', delegation: 'finished' }),
+      thread('done', {
+        title: 'Done work',
+        parent: 'parent',
+        delegation: 'finished',
+        placement: 'retired',
+      }),
     ]);
     const markup = renderToStaticMarkup(
       createElement(ThreadFamily, {
@@ -396,6 +402,16 @@ describe('delegated thread sidebar', () => {
     expect(markup.includes('data-thread="done"')).toBe(visible);
     expect(markup).toContain('data-thread="parent"');
     expect(markup.includes('class="delegated-threads"')).toBe(visible);
+  });
+  it('draws a finished child that still stands beside its parent, as an imported one does', () => {
+    const [branch] = threadTree([
+      thread('parent'),
+      thread('imported', { parent: 'parent', delegation: 'finished' }),
+      thread('retired', { parent: 'parent', delegation: 'finished', placement: 'retired' }),
+    ]);
+    expect(shownChildren(branch, 'parent').map((child) => child.thread.id)).toEqual(['imported']);
+    // Nothing is owed back: no work is counted for it.
+    expect(delegatedCounts(branch)).toEqual({ working: 0, ready: 0, blocked: 0 });
   });
   it('keeps accepted siblings out of the active family', () => {
     const [branch] = threadTree([

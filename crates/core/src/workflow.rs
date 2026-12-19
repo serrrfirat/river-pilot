@@ -122,6 +122,8 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("build_plan", Replay::Unsafe),
     ("milestone", Replay::Unsafe),
     ("revisions", Replay::Unsafe),
+    ("artifact_versions", Replay::Safe),
+    ("artifact_version", Replay::Safe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -2077,14 +2079,17 @@ async fn execute_inner(
         // Without a folder: the newest Claude Code and Codex sessions from every project, for
         // first-run setup. A daemon from before this refuses the request for its missing `cwd`.
         "import_candidates" if input["cwd"].as_str().is_none_or(str::is_empty) => {
-            let candidates = tokio::task::spawn_blocking(|| {
+            let mut candidates = tokio::task::spawn_blocking(|| {
+                let roots = river_pilot_harness::import::Roots::from_env();
                 river_pilot_harness::import::discover_recent(
-                    &river_pilot_harness::import::Roots::from_env(),
+                    &roots,
                     RECENT_IMPORTS,
+                    &known_sessions(&roots),
                 )
             })
             .await
             .context("listing recent sessions")?;
+            mark_imported(state, &mut candidates)?;
             json!(candidates)
         }
         "import_candidates" => {
@@ -2096,16 +2101,16 @@ async fn execute_inner(
                     .system_config_dir
                     .join("Cursor/User/globalStorage/state.vscdb"),
             };
-            let candidates = tokio::task::spawn_blocking(move || {
-                let mut candidates = river_pilot_harness::import::discover(
-                    &river_pilot_harness::import::Roots::from_env(),
-                    &cwd,
-                );
+            let mut candidates = tokio::task::spawn_blocking(move || {
+                let roots = river_pilot_harness::import::Roots::from_env();
+                let mut candidates =
+                    river_pilot_harness::import::discover(&roots, &cwd, &known_sessions(&roots));
                 crate::cursor_import::name_sessions(&mut candidates, &database)?;
                 Ok::<_, anyhow::Error>(candidates)
             })
             .await
             .context("listing importable sessions")??;
+            mark_imported(state, &mut candidates)?;
             json!(candidates)
         }
         "import" => {
@@ -2163,6 +2168,11 @@ async fn execute_inner(
                 .as_str()
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
+            // The session it was spawned from, by its id in the tool.
+            let parent = input["parent"]
+                .as_str()
+                .map(str::trim)
+                .filter(|session| !session.is_empty());
             let mut warps_changed = false;
             let mut moved = Vec::new();
             let mut calls = std::collections::HashMap::new();
@@ -2179,7 +2189,7 @@ async fn execute_inner(
                 initial_flags,
             )?;
             let written = (|| -> Result<Value> {
-                let thread = state.store.lock().patch(settings)?;
+                state.store.lock().patch(settings)?;
                 let mut store = state.store.lock();
                 for item in &mut imported.items {
                     if let river_pilot_harness::Item::Message(message) = item {
@@ -2210,25 +2220,51 @@ async fn execute_inner(
                         "Imported {} items from {source:?} session {path}",
                         imported.items.len()
                     ),
-                    json!({"source": source, "path": path, "model": imported.model}),
+                    json!({"source": source, "path": path, "model": imported.model, "session": imported.id}),
                 )?;
-                // The project it belonged to in Claude Code or Codex becomes its warp: one of
-                // this daemon's own by that name, else a new one. Part of the import, so a
-                // retry of one that stopped here makes the thread and its place again.
-                let Some(project) = warp else {
-                    return Ok(json!(thread));
-                };
-                let wanted = project.to_lowercase();
+                // A session the app nested under another goes under the thread that one was
+                // imported as, in its warp, as a finished sub-task. Else the project it belonged
+                // to in Claude Code or Codex becomes its warp: one of this daemon's own by that
+                // name, else a new one. Part of the import, so a retry of one that stopped here
+                // makes the thread and its place again.
+                let new = store.thread(id)?;
+                let parent = match parent {
+                    Some(session) => store.imported_session(&json!(source), session)?,
+                    None => None,
+                }
+                .filter(|parent| {
+                    parent.id != id
+                        && !parent.deleted
+                        && parent.warp.is_some()
+                        && parent.placement == new.placement
+                        && parent.published.is_none()
+                });
+                if parent.is_none() && warp.is_none() {
+                    return Ok(json!(new));
+                }
                 let (created, assigned) = store.atomically("import_warp", |store| {
-                    let existing = store.warps()?.into_iter().find(|warp| {
-                        warp.shared_host.is_none() && warp.name.to_lowercase() == wanted
-                    });
-                    let created = existing.is_none();
-                    let warp = match existing {
-                        Some(warp) => warp,
-                        None => store.create_warp(project)?,
+                    let (created, warp) = match &parent {
+                        Some(parent) => (false, parent.warp.clone().unwrap_or_default()),
+                        None => {
+                            let project = warp.unwrap_or_default();
+                            let wanted = project.to_lowercase();
+                            match store.warps()?.into_iter().find(|warp| {
+                                warp.shared_host.is_none() && warp.name.to_lowercase() == wanted
+                            }) {
+                                Some(warp) => (false, warp.id),
+                                None => (true, store.create_warp(project)?.id),
+                            }
+                        }
                     };
-                    Ok((created, store.assign_warp(id, Some(&warp.id))?))
+                    let mut moved = store.assign_warp(id, Some(&warp))?;
+                    if let Some(parent) = &parent {
+                        let mut child = store.delegate(id, &parent.id)?;
+                        child.delegation = Some(crate::model::Delegation::Finished);
+                        store.save_thread(&child)?;
+                        moved.retain(|thread| thread.id != id);
+                        moved.push(child);
+                    }
+                    Ok((created, moved))
                 })?;
                 warps_changed = created;
                 moved = assigned;
@@ -2657,6 +2693,19 @@ async fn execute_inner(
             .lock()
             .with_journal_actor(actor, |store| store.record_milestone(id, &input))?,
         "revisions" => json!(state.store.lock().revisions(id, required(&input, "id")?)?),
+        "artifact_versions" => json!(
+            state
+                .store
+                .lock()
+                .artifact_versions(id, required(&input, "id")?)?
+        ),
+        "artifact_version" => state.store.lock().artifact_version(
+            id,
+            required(&input, "id")?,
+            input["revision"]
+                .as_i64()
+                .context("revision must be a whole number")?,
+        )?,
         "export" => {
             let core = core.clone();
             let id = id.to_owned();
@@ -3850,6 +3899,8 @@ async fn execute_inner(
         "github_repositories",
         "github_commits",
         "revisions",
+        "artifact_versions",
+        "artifact_version",
         "export",
         "activity",
         "analytics",
@@ -6706,4 +6757,28 @@ fn from_replica(core: &Core, id: &str, mut details: Value) -> Value {
         details["ownerOffline"] = json!(true);
     }
     details
+}
+
+/// What the Claude and Codex apps on this machine know about their sessions. What cannot be
+/// read is left out, to the daemon log: the sessions are offered as their transcripts say.
+fn known_sessions(
+    roots: &river_pilot_harness::import::Roots,
+) -> river_pilot_harness::import::Known {
+    let mut known = river_pilot_harness::import::Known::claude_app(roots);
+    if let Err(error) = crate::codex_app::learn(&roots.codex, &mut known) {
+        debug!(%error, "reading the Codex app's projects");
+    }
+    known
+}
+
+/// Marks the candidates already imported as threads that still exist.
+fn mark_imported(
+    state: &State,
+    candidates: &mut [river_pilot_harness::import::Candidate],
+) -> Result<()> {
+    let imported = state.reader.lock().imported_paths()?;
+    for candidate in candidates {
+        candidate.imported = imported.contains(&candidate.path);
+    }
+    Ok(())
 }
