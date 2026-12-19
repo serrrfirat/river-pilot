@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useVersions, type ArtifactVersion, type Load } from './artifactVersions';
+import { useVersions, type ArtifactVersion, type Load } from './versionStore';
 import { useDismiss } from './hooks';
 import { InlineDiff } from './InlineDiff';
 import { Timestamp } from './Timestamp';

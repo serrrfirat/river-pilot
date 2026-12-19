@@ -1,5 +1,5 @@
-import type { ArtifactComment } from '../../artifactComments';
-import type { ArtifactVersion } from '../../artifactVersions';
+import type { ArtifactComment } from '../../commentStore';
+import type { ArtifactVersion } from '../../versionStore';
 import type { Artifact, PlanSummary } from '../../types';
 
 /**

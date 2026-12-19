@@ -3,7 +3,7 @@ import { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { workflow } from '../src/api';
-import { resetVersionsForTest } from '../src/artifactVersions';
+import { resetVersionsForTest } from '../src/versionStore';
 import { PlanPane } from '../src/PlanPane';
 import type { EditorCommands } from '../src/editorCommands';
 import type { Artifact, Thread } from '../src/types';

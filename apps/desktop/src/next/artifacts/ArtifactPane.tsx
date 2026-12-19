@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { below } from '../../ActionMenu';
 import { workflow } from '../../api';
-import { findAnchor, selectionAnchor, type ArtifactComment } from '../../artifactComments';
+import { findAnchor, selectionAnchor, type ArtifactComment } from '../../commentStore';
 import { CommentsPanel, CommentsTrigger, type CommentDraft } from '../../ArtifactComments';
 import {
   VersionBanner,
@@ -19,7 +19,7 @@ import {
   VersionsTrigger,
   type VersionMode,
 } from '../../ArtifactVersions';
-import { useVersion } from '../../artifactVersions';
+import { useVersion } from '../../versionStore';
 import {
   briefHtmlSource,
   briefMarkdownFallback,

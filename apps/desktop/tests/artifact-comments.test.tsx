@@ -10,7 +10,7 @@ import {
   resetCommentsForTest,
   selectionAnchor,
   type ArtifactComment,
-} from '../src/artifactComments';
+} from '../src/commentStore';
 import { CommentsPanel, CommentsTrigger, unsentComments } from '../src/ArtifactComments';
 import type { CommentDraft } from '../src/ArtifactComments';
 import { ThreadTitles } from '../src/hooks';

@@ -59,8 +59,8 @@ import { downloadBrief } from './briefDownload';
 import { ReadAloudButton } from './ReadAloud';
 import { RichHtmlBrief } from './RichHtmlBrief';
 import { ShareTrigger } from './SharePopover';
-import { useVersion } from './artifactVersions';
-import { findAnchor, selectionAnchor, useComments, type ArtifactComment } from './artifactComments';
+import { useVersion } from './versionStore';
+import { findAnchor, selectionAnchor, useComments, type ArtifactComment } from './commentStore';
 import { CommentsPanel, CommentsTrigger, type CommentDraft } from './ArtifactComments';
 import { getFrameFind, visibleFrameIn } from './frameFind';
 import {

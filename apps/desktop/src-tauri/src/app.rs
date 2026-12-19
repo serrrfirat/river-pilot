@@ -848,10 +848,9 @@ where
                 );
             }
             app.manage(AppNotices::default());
+            // The window's WKWebsiteDataStore, which an artifact's own window shares.
             #[cfg(target_os = "macos")]
-            let mut webview_store = None;
-            #[cfg(target_os = "macos")]
-            let window = {
+            let (window, webview_store) = {
                 let store = match &instance_for_setup {
                     Some(instance) => {
                         let id = river_pilot_core::instance::webview_store_uuid(&instance.id);
@@ -880,13 +879,12 @@ where
                             .ok()
                     }
                 };
-                webview_store = store;
                 let config = crate::startup::webview_configuration(store)?;
                 if let Err(error) = crate::page_preview::install_macos(&config, app.handle().clone())
                 {
                     error!(error = %format!("{error:#}"), "HTML preview links and selection quote unavailable");
                 }
-                window.with_webview_configuration(config)
+                (window.with_webview_configuration(config), store)
             };
             let compose = Arc::new(
                 river_pilot_core::compose::Compose::open(&root)

@@ -13,7 +13,7 @@ import {
   type ArtifactComment,
   type CommentAnchor,
   type Conversation,
-} from './artifactComments';
+} from './commentStore';
 import { claimEscape, ThreadTitles } from './hooks';
 import { submit } from './outbox';
 import { Timestamp } from './Timestamp';
