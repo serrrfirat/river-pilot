@@ -138,6 +138,9 @@
   height: 30px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
 }
+.file-list-entry.file-list-pin-end {
+  border-bottom-color: var(--border);
+}
 .file-list-entry:hover,
 .file-list-entry:focus-within {
   background: var(--hover);

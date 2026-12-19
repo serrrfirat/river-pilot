@@ -1164,14 +1164,16 @@ export function useBriefSearchBodies(
   }, [enabled, ids, storeVersion, summaryMap]);
 }
 
+/** The library state of a brief that the host confirmed. */
+export type BriefSummaryPatch = Partial<
+  Pick<PlanSummary, 'unread' | 'archived' | 'pinned' | 'folder'>
+>;
+
 /**
- * Updates cached brief read/archive flags immediately once the host confirms
+ * Updates cached brief library state immediately once the host confirms
  * `set_brief_state`, preventing flicker before the next `plans` refresh lands.
  */
-export function patchBriefSummary(
-  id: string,
-  patch: { unread?: boolean; archived?: boolean },
-): void {
+export function patchBriefSummary(id: string, patch: BriefSummaryPatch): void {
   let indexChanged = false;
   let planChanged = false;
   if (index.value) {
@@ -1192,12 +1194,10 @@ export function patchBriefSummary(
 }
 
 /**
- * Updates cached brief read/archive flags for multiple briefs in one pass and
+ * Updates cached brief library state for multiple briefs in one pass and
  * publishes once, avoiding per-row array copies during bulk triage.
  */
-export function patchBriefSummaries(
-  patches: ReadonlyMap<string, { unread?: boolean; archived?: boolean }>,
-): void {
+export function patchBriefSummaries(patches: ReadonlyMap<string, BriefSummaryPatch>): void {
   if (patches.size === 0) return;
   let listChanged = false;
   let planChanged = false;

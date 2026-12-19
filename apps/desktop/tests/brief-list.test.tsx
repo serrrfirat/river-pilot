@@ -231,8 +231,11 @@ it('separates Archived from [All | Unread], removes the mail read/unread icon, a
       />,
     ),
   );
-  // No three-dots menu button, no mail read/unread row icon, and no "Open Brief captain" action.
-  expect(container.querySelector('button[aria-haspopup="menu"]')).toBeNull();
+  // No three-dots menu button (the only row menu is Move to folder), no mail read/unread row
+  // icon, and no "Open Brief captain" action.
+  expect(
+    container.querySelector('button[aria-haspopup="menu"]:not([aria-label$=" to a folder"])'),
+  ).toBeNull();
   expect(container.querySelector('button[aria-label*="as read"]')).toBeNull();
   expect(container.querySelector('button[aria-label*="as unread"]')).toBeNull();
   expect(container.textContent).not.toContain('Open Brief captain');
@@ -308,7 +311,8 @@ it('supports row selection checkboxes, Select all (with indeterminate state), an
       (col) => col.style.width,
     );
   const initialColWidths = colWidths();
-  expect(initialColWidths).toEqual(['32px', '104px', '116px', '', '124px', '60px']);
+  // Actions: Pin, Move to folder, Archive and Download.
+  expect(initialColWidths).toEqual(['32px', '104px', '116px', '', '124px', '112px']);
 
   // Selecting one row does not open the brief, sets Select all to indeterminate, and renders
   // bulk actions in-place inside <thead> without adding a block above the table or changing colgroup widths.

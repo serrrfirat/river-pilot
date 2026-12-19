@@ -1707,9 +1707,77 @@ pub struct SetBriefState {
     pub id: String,
     pub unread: Option<bool>,
     pub archived: Option<bool>,
+    pub pinned: Option<bool>,
+    /// The library folder to file the brief in; an empty name takes it out.
+    pub folder: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+/// Longest library folder name, in characters.
+pub const MAX_FOLDER_NAME: usize = 60;
+
+/// The library state one update changes; `None` leaves that field as it is.
+#[derive(Clone, Copy, Default)]
+struct StatePatch<'a> {
+    unread: Option<bool>,
+    archived: Option<bool>,
+    pinned: Option<bool>,
+    folder: Option<&'a str>,
+}
+
+/// A folder name as the library keeps it: trimmed, at most
+/// [`MAX_FOLDER_NAME`] characters, no control characters. Empty means none.
+fn folder_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.chars().any(char::is_control) {
+        bail!("A folder name cannot hold line breaks or control characters");
+    }
+    if name.chars().count() > MAX_FOLDER_NAME {
+        bail!("A folder name is at most {MAX_FOLDER_NAME} characters");
+    }
+    Ok(name)
+}
+
+/// Applies `patch` to a brief's body in place and says whether it changed.
+/// Pinned and folder are stored only while set, so untouched briefs keep
+/// the body (and archive fingerprint) they had before the library kept them.
+fn apply_state(brief: &mut Value, patch: StatePatch) -> Result<bool> {
+    let folder = patch.folder.map(folder_name).transpose()?;
+    let mut changed = false;
+    for (key, value) in [("unread", patch.unread), ("archived", patch.archived)] {
+        if let Some(value) = value
+            && brief[key].as_bool() != Some(value)
+        {
+            brief[key] = json!(value);
+            changed = true;
+        }
+    }
+    let Some(body) = brief.as_object_mut() else {
+        return Ok(changed);
+    };
+    if let Some(pinned) = patch.pinned
+        && body.get("pinned").and_then(Value::as_bool).unwrap_or(false) != pinned
+    {
+        if pinned {
+            body.insert("pinned".to_owned(), json!(true));
+        } else {
+            body.remove("pinned");
+        }
+        changed = true;
+    }
+    if let Some(folder) = folder
+        && body.get("folder").and_then(Value::as_str).unwrap_or("") != folder
+    {
+        if folder.is_empty() {
+            body.remove("folder");
+        } else {
+            body.insert("folder".to_owned(), json!(folder));
+        }
+        changed = true;
+    }
+    Ok(changed)
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BriefStateUpdate {
     pub id: String,
@@ -1721,6 +1789,10 @@ pub struct BriefStateUpdate {
     pub unread: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1766,6 +1838,8 @@ fn brief_state_summary(id: &str, thread_id: &str, brief: &Value) -> Value {
         "threadId": thread_id,
         "unread": brief["unread"],
         "archived": brief["archived"],
+        "pinned": brief["pinned"].as_bool().unwrap_or(false),
+        "folder": brief["folder"].as_str().unwrap_or(""),
     })
 }
 
@@ -1894,9 +1968,9 @@ impl Store {
         Ok((self.restore_brief_html(saved)?, edit_image_refs))
     }
 
-    /// Updates a brief's read/archived state in place without creating a new
-    /// revision or changing its timestamp, so users can triage briefs while
-    /// the owning thread is busy.
+    /// Updates a brief's read, archived, pinned and folder state in place
+    /// without creating a new revision or changing its timestamp, so users can
+    /// triage briefs while the owning thread is busy.
     pub fn set_brief_state(&mut self, owner: &str, input: Value) -> Result<Value> {
         self.writable(owner)?;
         let input: SetBriefState =
@@ -1911,19 +1985,15 @@ impl Store {
         if brief["kind"] != "brief" {
             bail!("{} is not a brief", input.id);
         }
-        let mut changed = false;
-        if let Some(unread) = input.unread
-            && brief["unread"].as_bool() != Some(unread)
-        {
-            brief["unread"] = json!(unread);
-            changed = true;
-        }
-        if let Some(archived) = input.archived
-            && brief["archived"].as_bool() != Some(archived)
-        {
-            brief["archived"] = json!(archived);
-            changed = true;
-        }
+        let changed = apply_state(
+            &mut brief,
+            StatePatch {
+                unread: input.unread,
+                archived: input.archived,
+                pinned: input.pinned,
+                folder: input.folder.as_deref(),
+            },
+        )?;
         if !changed {
             return Ok(brief);
         }
@@ -2018,19 +2088,22 @@ impl Store {
                 }));
                 continue;
             }
-            let mut changed = false;
-            if let Some(unread) = update.unread
-                && brief["unread"].as_bool() != Some(unread)
-            {
-                brief["unread"] = json!(unread);
-                changed = true;
-            }
-            if let Some(archived) = update.archived
-                && brief["archived"].as_bool() != Some(archived)
-            {
-                brief["archived"] = json!(archived);
-                changed = true;
-            }
+            let patch = StatePatch {
+                unread: update.unread,
+                archived: update.archived,
+                pinned: update.pinned,
+                folder: update.folder.as_deref(),
+            };
+            let changed = match apply_state(&mut brief, patch) {
+                Ok(changed) => changed,
+                Err(error) => {
+                    outcome.failed.push(json!({
+                        "id": update.id,
+                        "error": format!("{error:#}"),
+                    }));
+                    continue;
+                }
+            };
             if changed {
                 tx.execute(
                     "UPDATE artifacts SET body=?2 WHERE id=?1",
@@ -2410,6 +2483,12 @@ async fn call_single_on_peer(
     }
     if let Some(archived) = update.archived {
         body.insert("archived".into(), json!(archived));
+    }
+    if let Some(pinned) = update.pinned {
+        body.insert("pinned".into(), json!(pinned));
+    }
+    if let Some(folder) = &update.folder {
+        body.insert("folder".into(), json!(folder));
     }
     let request = Request::Workflow {
         thread_id: update.thread_id.clone().unwrap_or_default(),

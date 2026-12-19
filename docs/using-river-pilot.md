@@ -340,6 +340,16 @@ HTML renders in a sandboxed frame without scripts, forms, or network access, iso
 from River Pilot, so pages with inline styles and `data:` images display fully, while
 images, stylesheets, and scripts loaded from other files or URLs do not.
 
+## Keeping artifacts in order
+
+The Artifacts library lists every artifact your agents made, as a list or as a gallery.
+**Pin** keeps an artifact above the rest whatever the sort; **Move to folder** files it in a
+folder you name, at most 60 characters. Both are on each row, and on a tile's right-click
+menu in the gallery. Select several rows to pin or move them together. Once anything is
+in a folder, a Folder column and a folder filter appear beside **Archived**. A folder lasts
+while it holds an artifact. Pins and folders are kept by the host that owns the artifact,
+so a new version keeps them and every window that lists it shows them.
+
 ## Answering questions
 
 Questions focus their choices, or the answer box when there are no choices. A

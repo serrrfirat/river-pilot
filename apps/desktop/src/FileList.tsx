@@ -59,6 +59,9 @@ export interface FileListProps<T> {
   /** Lays the matching rows out some other way than the table, such as tiles; the search,
    * sort and toolbar stay. Rows in a `section` keep their table. */
   grid?(rows: T[]): ReactNode;
+  /** Rows it marks stay above the rest whatever the sort; a search by relevance keeps its own
+   * order. A rule under the last marked row sets them apart. */
+  pinned?(row: T): boolean;
   /** While hidden, skips row sorting, filtering, and cell formatting while preserving list state. */
   hidden?: boolean;
   empty: ReactNode;
@@ -88,7 +91,9 @@ const collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base
 function FileListContent<T>(p: FileListProps<T>) {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState(p.defaultSort);
-  const column = p.columns.find((c) => c.id === sort)!;
+  // A column can leave the list (an optional one whose data is gone); its sort falls back.
+  const column =
+    p.columns.find((c) => c.id === sort) ?? p.columns.find((c) => c.id === p.defaultSort)!;
   const [desc, setDesc] = useState(!!column.descending);
   const [byScore, setByScore] = useState(true);
   const [hiddenColumns, setHiddenColumns] = useState(() =>
@@ -190,7 +195,7 @@ function FileListContent<T>(p: FileListProps<T>) {
   useEffect(() => {
     notifyQueryChange(term);
   }, [term]);
-  const matches = [...p.rows].sort((a, b) => {
+  const sorted = [...p.rows].sort((a, b) => {
     const x = column.value(a);
     const y = column.value(b);
     if (x === undefined || y === undefined)
@@ -202,6 +207,10 @@ function FileListContent<T>(p: FileListProps<T>) {
         : collate.compare(String(x), String(y)))
     );
   });
+  const pinned = p.pinned;
+  const matches = pinned
+    ? [...sorted.filter((row) => pinned(row)), ...sorted.filter((row) => !pinned(row))]
+    : sorted;
   const ranked = (() => {
     if (!term) return matches;
     const metaHits = new Fzf(
@@ -331,6 +340,8 @@ function FileListContent<T>(p: FileListProps<T>) {
     groups.get(group)!.push(row);
   }
   const direction = term && byScore ? undefined : desc ? 'descending' : 'ascending';
+  // Relevance decides the order of a search, so pinned rows lead only otherwise.
+  const pinsLead = !!pinned && !(term && byScore);
   const columnWidth = (c: FileColumn<T>, index: number) =>
     canResize(c, index) && widths[c.id] !== undefined ? `${widths[c.id]}px` : c.width;
   const table = (rows: T[], label: string) => {
@@ -382,18 +393,18 @@ function FileListContent<T>(p: FileListProps<T>) {
                       key={c.id}
                       scope="col"
                       style={{ width: columnWidth(c, index) }}
-                      aria-sort={sort === c.id ? direction : undefined}
+                      aria-sort={column.id === c.id ? direction : undefined}
                     >
                       <button
                         type="button"
                         onClick={() => {
                           setSort(c.id);
-                          setDesc(c.id === sort ? !desc : !!c.descending);
+                          setDesc(c.id === column.id ? !desc : !!c.descending);
                           setByScore(false);
                         }}
                       >
                         <span>{c.label}</span>
-                        {sort === c.id && direction && (
+                        {column.id === c.id && direction && (
                           <svg
                             className="file-list-sort-icon"
                             viewBox="0 0 12 12"
@@ -468,16 +479,21 @@ function FileListContent<T>(p: FileListProps<T>) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => {
+            {rows.map((row, index) => {
               const detail = p.detail?.(row);
+              const pinEnd =
+                pinsLead && pinned?.(row) && index < rows.length - 1 && !pinned(rows[index + 1]);
+              const className = [
+                'file-list-entry',
+                pinEnd && 'file-list-pin-end',
+                p.rowClassName?.(row),
+              ]
+                .filter(Boolean)
+                .join(' ');
               return (
                 <Fragment key={p.rowKey(row)}>
                   <tr
-                    className={
-                      p.rowClassName?.(row)
-                        ? `file-list-entry ${p.rowClassName(row)}`
-                        : 'file-list-entry'
-                    }
+                    className={className}
                     tabIndex={0}
                     aria-label={p.rowLabel(row)}
                     onClick={(e) =>

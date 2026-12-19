@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { atPointer, type MenuPlace } from './ActionMenu';
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { artifactView } from './artifactView';
 import { briefHtmlSource, prepareBriefHtml } from './briefHtml';
@@ -158,13 +159,17 @@ function PageThumbnail({
 const ArtifactTile = memo(function ArtifactTile({
   brief,
   unread,
+  pinned,
   owner,
   open,
+  menu,
 }: {
   brief: PlanSummary;
   unread: boolean;
+  pinned: boolean;
   owner: string;
   open(options?: { newTab?: boolean }): void;
+  menu?(at: MenuPlace): void;
 }) {
   const [element, setElement] = useState<HTMLButtonElement | null>(null);
   const near = useNearScreen(element);
@@ -196,7 +201,7 @@ const ArtifactTile = memo(function ArtifactTile({
     // `brief` is read through `key`: a new revision is a new face.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, near]);
-  const label = unread ? `${brief.title} (unread)` : brief.title;
+  const label = [brief.title, unread && '(unread)', pinned && '(pinned)'].filter(Boolean).join(' ');
   return (
     <li className="artifact-tile">
       <button
@@ -211,6 +216,14 @@ const ArtifactTile = memo(function ArtifactTile({
           event.preventDefault();
           open({ newTab: true });
         }}
+        onContextMenu={
+          menu
+            ? (event) => {
+                event.preventDefault();
+                menu(atPointer(event, event.currentTarget));
+              }
+            : undefined
+        }
       >
         <span
           className="artifact-tile-page"
@@ -231,6 +244,11 @@ const ArtifactTile = memo(function ArtifactTile({
         <span className="artifact-tile-caption">
           <span className="artifact-tile-title">
             {unread && <span className="artifact-tile-unread" aria-hidden="true" />}
+            {pinned && (
+              <svg className="artifact-tile-pin" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M6.3 2.5h3.4v3.3l2 2.7H4.3l2-2.7V2.5Z M8 8.5v5" />
+              </svg>
+            )}
             <span>{brief.title}</span>
           </span>
           <span className="artifact-tile-meta">
@@ -252,15 +270,21 @@ export function ArtifactGallery<T>({
   label,
   brief,
   unread,
+  pinned,
   owner,
   open,
+  menu,
 }: {
   rows: readonly T[];
   label: string;
   brief(row: T): PlanSummary;
   unread(row: T): boolean;
+  /** Whether a row is pinned; its tile shows a pin. */
+  pinned?(row: T): boolean;
   owner(row: T): string;
   open(row: T, ordered: readonly T[], options?: { newTab?: boolean }): void;
+  /** Opens a menu of what can be done with a row, at a right-click on its tile. */
+  menu?(row: T, at: MenuPlace): void;
 }) {
   const grid = useRef<HTMLUListElement>(null);
   const [scale, setScale] = useState(0.2);
@@ -292,8 +316,10 @@ export function ArtifactGallery<T>({
             key={summary.id}
             brief={summary}
             unread={unread(row)}
+            pinned={pinned?.(row) ?? false}
             owner={owner(row)}
             open={(options) => open(row, rows, options)}
+            menu={menu && ((at) => menu(row, at))}
           />
         );
       })}

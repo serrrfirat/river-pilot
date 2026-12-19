@@ -872,6 +872,97 @@ fn brief_state_changes_invalidate_thread_archive_and_survive_restore() -> Result
 }
 
 #[test]
+fn brief_pins_and_folders_survive_revisions_without_bumping_them() -> Result<()> {
+    use crate::briefs::{BriefStateUpdate, MAX_FOLDER_NAME};
+
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let owner = thread(&mut store, "Library owner")?;
+    let created = store.create_brief(
+        &owner,
+        json!({"title":"Launch plan","summary":"Draft","text":"# Plan"}),
+    )?;
+    let id = created["id"].as_str().unwrap().to_owned();
+    assert!(created.get("pinned").is_none());
+    assert!(created.get("folder").is_none());
+    assert!(store.archive_changed()?.contains(&owner));
+
+    // Pinning and filing keep the revision and timestamp, trim the name and
+    // count as a change for the thread's archive.
+    let filed = store.set_brief_state(
+        &owner,
+        json!({"id": id, "pinned": true, "folder": "  Launch  "}),
+    )?;
+    assert_eq!(filed["pinned"], true);
+    assert_eq!(filed["folder"], "Launch");
+    assert_eq!(filed["revision"], created["revision"]);
+    assert_eq!(filed["at"], created["at"]);
+    assert!(store.archive_changed()?.contains(&owner));
+
+    // Plan summaries carry both, and a new revision keeps them.
+    let summaries = store.plan_summaries()?;
+    let summary = summaries["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap();
+    assert_eq!(summary["pinned"], true);
+    assert_eq!(summary["folder"], "Launch");
+    let revised = store.update_brief(
+        &owner,
+        json!({"id": id, "revision": created["revision"], "summary": "Final"}),
+    )?;
+    assert_eq!(revised["pinned"], true);
+    assert_eq!(revised["folder"], "Launch");
+
+    // Names that the library cannot show are refused and change nothing.
+    for bad in ["Line\nbreak".to_owned(), "x".repeat(MAX_FOLDER_NAME + 1)] {
+        let error = store
+            .set_brief_state(&owner, json!({"id": id, "folder": bad}))
+            .expect_err("bad folder names are refused");
+        assert!(format!("{error:#}").contains("folder name"), "{error:#}");
+    }
+    assert_eq!(store.plan(&id)?["folder"], "Launch");
+    let long = "é".repeat(MAX_FOLDER_NAME);
+    let fits = store.set_brief_state(&owner, json!({"id": id, "folder": long}))?;
+    assert_eq!(fits["folder"], long);
+
+    // Unpinning and an empty folder take both out of the body again.
+    let cleared =
+        store.set_brief_state(&owner, json!({"id": id, "pinned": false, "folder": " "}))?;
+    assert!(cleared.get("pinned").is_none());
+    assert!(cleared.get("folder").is_none());
+
+    // The batch reports a bad name per brief and files the rest.
+    let other = store.create_brief(
+        &owner,
+        json!({"title":"Retro","summary":"Notes","text":"# Retro"}),
+    )?;
+    let other_id = other["id"].as_str().unwrap().to_owned();
+    let outcome = store.set_brief_states(&[
+        BriefStateUpdate {
+            id: id.clone(),
+            folder: Some("Bad\u{7}".to_owned()),
+            ..Default::default()
+        },
+        BriefStateUpdate {
+            id: other_id.clone(),
+            pinned: Some(true),
+            folder: Some("Retros".to_owned()),
+            ..Default::default()
+        },
+    ])?;
+    assert_eq!(outcome.failed.len(), 1);
+    assert_eq!(outcome.failed[0]["id"], id);
+    assert_eq!(outcome.updated.len(), 1);
+    assert_eq!(outcome.updated[0]["pinned"], true);
+    assert_eq!(outcome.updated[0]["folder"], "Retros");
+    assert_eq!(outcome.changed_threads, vec![owner.clone()]);
+    Ok(())
+}
+
+#[test]
 fn brief_format_detection_distinguishes_html_documents_from_markdown_with_html() {
     use crate::briefs::{BriefFormat, detect_brief_format, is_html_brief};
 
@@ -2370,6 +2461,7 @@ async fn peer_set_brief_states_enforces_thread_flags_and_never_mutates_replicas(
             host: None,
             unread: None,
             archived: Some(true),
+            ..Default::default()
         }])?;
         assert!(outcome.updated.is_empty());
         assert_eq!(outcome.failed.len(), 1);

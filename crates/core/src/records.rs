@@ -1909,6 +1909,23 @@ impl Store {
                     artifact[key] = json!(value);
                 }
             }
+            // The library's pin and folder belong to the user, so a new
+            // revision keeps them.
+            if let Some(true) = input
+                .get("pinned")
+                .or_else(|| existing.as_ref().and_then(|v| v.get("pinned")))
+                .and_then(Value::as_bool)
+            {
+                artifact["pinned"] = json!(true);
+            }
+            if let Some(folder) = input
+                .get("folder")
+                .or_else(|| existing.as_ref().and_then(|v| v.get("folder")))
+                .and_then(Value::as_str)
+                .filter(|folder| !folder.is_empty())
+            {
+                artifact["folder"] = json!(folder);
+            }
             match input.get("html") {
                 Some(Value::String(html)) if !html.is_empty() => {
                     artifact["html"] = json!(html);
@@ -3880,7 +3897,7 @@ impl Store {
                 || '|' || coalesce((SELECT body FROM warps WHERE id=(SELECT json_extract(body,'$.warp') FROM threads WHERE id=?1)),'')
                 || '|' || (SELECT coalesce(max(seq),0) FROM events WHERE thread_id=?1)
                 || '|' || (SELECT coalesce(group_concat(body,char(30)),'') FROM (SELECT json_remove(body,'$.observedAt') AS body FROM workspaces WHERE thread_id=?1 ORDER BY id))
-                || '|' || (SELECT coalesce(group_concat(entry,char(30)),'') FROM (SELECT id||':'||coalesce(json_extract(body,'$.revision'),0)||':'||coalesce(json_extract(body,'$.unread'),'')||':'||coalesce(json_extract(body,'$.archived'),'') AS entry FROM artifacts WHERE thread_id=?1 ORDER BY id))
+                || '|' || (SELECT coalesce(group_concat(entry,char(30)),'') FROM (SELECT id||':'||coalesce(json_extract(body,'$.revision'),0)||':'||coalesce(json_extract(body,'$.unread'),'')||':'||coalesce(json_extract(body,'$.archived'),'')||coalesce(':'||json_extract(body,'$.pinned'),'')||coalesce(':'||json_extract(body,'$.folder'),'') AS entry FROM artifacts WHERE thread_id=?1 ORDER BY id))
                 || '|' || (SELECT count(*)||':'||coalesce(sum(json_extract(body,'$.revision')),0) FROM milestones WHERE thread_id=?1)
                 || '|' || (SELECT coalesce(group_concat(body,char(30)),'') FROM (SELECT json_remove(body,'$.lastCheckedAt') AS body FROM prs WHERE thread_id=?1 ORDER BY id))
                 || '|' || (SELECT coalesce(group_concat(body,char(30)),'') FROM (SELECT json_remove(body,'$.lastCheckedAt') AS body FROM human_decisions WHERE thread_id=?1 ORDER BY id))

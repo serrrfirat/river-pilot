@@ -15,7 +15,17 @@ import {
   useBriefState,
   type BriefTarget,
 } from './briefState';
+import { ActionMenu, below, belowEnd, type MenuPlace } from './ActionMenu';
+import { FolderMenu, FolderPrompt } from './ArtifactFolders';
 import { ArtifactGallery, ArtifactViewSwitch } from './ArtifactGallery';
+import {
+  artifactFolder,
+  artifactFolders,
+  artifactPinned,
+  placeArtifacts,
+  useArtifactPlaces,
+  type ArtifactPlace,
+} from './artifactPlaces';
 import { artifactView } from './artifactView';
 import { downloadBrief } from './briefDownload';
 import { SaveIcon } from './contentActions';
@@ -33,13 +43,21 @@ import { warpAccent } from './warpStyle';
 
 export type BriefFilter = 'all' | 'unread' | 'archived';
 
+/** Which folder the library shows: every folder (`null`), none (''), or one by name. */
+type FolderFilter = string | null;
+const folderValue = (filter: FolderFilter) =>
+  filter === null ? 'all' : filter === '' ? 'none' : `folder:${filter}`;
+const folderFromValue = (value: string): FolderFilter =>
+  value === 'all' ? null : value === 'none' ? '' : value.slice('folder:'.length);
+
 const EMPTY_SELECTED_KEYS: ReadonlySet<string> = new Set();
 
 /**
  * Gmail-style list of briefs in `index`: clicking a row opens the brief in-place
- * inside the Briefs tab, checkboxes support bulk Archive/Unarchive and Mark
- * read/unread, and inline row icons support Archive, Download, Link to chat,
- * and Open in new tab.
+ * inside the Briefs tab, checkboxes support bulk Archive/Unarchive, Mark
+ * read/unread, Pin/Unpin and Move to folder, and inline row icons support Pin,
+ * Move to folder, Archive, Download, Link to chat, and Open in new tab. Pinned
+ * artifacts lead the list; a folder filter shows one folder at a time.
  */
 export function BriefList({
   index,
@@ -64,10 +82,12 @@ export function BriefList({
   fail?(error: unknown): void;
 }) {
   const briefStateVersion = useBriefState();
+  const placesVersion = useArtifactPlaces();
   const view = artifactView.use();
   const searchSource = useId();
   const [all, setAll] = useState(true);
   const [filter, setFilter] = useState<BriefFilter>('all');
+  const [folderFilter, setFolderFilter] = useState<FolderFilter>(null);
   const [lastActiveFilter, setLastActiveFilter] = useState<'all' | 'unread'>('all');
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
@@ -96,7 +116,7 @@ export function BriefList({
   const warps = new Map(index?.warps.map((warp) => [warp.id, warp]));
   const warpOf = (brief: PlanSummary) => warps.get(threads.get(brief.threadId)?.warp ?? '');
   const owner = (brief: PlanSummary) => threads.get(brief.threadId)?.title ?? '';
-  const targetOf = (brief: PlanSummary): BriefTarget => {
+  const targetOf = (brief: PlanSummary): PlanSummary & BriefTarget => {
     const host = brief.host ?? threads.get(brief.threadId)?.host;
     return host ? { ...brief, host } : brief;
   };
@@ -111,16 +131,24 @@ export function BriefList({
   );
   const scoped = useMemo(() => {
     void briefStateVersion;
+    void placesVersion;
     return scopedBriefs.map((brief) => ({
       brief,
       unread: briefUnread(brief),
       archived: briefArchived(brief),
+      pinned: artifactPinned(brief),
+      folder: artifactFolder(brief),
     }));
-  }, [scopedBriefs, briefStateVersion]);
+  }, [scopedBriefs, briefStateVersion, placesVersion]);
+  const folders = useMemo(() => artifactFolders(scoped.map((item) => item.brief)), [scoped]);
+  // A folder that emptied out, or that only other threads use, shows every folder again.
+  const shownFolder =
+    folderFilter && !folders.some((folder) => folder.name === folderFilter) ? null : folderFilter;
   let activeCount = 0;
   let unreadCount = 0;
   let archivedCount = 0;
   for (const item of scoped) {
+    if (shownFolder !== null && item.folder !== shownFolder) continue;
     if (item.archived) archivedCount++;
     else {
       activeCount++;
@@ -130,11 +158,12 @@ export function BriefList({
   const rows = useMemo(
     () =>
       scoped.filter((item) => {
+        if (shownFolder !== null && item.folder !== shownFolder) return false;
         if (filter === 'archived') return item.archived;
         if (item.archived) return false;
         return filter === 'unread' ? item.unread : true;
       }),
-    [scoped, filter],
+    [scoped, filter, shownFolder],
   );
   const searchActive = !hidden && Boolean(searchQuery);
   const { bodies: bodyTextById, recovery: bodyRecovery } = useBriefSearchBodies(
@@ -200,6 +229,18 @@ export function BriefList({
     [searchSource],
   );
   type BriefRow = (typeof scoped)[number];
+  // The folder menu, the new-folder prompt and the tile menu, with the rows they act on.
+  const [folderMenu, setFolderMenu] = useState<{ at: MenuPlace; rows: readonly BriefRow[] }>();
+  const [folderPrompt, setFolderPrompt] = useState<{ at: MenuPlace; rows: readonly BriefRow[] }>();
+  const [tileMenu, setTileMenu] = useState<{ at: MenuPlace; row: BriefRow }>();
+  const place = (targets: readonly BriefRow[], change: ArtifactPlace) => {
+    void placeArtifacts(
+      targets.map(({ brief }) => targetOf(brief)),
+      change,
+    ).catch((err) => fail?.(err));
+  };
+  const sharedFolder = (targets: readonly BriefRow[]) =>
+    targets.every((item) => item.folder === targets[0]?.folder) ? targets[0]?.folder : undefined;
   // Intersect selection with currently visible rows so switching filters or thread scope
   // can never bulk-mutate hidden briefs.
   const selectedVisibleKeys = useMemo(() => {
@@ -232,6 +273,11 @@ export function BriefList({
       }
       return next;
     });
+  };
+  const bulkPlace = (targets: readonly BriefRow[], change: ArtifactPlace) => {
+    place(targets, change);
+    setSelectedIds(new Set());
+    restoreFocus();
   };
   const bulkUpdate = (
     targets: readonly BriefRow[],
@@ -304,6 +350,26 @@ export function BriefList({
         );
       },
     },
+    ...(folders.length > 0
+      ? [
+          {
+            id: 'folder',
+            label: 'Folder',
+            width: '116px',
+            value: ({ folder }: BriefRow) => folder || undefined,
+            cell: ({ folder }: BriefRow) =>
+              folder ? (
+                <span className="brief-folder" title={folder}>
+                  {folder}
+                </span>
+              ) : (
+                <span className="muted" title="Not in a folder">
+                  —
+                </span>
+              ),
+          },
+        ]
+      : []),
     {
       id: 'at',
       label: 'Time',
@@ -320,11 +386,11 @@ export function BriefList({
     { id: 'all', label: 'All', count: activeCount },
     { id: 'unread', label: 'Unread', count: unreadCount },
   ];
-  const actionCount = 2 + (referenceBrief ? 1 : 0) + (openInNewTab ? 1 : 0);
+  const actionCount = 4 + (referenceBrief ? 1 : 0) + (openInNewTab ? 1 : 0);
   return (
     <section
       ref={listRef}
-      className="document-body brief-list"
+      className={`document-body brief-list${folders.length > 0 ? ' has-folders' : ''}`}
       aria-label="Artifacts list"
       hidden={hidden}
     >
@@ -376,9 +442,10 @@ export function BriefList({
             if (selectedVisibleKeys.has(brief.id)) classes.push('brief-selected');
             return classes.length ? classes.join(' ') : undefined;
           }}
-          searchText={({ brief }) =>
-            [brief.title, brief.summary, owner(brief), warpOf(brief)?.name].join(' ')
+          searchText={({ brief, folder }) =>
+            [brief.title, brief.summary, owner(brief), warpOf(brief)?.name, folder].join(' ')
           }
+          pinned={(row) => row.pinned}
           bodySearchLower={({ brief }) => {
             const indexed = bodyTextById.get(brief.id);
             return indexed && indexed.revision >= brief.revision ? indexed.lower : undefined;
@@ -392,7 +459,9 @@ export function BriefList({
                     label="Artifacts"
                     brief={(row) => row.brief}
                     unread={(row) => row.unread}
+                    pinned={(row) => row.pinned}
                     owner={(row) => owner(row.brief)}
+                    menu={(row, at) => setTileMenu({ at, row })}
                     open={({ brief }, ordered, options) => {
                       const ids = ordered.map((entry) => entry.brief.id);
                       if (options?.newTab && openInNewTab) openInNewTab(brief, ids);
@@ -417,6 +486,8 @@ export function BriefList({
             bar: (visibleSelected) => {
               const hasUnread = visibleSelected.some((item) => item.unread);
               const hasRead = visibleSelected.some((item) => !item.unread);
+              const hasUnpinned = visibleSelected.some((item) => !item.pinned);
+              const hasPinned = visibleSelected.some((item) => item.pinned);
               return (
                 <div
                   className="brief-bulk-actions"
@@ -449,6 +520,35 @@ export function BriefList({
                       Mark unread
                     </button>
                   )}
+                  {hasUnpinned && (
+                    <button
+                      type="button"
+                      className="brief-bulk-button"
+                      onClick={() => bulkPlace(visibleSelected, { pinned: true })}
+                    >
+                      Pin
+                    </button>
+                  )}
+                  {hasPinned && (
+                    <button
+                      type="button"
+                      className="brief-bulk-button"
+                      onClick={() => bulkPlace(visibleSelected, { pinned: false })}
+                    >
+                      Unpin
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="brief-bulk-button"
+                    aria-haspopup="menu"
+                    aria-expanded={!!folderMenu && folderMenu.rows === visibleSelected}
+                    onClick={(event) =>
+                      setFolderMenu({ at: below(event.currentTarget), rows: visibleSelected })
+                    }
+                  >
+                    Move to folder
+                  </button>
                   <button
                     type="button"
                     className="brief-bulk-clear"
@@ -466,78 +566,49 @@ export function BriefList({
             },
           }}
           actionsWidth={`${actionCount * 26 + 8}px`}
-          actions={({ brief, archived }, ordered) => (
-            <div className="brief-row-actions">
-              <button
-                type="button"
-                className={`brief-row-icon${archived ? ' active' : ''}`}
-                aria-label={archived ? `Unarchive ${brief.title}` : `Archive ${brief.title}`}
-                title={archived ? 'Unarchive' : 'Archive'}
-                onClick={() => updateState(brief, { archived: !archived })}
-              >
-                <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                  <path
-                    d="M2.5 3.5h11v2.4h-11V3.5Zm1 2.4h9v6.6a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V5.9Z"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.35"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d={archived ? 'M8 11.4V7.8m0 0-1.6 1.6M8 7.8l1.6 1.6' : 'M6.3 8.8h3.4'}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.35"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </button>
-              <button
-                type="button"
-                className="brief-row-icon"
-                aria-label={`Download ${brief.title}`}
-                title="Download"
-                onClick={(event) => void downloadBrief(brief, event.currentTarget, fail)}
-              >
-                <SaveIcon />
-              </button>
-              {referenceBrief && (
+          actions={(row, ordered) => {
+            const { brief, archived, pinned, folder } = row;
+            return (
+              <div className="brief-row-actions">
                 <button
                   type="button"
-                  className="brief-row-icon"
-                  aria-label={`Link ${brief.title} to chat`}
-                  title="Link to chat"
-                  onClick={() => referenceBrief(brief)}
+                  className={`brief-row-icon${pinned ? ' active' : ''}`}
+                  aria-label={pinned ? `Unpin ${brief.title}` : `Pin ${brief.title}`}
+                  title={pinned ? 'Unpin' : 'Pin to top'}
+                  onClick={() => place([row], { pinned: !pinned })}
                 >
-                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-                    <path
-                      d="M6.6 9.4 9.4 6.6m-4.2.5-1.3 1.3a2.2 2.2 0 1 0 3.1 3.1l1.3-1.3m-.6-5.3L9 3.6a2.2 2.2 0 1 1 3.1 3.1l-1.3 1.3"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.35"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  </svg>
+                  <PinIcon pinned={pinned} />
                 </button>
-              )}
-              {openInNewTab && (
                 <button
                   type="button"
                   className="brief-row-icon"
-                  aria-label={`Open ${brief.title} in new tab`}
-                  title="Open in new tab"
-                  onClick={() =>
-                    openInNewTab(
-                      brief,
-                      ordered.map((entry) => entry.brief.id),
-                    )
+                  aria-label={`Move ${brief.title} to a folder`}
+                  title={folder ? `In ${folder}: move to another folder` : 'Move to folder'}
+                  aria-haspopup="menu"
+                  aria-expanded={folderMenu?.rows[0] === row && folderMenu.rows.length === 1}
+                  onClick={(event) =>
+                    setFolderMenu({ at: belowEnd(event.currentTarget), rows: [row] })
                   }
                 >
+                  <FolderIcon />
+                </button>
+                <button
+                  type="button"
+                  className={`brief-row-icon${archived ? ' active' : ''}`}
+                  aria-label={archived ? `Unarchive ${brief.title}` : `Archive ${brief.title}`}
+                  title={archived ? 'Unarchive' : 'Archive'}
+                  onClick={() => updateState(brief, { archived: !archived })}
+                >
                   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
                     <path
-                      d="M9.5 2.5h4v4M13.3 2.7 7.8 8.2M12.5 8.8v3.7a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3.7"
+                      d="M2.5 3.5h11v2.4h-11V3.5Zm1 2.4h9v6.6a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V5.9Z"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.35"
+                      strokeLinejoin="round"
+                    />
+                    <path
+                      d={archived ? 'M8 11.4V7.8m0 0-1.6 1.6M8 7.8l1.6 1.6' : 'M6.3 8.8h3.4'}
                       fill="none"
                       stroke="currentColor"
                       strokeWidth="1.35"
@@ -546,9 +617,63 @@ export function BriefList({
                     />
                   </svg>
                 </button>
-              )}
-            </div>
-          )}
+                <button
+                  type="button"
+                  className="brief-row-icon"
+                  aria-label={`Download ${brief.title}`}
+                  title="Download"
+                  onClick={(event) => void downloadBrief(brief, event.currentTarget, fail)}
+                >
+                  <SaveIcon />
+                </button>
+                {referenceBrief && (
+                  <button
+                    type="button"
+                    className="brief-row-icon"
+                    aria-label={`Link ${brief.title} to chat`}
+                    title="Link to chat"
+                    onClick={() => referenceBrief(brief)}
+                  >
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                      <path
+                        d="M6.6 9.4 9.4 6.6m-4.2.5-1.3 1.3a2.2 2.2 0 1 0 3.1 3.1l1.3-1.3m-.6-5.3L9 3.6a2.2 2.2 0 1 1 3.1 3.1l-1.3 1.3"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                )}
+                {openInNewTab && (
+                  <button
+                    type="button"
+                    className="brief-row-icon"
+                    aria-label={`Open ${brief.title} in new tab`}
+                    title="Open in new tab"
+                    onClick={() =>
+                      openInNewTab(
+                        brief,
+                        ordered.map((entry) => entry.brief.id),
+                      )
+                    }
+                  >
+                    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+                      <path
+                        d="M9.5 2.5h4v4M13.3 2.7 7.8 8.2M12.5 8.8v3.7a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3.7"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.35"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            );
+          }}
           toolbar={
             <>
               <div className="brief-filters" role="group" aria-label="Artifact filter">
@@ -574,6 +699,40 @@ export function BriefList({
                 Archived
                 {archivedCount > 0 && <span className="brief-filter-count">{archivedCount}</span>}
               </button>
+              {folders.length > 0 && (
+                <label
+                  className="brief-folder-filter"
+                  data-active={shownFolder !== null || undefined}
+                >
+                  <FolderIcon />
+                  <select
+                    aria-label="Folder"
+                    value={folderValue(shownFolder)}
+                    onChange={(event) => {
+                      setFolderFilter(folderFromValue(event.target.value));
+                      setSelectedIds(new Set());
+                    }}
+                  >
+                    <option value="all">All folders</option>
+                    {folders.map((folder) => (
+                      <option key={folder.name} value={folderValue(folder.name)}>
+                        {folder.name}
+                      </option>
+                    ))}
+                    <option value="none">Not in a folder</option>
+                  </select>
+                  <svg className="brief-folder-chevron" viewBox="0 0 12 12" aria-hidden="true">
+                    <path
+                      d="M3 4.5 6 7.5l3-3"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </label>
+              )}
               <label className="checkbox">
                 <input
                   type="checkbox"
@@ -589,15 +748,108 @@ export function BriefList({
           }
           empty={
             filter === 'unread'
-              ? 'No unread artifacts.'
+              ? shownFolder
+                ? `No unread artifacts in ${shownFolder}.`
+                : 'No unread artifacts.'
               : filter === 'archived'
-                ? 'No archived artifacts.'
-                : all
-                  ? 'No artifacts yet.'
-                  : 'This thread has no artifacts.'
+                ? shownFolder
+                  ? `No archived artifacts in ${shownFolder}.`
+                  : 'No archived artifacts.'
+                : shownFolder === ''
+                  ? 'Every artifact here is in a folder.'
+                  : shownFolder
+                    ? `${shownFolder} has no artifacts here.`
+                    : all
+                      ? 'No artifacts yet.'
+                      : 'This thread has no artifacts.'
           }
         />
       )}
+      {folderMenu && (
+        <FolderMenu
+          at={folderMenu.at}
+          folders={folders.map((folder) => folder.name)}
+          current={sharedFolder(folderMenu.rows)}
+          close={() => setFolderMenu(undefined)}
+          choose={(folder) => {
+            const { rows: targets } = folderMenu;
+            if (targets.length > 1) bulkPlace(targets, { folder });
+            else place(targets, { folder });
+          }}
+          create={() => setFolderPrompt(folderMenu)}
+        />
+      )}
+      {folderPrompt && (
+        <FolderPrompt
+          at={folderPrompt.at}
+          count={folderPrompt.rows.length}
+          close={() => setFolderPrompt(undefined)}
+          submit={(folder) => {
+            const { rows: targets } = folderPrompt;
+            if (targets.length > 1) bulkPlace(targets, { folder });
+            else place(targets, { folder });
+          }}
+        />
+      )}
+      {tileMenu && (
+        <ActionMenu
+          at={tileMenu.at}
+          label={tileMenu.row.brief.title}
+          close={() => setTileMenu(undefined)}
+          actions={[
+            {
+              label: tileMenu.row.pinned ? 'Unpin' : 'Pin to top',
+              run: () => place([tileMenu.row], { pinned: !tileMenu.row.pinned }),
+            },
+            {
+              label: 'Move to folder…',
+              run: () => setFolderMenu({ at: tileMenu.at, rows: [tileMenu.row] }),
+            },
+            {
+              label: tileMenu.row.archived ? 'Unarchive' : 'Archive',
+              separator: true,
+              run: () => updateState(tileMenu.row.brief, { archived: !tileMenu.row.archived }),
+            },
+          ]}
+        />
+      )}
     </section>
+  );
+}
+
+/** A pushpin; filled while pinned. */
+function PinIcon({ pinned }: { pinned: boolean }) {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M6.3 2.5h3.4v3.3l2 2.7H4.3l2-2.7V2.5Z"
+        fill={pinned ? 'currentColor' : 'none'}
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8 8.5v5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/** A folder, as the library's folder controls show it. */
+function FolderIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path
+        d="M2.5 4.6v7.4a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V6.6a1 1 0 0 0-1-1H8.1L6.7 3.6H3.5a1 1 0 0 0-1 1Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
