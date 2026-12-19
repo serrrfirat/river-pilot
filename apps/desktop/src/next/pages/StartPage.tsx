@@ -13,6 +13,7 @@ import { useApp } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
+import { openImport } from './ImportSheet';
 
 /** Where the project lives once it is chosen: a folder here, or one a clone made. */
 interface Chosen {
@@ -69,6 +70,13 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
           <h1 className="sp-h">Start a project</h1>
           <p className="st-lede">
             Pick a folder on this computer, or clone a repository. Its first thread starts there.
+          </p>
+          <p className="sp-also">
+            <Icon name="history" size={15} />
+            Worked in Claude Code or Codex on this computer?{' '}
+            <button className="link" type="button" onClick={openImport}>
+              Bring those sessions over
+            </button>
           </p>
           <ol className="course">
             <li className={`wp ${chosen ? 'is-done' : 'is-active'}`}>

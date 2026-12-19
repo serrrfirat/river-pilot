@@ -121,6 +121,7 @@ export function ChiefPage({
       <div className="tv-main">
         {head}
         <Conversation thread={chief} speaker="chief" />
+        <ImportStrip />
         <Composer thread={chief} placeholder="Message your Chief of Staff" />
       </div>
       <Beside thread={chief} />
@@ -240,6 +241,31 @@ function ImportAsk() {
         Bring those sessions over
       </button>
     </p>
+  );
+}
+
+/**
+ * The same ask once the Chief is running, over its message box: there until the sessions come over
+ * or the user says not now, as the conversation it sits on has no empty page to hold it.
+ */
+function ImportStrip() {
+  const found = useImportOffer();
+  if (!found) return null;
+  return (
+    <section className="import-strip" aria-label="Bring your sessions over">
+      <span className="hi-i" aria-hidden="true">
+        <Icon name="history" size={15} />
+      </span>
+      <p>
+        <b>Bring your sessions over?</b> {offerWords(found)}
+      </p>
+      <button className="btn sm ring" type="button" onClick={openImport}>
+        Choose sessions…
+      </button>
+      <button className="btn sm ghost" type="button" onClick={declineImportOffer}>
+        Not now
+      </button>
+    </section>
   );
 }
 
