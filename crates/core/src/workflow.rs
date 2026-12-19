@@ -124,6 +124,11 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("revisions", Replay::Unsafe),
     ("artifact_versions", Replay::Safe),
     ("artifact_version", Replay::Safe),
+    ("artifact_comments", Replay::Safe),
+    ("comment_artifact", Replay::Unsafe),
+    ("resolve_artifact_comment", Replay::Unsafe),
+    ("delete_artifact_comment", Replay::Unsafe),
+    ("sent_artifact_comments", Replay::Unsafe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -250,6 +255,9 @@ const AGENT_OPERATIONS: &[&str] = &[
     "create_brief",
     "update_brief",
     "read_brief",
+    "artifact_comments",
+    "comment_artifact",
+    "resolve_artifact_comment",
     "delegate",
     "warp",
     "watch",
@@ -2706,6 +2714,42 @@ async fn execute_inner(
                 .as_i64()
                 .context("revision must be a whole number")?,
         )?,
+        "artifact_comments" => json!(state.store.lock().artifact_comments(
+            id,
+            required(&input, "id")?,
+            comment_author(agent)
+        )?),
+        "comment_artifact" => {
+            let comment = state
+                .store
+                .lock()
+                .comment_artifact(id, &input, comment_author(agent))?;
+            // An agent's comment on another thread's document shows there too.
+            if let Some(owner) = comment["threadId"].as_str()
+                && owner != id
+            {
+                core.emit("river-pilot-changed", owner)?;
+            }
+            comment
+        }
+        "resolve_artifact_comment" => {
+            state
+                .store
+                .lock()
+                .resolve_artifact_comment(id, &input, comment_author(agent))?
+        }
+        "delete_artifact_comment" => {
+            if agent {
+                bail!("Only the user can delete comments");
+            }
+            state.store.lock().delete_artifact_comment(id, &input)?
+        }
+        "sent_artifact_comments" => {
+            if agent {
+                bail!("Only the user sends comments to the agent");
+            }
+            state.store.lock().sent_artifact_comments(id, &input)?
+        }
         "export" => {
             let core = core.clone();
             let id = id.to_owned();
@@ -3901,6 +3945,7 @@ async fn execute_inner(
         "revisions",
         "artifact_versions",
         "artifact_version",
+        "artifact_comments",
         "export",
         "activity",
         "analytics",
@@ -3932,6 +3977,15 @@ async fn execute_inner(
 }
 
 /// Tells windows and peers that `operation` may have changed thread `id`.
+/// Who writes a comment through a workflow call: the agent, or the user.
+fn comment_author(agent: bool) -> crate::artifact_comments::Author {
+    if agent {
+        crate::artifact_comments::Author::Agent
+    } else {
+        crate::artifact_comments::Author::User
+    }
+}
+
 fn announce_change(core: &Core, id: &str, operation: &str) -> Result<()> {
     core.emit("river-pilot-changed", id)?;
     crate::needs_human::emit(core)?;

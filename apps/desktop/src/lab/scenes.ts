@@ -19,7 +19,12 @@ import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
 import { connectorsBackend } from './fixtures/connectors';
-import { artifactReads, artifactVersionReads, labArtifacts } from './fixtures/artifacts';
+import {
+  artifactCommentReads,
+  artifactReads,
+  artifactVersionReads,
+  labArtifacts,
+} from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -618,11 +623,12 @@ function artifactsScene(): Scene {
   const artifacts = labArtifacts(owners);
   const reads = artifactReads(artifacts);
   const versions = artifactVersionReads(artifacts);
+  const comments = artifactCommentReads(artifacts);
   const startupSnapshot = base.commands.snapshot as StartupSnapshot;
   return {
     ...base,
     about:
-      'The busy week with three pages agents made, open in the Artifacts library beside the chat.',
+      'The busy week with pages and notes agents made, open in the Artifacts library beside the chat, some with comments.',
     runs: 'open_briefs',
     // The daemon saves HTML artifacts, so an earlier page can be restored.
     backend: {
@@ -641,11 +647,15 @@ function artifactsScene(): Scene {
         ...startupSnapshot,
         config: { ...startupSnapshot.config, briefs: { richHtml: true } },
       },
+      // Comments sent to an agent go out as a message.
+      compose_send: null,
     },
     threads: {
       ...base.threads,
       '': { ...base.threads[''], ...reads },
-      ...Object.fromEntries(owners.map((id) => [id, { ...base.threads[id], ...versions }])),
+      ...Object.fromEntries(
+        owners.map((id) => [id, { ...base.threads[id], ...versions, ...comments }]),
+      ),
     },
   };
 }

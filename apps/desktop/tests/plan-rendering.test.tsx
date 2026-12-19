@@ -178,6 +178,9 @@ it('cannot approve a newer revision while its preview is pending or failed', asy
       ),
     );
   const build = () => commands.current!.actions!.find((action) => action.label === 'Build plan')!;
+  // The pane also reads the plan's comments; only builds matter here.
+  const builds = () =>
+    vi.mocked(workflow).mock.calls.filter(([, operation]) => operation === 'build_plan');
   await render(plan);
   expect(build().disabled).toBe(false);
   let reject!: (error: Error) => void;
@@ -192,21 +195,18 @@ it('cannot approve a newer revision while its preview is pending or failed', asy
   expect(container.querySelector('h2')).toBeNull();
   expect(build().disabled).toBe(true);
   await act(async () => build().run());
-  expect(workflow).not.toHaveBeenCalled();
+  expect(builds()).toEqual([]);
   await act(async () => reject(new Error('Worker unavailable')));
   expect(build().disabled).toBe(true);
   await act(async () => build().run());
-  expect(workflow).not.toHaveBeenCalled();
+  expect(builds()).toEqual([]);
   await act(async () =>
     container.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(),
   );
   expect(container.querySelector('h2')).not.toBeNull();
   expect(build().disabled).toBe(false);
   await act(async () => build().run());
-  expect(workflow).toHaveBeenCalledExactlyOnceWith('thread', 'build_plan', {
-    id: plan.id,
-    revision: 2,
-  });
+  expect(builds()).toEqual([['thread', 'build_plan', { id: plan.id, revision: 2 }]]);
 });
 
 it('resolves images in the current workspace without reparsing unchanged Markdown', async () => {
