@@ -41,6 +41,7 @@ import {
   labArtifacts,
 } from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
+import { dailyLab } from './fixtures/daily';
 import { decisionsLab } from './fixtures/decisions';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -769,6 +770,19 @@ function decisionsScene(): Scene {
   };
 }
 
+/** The busy week with Daily written: today's page by you and the sample threads, the day before, and an item's page. */
+function dailyScene(): Scene {
+  const base = populated();
+  const lab = dailyLab((base.commands.snapshot as StartupSnapshot).threads);
+  return {
+    ...base,
+    about:
+      'Daily in the new app: today’s page written by you and the sample threads (one ticked, one unread with a page of results, one carried over), and the day before.',
+    backend: { ...base.backend, ...lab.backend },
+    commands: { ...base.commands, act: lab.act },
+  };
+}
+
 function artifactsScene(): Scene {
   const base = populated();
   const owners = [stationWork, finishedFix].filter((id): id is string => Boolean(id));
@@ -872,6 +886,7 @@ export const scenes = {
   ),
   populated: populated(),
   artifacts: artifactsScene(),
+  daily: dailyScene(),
   decisions: decisionsScene(),
   crowded: crowded(),
   flight: flight(),

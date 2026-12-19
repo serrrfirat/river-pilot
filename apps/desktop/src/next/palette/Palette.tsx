@@ -52,6 +52,12 @@ export function Palette({
       { group: 'Go to', title: 'Needs you', icon: 'inbox', run: () => go({ page: 'needs' }) },
       {
         group: 'Go to',
+        title: 'Daily',
+        icon: 'calendar',
+        run: () => go({ page: 'chief', tab: 'daily' }),
+      },
+      {
+        group: 'Go to',
         title: 'Artifacts',
         icon: 'book',
         run: () => go({ page: 'chief', tab: 'artifacts' }),

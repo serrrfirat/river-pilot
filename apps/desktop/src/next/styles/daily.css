@@ -1,0 +1,351 @@
+/* The Chief's Daily tab: today's page as an outline you edit in place, and an item's page */
+.rp .day-col {
+  width: 720px;
+}
+.rp .day-h {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+}
+.rp .day-h > p {
+  grid-column: 1 / -1;
+}
+.rp .day-tools {
+  flex: none;
+}
+.rp .day-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.rp .day-nav .btn:disabled {
+  opacity: 0.45;
+}
+.rp .day-unread {
+  gap: 7px;
+}
+.rp .day-unread .udot {
+  margin: 0;
+}
+.rp .day-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 2px;
+  font-size: 14px;
+  color: var(--mute);
+}
+
+/* An item: its box, its words, and who wrote it */
+.rp .dl {
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  padding-left: calc(2px + var(--depth, 0) * 30px);
+  transition: background-color 0.18s ease-out;
+}
+.rp .dl.is-kid {
+  padding-left: calc(2px + var(--depth, 0) * 30px);
+}
+.rp .dl > .ck {
+  margin-top: 3px;
+}
+.rp .dl-t {
+  min-width: 0;
+  min-height: 21px;
+  overflow-wrap: anywhere;
+  cursor: text;
+  border-radius: 4px;
+  outline: none;
+}
+.rp div.dl-t:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--card),
+    0 0 0 3.5px var(--ink);
+}
+.rp .dl-t .md-body,
+.rp .dl-t .md-body p {
+  margin: 0;
+  font-size: inherit;
+  line-height: inherit;
+}
+.rp .dl-blank {
+  display: inline-block;
+  min-width: 1ch;
+}
+.rp textarea.dl-edit {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  resize: none;
+  overflow: hidden;
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.rp .dl.is-editing {
+  background: var(--wash);
+}
+.rp .dl.is-unread:not(.is-done) .dl-t {
+  font-weight: 550;
+}
+.rp .dl.is-hi {
+  background: color-mix(in srgb, var(--brand) 12%, transparent);
+}
+.rp .dl-meta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-height: 22px;
+}
+.rp .dl-meta .udot {
+  margin: 0;
+}
+.rp .dl-chip,
+.rp button.dl-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  max-width: 190px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--wash);
+  font-size: 12px;
+  color: var(--mid);
+  white-space: nowrap;
+}
+.rp .dl-chip > span,
+.rp button.dl-by {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .dl-chip small {
+  font-size: 11.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .dl-chip.is-page {
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .dl-chip.is-unread {
+  color: var(--ink);
+  font-weight: 600;
+}
+.rp .dl-chip:hover,
+.rp button.dl-by:hover {
+  color: var(--ink);
+  background: var(--frame);
+}
+.rp .dl-by.is-you {
+  line-height: 22px;
+}
+/* An item's own menu shows on hover or focus, without moving the row */
+.rp .dl-mn {
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+.rp .dl:hover .dl-mn,
+.rp .dl:focus-within .dl-mn,
+.rp .dl-mn:has(.is-on) {
+  opacity: 1;
+}
+.rp .dl-mn .sq-btn {
+  background: none;
+}
+.rp .dl-mn .sq-btn:hover,
+.rp .dl-mn .sq-btn.is-on {
+  background: var(--wash);
+}
+.rp .dl.is-new {
+  align-items: center;
+  padding-left: 2px;
+}
+.rp .dl.is-new > .ck {
+  margin-top: 0;
+}
+
+/* Text typed here that could not be saved yet */
+.rp .day-unsaved {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--warnbg);
+}
+.rp .day-unsaved li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .day-unsaved li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rp .day-unsaved b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* An item's page */
+.rp .sp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rp .sp-top > .btn {
+  margin-left: -8px;
+}
+.rp .sp-acts {
+  display: inline-flex;
+  gap: 8px;
+}
+.rp .sp-h h2 {
+  text-wrap: balance;
+}
+.rp .sp-line {
+  margin-top: 6px;
+}
+.rp .sp-by {
+  letter-spacing: -0.005em;
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .sp-by b,
+.rp .sp-by .link {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rp .sp-by time {
+  font-variant-numeric: tabular-nums;
+}
+.rp .sp-body {
+  margin-top: 16px;
+  max-width: 68ch;
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.rp .sp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.rp .sp-sec h3 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.rp .sp-none {
+  font-size: 13.5px;
+  color: var(--mute);
+}
+.rp .sp-results {
+  display: flex;
+  flex-direction: column;
+}
+.rp .sp-results > li {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rp .sp-results > li:first-child {
+  padding-top: 0;
+}
+.rp .sp-results .md-body {
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.rp .sp-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rp .sp-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .sp-file > a,
+.rp .sp-file > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.rp .sp-file > a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--field);
+}
+.rp .sp-file small {
+  flex: none;
+  font-size: 12px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .sp-note {
+  margin-top: 4px;
+}
+.rp .sp-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rp .sp-edit .key {
+  flex: none;
+}
+.rp .sp-edit .key input {
+  font-size: 16px;
+  font-weight: 500;
+}
+.rp .sp-edit textarea {
+  min-height: 200px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--field);
+  resize: vertical;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+  outline: none;
+}
+.rp .sp-edit textarea:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.rp .sp-form-acts {
+  display: flex;
+  gap: 8px;
+}
+.rp .sp-sec .set-err,
+.rp .sp-edit .set-err {
+  font-size: 12.5px;
+  color: var(--bad);
+}

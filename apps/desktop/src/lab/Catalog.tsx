@@ -38,7 +38,16 @@ export const groups: Record<string, SceneName[]> = {
     'approval-thread',
     'connector-calls',
   ],
-  Workspace: ['plan', 'brief', 'artifacts', 'document-reader', 'changes', 'quick-open', 'palette'],
+  Workspace: [
+    'plan',
+    'brief',
+    'artifacts',
+    'daily',
+    'document-reader',
+    'changes',
+    'quick-open',
+    'palette',
+  ],
   'Overview & activity': [
     'overview',
     'history',

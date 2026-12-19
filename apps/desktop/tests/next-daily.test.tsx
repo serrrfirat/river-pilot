@@ -1,0 +1,233 @@
+// @vitest-environment jsdom
+import { act as react } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, backend } from '../src/api';
+import { shiftDate } from '../src/dailyOutline';
+import { dailyLab } from '../src/lab/fixtures/daily';
+import { appStore } from '../src/next/data/store';
+import { DailyPage } from '../src/next/pages/DailyPage';
+import type { Action, DailyOp, Thread } from '../src/types';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('../src/api', () => ({ backend: vi.fn(), act: vi.fn(), workflow: vi.fn() }));
+vi.mock('../src/clipboard', () => ({ copyText: vi.fn(async () => {}) }));
+
+const threads = [
+  { id: 'profile', title: 'Profile the slow dashboard load' },
+  { id: 'split', title: 'Split the search service' },
+  { id: 'audit', title: 'Nightly dependency audit' },
+] as Thread[];
+
+let root: Root;
+let container: HTMLDivElement;
+let lab: ReturnType<typeof dailyLab>;
+/** A read the test refuses, by method. */
+let refuse: string | undefined;
+
+const ops = () =>
+  vi
+    .mocked(act)
+    .mock.calls.map(([action]) => (action as { op?: DailyOp }).op)
+    .filter((op): op is DailyOp => !!op);
+const reads = () =>
+  vi
+    .mocked(backend)
+    .mock.calls.filter(([method]) => method === 'daily')
+    .map(([, params]) => params);
+const items = () =>
+  [...container.querySelectorAll<HTMLElement>('ul.daily > li.dl:not(.is-new)')].map((row) => ({
+    text: row.querySelector('.dl-t')?.textContent ?? '',
+    depth: Number(row.style.getPropertyValue('--depth')),
+    by: row.querySelector('.dl-by')?.textContent,
+    checked: row.querySelector('.ck')?.getAttribute('aria-checked') === 'true',
+  }));
+const row = (text: string) =>
+  [...container.querySelectorAll<HTMLElement>('ul.daily > li.dl')].find(
+    (each) => each.querySelector('.dl-t')?.textContent === text,
+  )!;
+const button = (name: string, within: ParentNode = document) =>
+  [...within.querySelectorAll('button')].find(
+    (each) => each.textContent === name || each.getAttribute('aria-label') === name,
+  );
+async function click(name: string, within?: ParentNode) {
+  const target = button(name, within);
+  expect(target, name).toBeDefined();
+  await react(async () => target!.click());
+}
+/** Lets queued writes reach the lab's Daily, one round trip each. */
+const settle = () => react(async () => new Promise((done) => setTimeout(done, 0)));
+async function typeInto(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  await react(async () => {
+    const proto = Object.getPrototypeOf(field) as object;
+    Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+async function press(field: Element, key: string, init: KeyboardEventInit = {}) {
+  await react(async () => {
+    field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }));
+  });
+}
+
+beforeEach(async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  // jsdom lays nothing out: a frame runs at once.
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => setTimeout(run, 0));
+  localStorage.clear();
+  refuse = undefined;
+  lab = dailyLab(threads);
+  vi.mocked(backend)
+    .mockReset()
+    .mockImplementation(async (method: string, params: object) => {
+      if (method === refuse) throw new Error('the daemon is restarting');
+      const answer = (lab.backend as Record<string, (input: object) => unknown>)[method];
+      return answer ? answer(params) : null;
+    });
+  vi.mocked(act)
+    .mockReset()
+    .mockImplementation(async (action: Action) => lab.act({ action }) as never);
+  appStore.set({ threads });
+  container = document.createElement('div');
+  container.className = 'rp';
+  document.body.append(container);
+  root = createRoot(container);
+  await react(async () => root.render(<DailyPage />));
+  await settle();
+});
+
+afterEach(async () => {
+  await react(async () => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+});
+
+it('shows today’s page as an outline: who wrote each item, what is ticked, nested and carried', async () => {
+  expect(container.querySelector('h2')?.textContent).toMatch(/\w+day, /);
+  expect(container.textContent).toContain('One page for today.');
+  const shown = items();
+  expect(shown[0]).toEqual({
+    text: 'Merge the OAuth device flow once the review is in',
+    depth: 0,
+    by: 'You',
+    checked: false,
+  });
+  expect(shown.find((each) => each.text.startsWith('Search split'))).toMatchObject({
+    by: 'Split the search service',
+    checked: true,
+  });
+  expect(shown.find((each) => each.text === 'Ship the cache behind a flag')?.depth).toBe(1);
+  // Carried over from the day before, with that day one click away.
+  expect(row('Write the release notes for 1.4').querySelector('.dl-chip')?.textContent).toBe(
+    new Date(`${shiftDate(lab.top()[0].date, -1)}T12:00`).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    }),
+  );
+  // Two unread: an item and its page.
+  expect(button('2 unread')).toBeDefined();
+});
+
+it('ticks any item, and edits one in place: Enter splits it, Tab nests the new one', async () => {
+  await react(async () =>
+    row('Decide whether the flaky checkout e2e gets quarantined')
+      .querySelector<HTMLElement>('.ck')!
+      .click(),
+  );
+  await settle();
+  expect(ops().at(-1)).toMatchObject({ op: 'check', checked: true });
+
+  const first = row('Merge the OAuth device flow once the review is in');
+  await react(async () => first.querySelector<HTMLElement>('.dl-t')!.click());
+  const area = container.querySelector<HTMLTextAreaElement>('textarea.dl-edit')!;
+  expect(document.activeElement).toBe(area);
+  await typeInto(area, 'Merge the OAuth device flow today');
+  await settle();
+  expect(ops().at(-1)).toMatchObject({ op: 'edit', text: 'Merge the OAuth device flow today' });
+
+  area.setSelectionRange(area.value.length, area.value.length);
+  await press(area, 'Enter');
+  await settle();
+  expect(ops().at(-1)).toMatchObject({ op: 'insert', text: '' });
+  const added = container.querySelector<HTMLTextAreaElement>('textarea.dl-edit')!;
+  await typeInto(added, 'Ask Sam about the code expiry');
+  await press(added, 'Tab');
+  await settle();
+  expect(ops().at(-1)).toMatchObject({ op: 'move' });
+  expect(items()[1]).toMatchObject({ text: 'Ask Sam about the code expiry', depth: 1 });
+  expect(lab.top()[0].text).toBe('Merge the OAuth device flow today');
+});
+
+it('adds an item at the end from the last row, and deletes one from its menu', async () => {
+  const field = container.querySelector<HTMLInputElement>('input[aria-label="Add an item"]')!;
+  await typeInto(field, 'Book the venue');
+  await press(field, 'Enter');
+  await settle();
+  expect(ops().at(-1)).toMatchObject({ op: 'insert', text: 'Book the venue' });
+  expect(items().at(-1)?.text).toBe('Book the venue');
+  expect(field.value).toBe('');
+
+  await click('More for Book the venue');
+  await click('Delete');
+  await settle();
+  expect(ops().at(-1)).toMatchObject({ op: 'delete' });
+  expect(items().some((each) => each.text === 'Book the venue')).toBe(false);
+});
+
+it('opens an item’s page with its results, marks it seen, and takes a note', async () => {
+  await click('Open the page Dashboard load, 2 results');
+  await settle();
+  expect(reads().at(-1)).toEqual({ page: 'lab-page-dashboard' });
+  expect(container.querySelector('h2')?.textContent).toBe('Dashboard load');
+  expect(container.textContent).toContain('The forecast query runs twice per load');
+  expect(container.textContent).toContain('dashboard-profile.json');
+  expect(ops()).toContainEqual({ op: 'seen', page: 'lab-page-dashboard' });
+
+  const note = container.querySelector<HTMLInputElement>('input[aria-label="Add a note"]')!;
+  await typeInto(note, 'Heap stays flat with the cache on');
+  await react(async () => note.form!.requestSubmit());
+  await settle();
+  expect(ops().at(-1)).toEqual({
+    op: 'result',
+    page: 'lab-page-dashboard',
+    text: 'Heap stays flat with the cache on',
+  });
+
+  // Back to the day, at the item the page belongs to.
+  await react(async () => container.querySelector<HTMLElement>('.sp-top > .btn')!.click());
+  await settle();
+  expect(row('Dashboard load: 3.1 s → 1.4 s with the forecast query cached').className).toContain(
+    'is-hi',
+  );
+});
+
+it('moves between days, and back to today', async () => {
+  const today = lab.top()[0].date;
+  await click('Previous day');
+  await settle();
+  expect(reads().at(-1)).toEqual({ date: shiftDate(today, -1) });
+  expect(container.textContent).toContain('An earlier day.');
+  expect(items().map((each) => each.text)).toEqual([
+    'Answer the checkout e2e question',
+    'Write the release notes for 1.4',
+    'Nightly audit: nothing new',
+  ]);
+  await click('Today');
+  await settle();
+  expect(container.textContent).toContain('One page for today.');
+});
+
+it('says when Daily can’t be read, and reads it again on Try again', async () => {
+  await react(async () => root.unmount());
+  refuse = 'daily';
+  root = createRoot(container);
+  await react(async () => root.render(<DailyPage />));
+  await settle();
+  expect(container.textContent).toContain('Couldn’t read Daily just now.');
+  expect(container.textContent).not.toContain('restarting');
+  refuse = undefined;
+  await click('Try again');
+  await settle();
+  expect(container.textContent).toContain('One page for today.');
+});

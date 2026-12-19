@@ -15,6 +15,7 @@ import { useApp } from '../data/store';
 import { ChiefAvatar } from '../ui/brand';
 import { Head, StatePill, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
+import { DailyPage, useDailyUnread } from './DailyPage';
 import { openImport } from './ImportSheet';
 import { modelLabel } from '../ui/models';
 
@@ -38,6 +39,7 @@ export function ChiefPage({
   needs: readonly HumanNeed[];
 }) {
   const unread = useUnreadArtifacts();
+  const dailyUnread = useDailyUnread();
   const config = useApp((state) => state.config);
   const ready = useApp((state) => state.ready);
   const model = modelLabel(chief?.model || config.defaultModel, config);
@@ -64,9 +66,10 @@ export function ChiefPage({
           label="Chief of Staff"
           tabs={[
             ['conversation', 'Conversation'],
+            ['daily', 'Daily', dailyUnread],
             ['artifacts', 'Artifacts', unread],
           ]}
-          value={tab === 'artifacts' ? 'artifacts' : 'conversation'}
+          value={tab === 'artifacts' || tab === 'daily' ? tab : 'conversation'}
           onChange={(next) => go({ page: 'chief', tab: next }, { replace: true })}
         />
       }
@@ -79,6 +82,13 @@ export function ChiefPage({
       }
     />
   );
+  if (tab === 'daily')
+    return (
+      <>
+        {head}
+        <DailyPage />
+      </>
+    );
   if (tab === 'artifacts')
     return (
       <>
