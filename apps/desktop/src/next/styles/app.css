@@ -1344,3 +1344,93 @@
   font-size: 12.5px;
   color: var(--bad);
 }
+
+/* Start a project: the board's start course, in the app's panel. The column scrolls under a
+   footer that keeps Cancel and Start in view. */
+.rp .sp {
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  padding: 0 24px;
+}
+.rp .sp .st-col {
+  width: min(580px, 100%);
+}
+.rp .sp .st-scroll {
+  padding-top: 44px;
+}
+.rp .sp-h {
+  font-size: 32px;
+  line-height: 1.1;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+.rp .sp .st-lede b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.rp .sp .wp-value .muted {
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .sp .picker .row:disabled {
+  cursor: progress;
+}
+.rp .sp .repo-name b {
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+.rp .sp .foot {
+  margin-top: 10px;
+}
+.rp .sp-ask {
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  outline: 0;
+  resize: vertical;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--field);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.rp .sp-ask:focus {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+.rp .sp-ask::placeholder {
+  color: var(--mute);
+}
+.rp .sp .wp-body .hint {
+  margin-top: 8px;
+}
+.rp .sp-problem {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+/* In the sidebar, under the project cards. */
+.rp .tg-start {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  margin: 2px 0 4px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #a1a1a1;
+}
+.rp .tg-start:hover,
+.rp .tg-start.is-on {
+  color: #ffffff;
+  background: rgb(255 255 255 / 0.05);
+}

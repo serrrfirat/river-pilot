@@ -21,6 +21,7 @@ import { appStore, followHost, useApp } from './data/store';
 import { ChiefPage } from './pages/ChiefPage';
 import { NeedsPage } from './pages/NeedsPage';
 import { ProjectPage } from './pages/ProjectPage';
+import { StartPage } from './pages/StartPage';
 import { ThreadPage } from './pages/ThreadPage';
 import { Palette } from './palette/Palette';
 import { Rail } from './rail/Rail';
@@ -155,6 +156,7 @@ export function App() {
   if (settings) main = <SettingsPanel page={settings} />;
   else if (route.page === 'needs')
     main = <NeedsPage needs={needs} projects={projects} selected={route.id} />;
+  else if (route.page === 'start') main = <StartPage projects={projects} />;
   else if (route.page === 'project')
     main = (
       <ProjectPage

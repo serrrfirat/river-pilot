@@ -85,6 +85,12 @@ export function Palette({
       },
       {
         group: 'Do',
+        title: 'Start a project',
+        icon: 'folder',
+        run: () => go({ page: 'start' }),
+      },
+      {
+        group: 'Do',
         title: 'Search every thread',
         icon: 'search',
         side: '⌘⇧F',

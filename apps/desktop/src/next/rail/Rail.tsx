@@ -260,6 +260,15 @@ export const Rail = memo(function Rail({
             />
           ))}
           {!projects.length && <p className="rail-empty">No projects yet</p>}
+          <button
+            className={`tg-start${!settings && route.page === 'start' ? ' is-on' : ''}`}
+            type="button"
+            aria-current={!settings && route.page === 'start' ? 'page' : undefined}
+            onClick={() => go({ page: 'start' })}
+          >
+            <Icon name="plus" size={14} stroke={2} />
+            <span>Start a project</span>
+          </button>
           {closed.length > 0 && (
             <div className="tg-cl">
               <button

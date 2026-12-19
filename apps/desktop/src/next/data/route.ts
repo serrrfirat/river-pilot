@@ -5,7 +5,8 @@ export type Route =
   | { page: 'chief'; tab?: ChiefTab }
   | { page: 'needs'; id?: string }
   | { page: 'project'; key: string }
-  | { page: 'thread'; id: string; tab?: ThreadTab };
+  | { page: 'thread'; id: string; tab?: ThreadTab }
+  | { page: 'start' };
 
 export type ChiefTab = 'conversation' | 'daily' | 'artifacts' | 'memory';
 export type ThreadTab = 'conversation' | 'instructions' | 'scratchpad';
@@ -20,7 +21,7 @@ interface Place {
 }
 
 const KEY = 'river-pilot-next-place';
-const PAGES = new Set<string>(['chief', 'needs', 'project', 'thread']);
+const PAGES = new Set<string>(['chief', 'needs', 'project', 'thread', 'start']);
 
 function readPlace(): Place {
   try {
