@@ -2215,6 +2215,8 @@ async fn execute_inner(
             )?;
             let written = (|| -> Result<Value> {
                 state.store.lock().patch(settings)?;
+                // Share writes before the store, as every warp move takes them.
+                let share_guard = crate::team_sharing::rpcs::lock_share_mutations();
                 let mut store = state.store.lock();
                 for item in &mut imported.items {
                     if let river_pilot_harness::Item::Message(message) = item {
@@ -2281,7 +2283,10 @@ async fn execute_inner(
                             }
                         }
                     };
-                    let mut moved = store.assign_warp(id, Some(&warp))?;
+                    // An import only lands in a warp of this daemon's own, never a shared one.
+                    let auth = crate::team_sharing::tool::WarpWriteAuth::unshared_only();
+                    let mut moved =
+                        store.set_thread_warp(id, Some(&warp), None, (&auth, &share_guard))?;
                     if let Some(parent) = &parent {
                         let mut child = store.delegate(id, &parent.id)?;
                         child.delegation = Some(crate::model::Delegation::Finished);
