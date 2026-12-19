@@ -68,9 +68,14 @@ export const KEPT_STORAGE = [
   'river-pilot-pane-per-thread',
   'river-pilot-pane-shown',
   'river-pilot-pane-placement',
-  // Which face the window wears, and how wide the new app's artifact pane is.
+  // Which face the window wears, how wide the new app's artifact pane is, and which of its
+  // side panels are folded away.
   'river-pilot-surface',
   'river-pilot-next-artifact-width',
+  'river-pilot-next-rail-folded',
+  'river-pilot-next-artifact-folded',
+  // Whether the new app may still offer to bring Claude Code and Codex sessions over.
+  'river-pilot-next-import-offer',
   // The new app's accent colour, chosen per machine.
   'river-pilot-accent',
   'river-pilot-plan-hidden-columns',
@@ -103,6 +108,7 @@ export const HISTORY_STORAGE = [
   'river-pilot-simulator-view:',
   // The new app's folded projects, where it was, and the artifact beside each thread.
   'river-pilot-next-folded',
+  'river-pilot-next-crew-open',
   'river-pilot-next-place',
   'river-pilot-next-beside',
   EPHEMERAL_BROWSER_SESSION_KEY,

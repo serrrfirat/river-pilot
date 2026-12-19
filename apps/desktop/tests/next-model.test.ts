@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   chiefOf,
+  crewOf,
   leadOf,
   projectOfThread,
   projectsOf,
@@ -79,6 +80,48 @@ describe('the new app’s projects', () => {
     expect(projects.map((project) => project.name)).toEqual(['First', 'Second', 'alpha', 'zeta']);
     expect(projects.flatMap(projectThreads).map((each) => each.id)).not.toContain('gone');
     expect(projects.flatMap(projectThreads).map((each) => each.id)).not.toContain('chief');
+  });
+
+  it('keeps the Chief’s own threads out of the projects: its folder’s and the memory agent’s', () => {
+    const chief = thread('chief', {
+      delegate: true,
+      cwd: '/home/dev/Documents/Chief of Staff',
+    });
+    const threads = [
+      chief,
+      thread('welcome', { cwd: '/home/dev/Documents/Chief of Staff/' }),
+      thread('memory', {
+        title: 'Memory',
+        cwd: '/home/dev/.river-pilot/memory-agent',
+        memoryAgent: true,
+      }),
+      thread('asked', { cwd: '/home/dev/Documents/Chief of Staff', parent: 'welcome' }),
+      thread('work', { cwd: '/home/dev/Projects/app' }),
+      // A warp the Chief's folder lends a thread is still that warp's.
+      thread('warped', { cwd: '/home/dev/Documents/Chief of Staff', warp: 'w1' }),
+    ];
+    const sources = state(threads, [warp('w1', 'Launch')]);
+    expect(projectsOf(sources, chief).map((project) => project.name)).toEqual(['Launch', 'app']);
+    const crew = crewOf(sources, chief);
+    expect(crew.map((branch) => branch.thread.id)).toEqual(['welcome', 'memory']);
+    expect(crew[0].children.map((branch) => branch.thread.id)).toEqual(['asked']);
+    // Before there is a Chief, a folder named for it is still its own.
+    expect(projectsOf(sources, undefined).map((project) => project.name)).toEqual([
+      'Launch',
+      'app',
+    ]);
+    expect(crewOf(sources, undefined).map((branch) => branch.thread.id)).toEqual([
+      'chief',
+      'welcome',
+      'memory',
+    ]);
+  });
+
+  it('leaves the threads beside the Chief in a project’s folder to that project', () => {
+    const chief = thread('chief', { delegate: true, cwd: '/home/dev/Projects/app' });
+    const sources = state([chief, thread('work', { cwd: '/home/dev/Projects/app' })]);
+    expect(projectsOf(sources, chief).map((project) => project.name)).toEqual(['app']);
+    expect(crewOf(sources, chief)).toEqual([]);
   });
 
   it('counts a worktree’s thread in its repository’s project, named after its remote', () => {

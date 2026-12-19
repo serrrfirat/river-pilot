@@ -1081,3 +1081,68 @@
   color: var(--ink);
   stroke-width: 1.8;
 }
+
+/* folded away (⌘⌥B): a strip at the conversation's right edge keeps it a click from coming back.
+   The pane stays mounted underneath, so a page comes back as it was, not loaded again. */
+.rp .rec-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.rp .rec.art-side.is-folded {
+  width: 44px;
+  animation: none;
+}
+.rp .rec.art-side.is-folded > :not(.art-strip) {
+  display: none;
+}
+.rp .art-strip {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 0 10px;
+  animation: rp-fade 0.18s ease-out both;
+}
+.rp .art-unfold {
+  flex: 1;
+  min-height: 0;
+  width: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-radius: 9px;
+  color: var(--mid);
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.rp .art-unfold:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .art-unfold .i {
+  flex: none;
+}
+.rp .art-strip-t {
+  min-height: 0;
+  overflow: hidden;
+  writing-mode: vertical-rl;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+.rp .art-strip .sq-btn {
+  flex: none;
+  background: none;
+}
+.rp .art-strip .sq-btn:hover {
+  background: var(--wash);
+}

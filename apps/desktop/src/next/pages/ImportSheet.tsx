@@ -41,7 +41,99 @@ export function ImportHost({ projects }: { projects: readonly Project[] }) {
     },
     () => shown,
   );
-  return open ? <ImportSheet projects={projects} close={() => set(false)} /> : null;
+  const close = () => {
+    set(false);
+    // What it brought over is no longer on offer.
+    askAgain();
+  };
+  return open ? <ImportSheet projects={projects} close={close} /> : null;
+}
+
+/** Sessions on this computer not brought over yet: how many, from which tools, in how many projects. */
+export interface ImportOffer {
+  sessions: number;
+  tools: string[];
+  projects: number;
+}
+
+const OFFER_KEY = 'river-pilot-next-import-offer';
+let offer: Promise<ImportOffer | null> | undefined;
+let offered: ImportOffer | null | undefined;
+const offerListeners = new Set<() => void>();
+const offerChanged = () => offerListeners.forEach((listener) => listener());
+
+function declined(): boolean {
+  try {
+    return localStorage.getItem(OFFER_KEY) === 'declined';
+  } catch {
+    return false;
+  }
+}
+
+function askAgain() {
+  offer = undefined;
+  offered = undefined;
+  offerChanged();
+}
+
+/** Asks the daemon once a window which sessions there are; nothing when it can't say. */
+function readOffer(): Promise<ImportOffer | null> {
+  offer ??= workflow<ImportCandidate[]>('', 'import_candidates', {}).then(
+    (list) => {
+      const waiting = list.filter((each) => each.source !== 'cursor' && !each.imported);
+      offered = waiting.length
+        ? {
+            sessions: waiting.length,
+            tools: [...new Set(waiting.map((each) => TOOLS[each.source]))].sort(),
+            projects: byProject(waiting).filter((group) => group.name !== null).length,
+          }
+        : null;
+      offerChanged();
+      return offered;
+    },
+    (error: unknown) => {
+      // Only an offer is lost: the sheet itself says what went wrong when opened.
+      console.debug('import offer: listing sessions failed', error);
+      offered = null;
+      offerChanged();
+      return null;
+    },
+  );
+  return offer;
+}
+
+/**
+ * The sessions to offer to bring over, the first time this computer opens the new app and until
+ * the user brings them or says not now: `undefined` while asked, `null` for none to offer.
+ */
+export function useImportOffer(): ImportOffer | null | undefined {
+  const value = useSyncExternalStore(
+    (listener) => {
+      offerListeners.add(listener);
+      return () => void offerListeners.delete(listener);
+    },
+    () => (declined() ? null : offered),
+  );
+  useEffect(() => {
+    if (!declined() && offered === undefined) void readOffer();
+  }, [value]);
+  return value;
+}
+
+/** "Not now": the offer stays away on this computer; ⌘K and Settings still bring sessions over. */
+export function declineImportOffer() {
+  try {
+    localStorage.setItem(OFFER_KEY, 'declined');
+  } catch {
+    // Storage full or gone: the offer goes for this window.
+    offered = null;
+  }
+  offerChanged();
+}
+
+/** Forgets what was offered, for tests. */
+export function resetImportOfferForTest() {
+  askAgain();
 }
 
 const folderOf = (cwd: string | null) => cwd?.split('/').filter(Boolean).pop() ?? '';

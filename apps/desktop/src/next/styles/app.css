@@ -1470,3 +1470,133 @@
 .rp .th-body.tail {
   overflow-anchor: none;
 }
+
+/* the sidebar folds away (⌘B): the panel slides over it to take the width, and a strip in the
+   window's top edge keeps the way back, a new thread, and what needs you */
+.rp .app {
+  transition:
+    grid-template-columns 0.26s cubic-bezier(0.16, 1, 0.3, 1),
+    padding 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.rp .app > .rail {
+  width: 252px;
+  transition: opacity 0.18s ease-out;
+}
+.rp .app.is-folded {
+  grid-template-columns: 0 minmax(0, 1fr);
+  padding: 34px 6px 6px;
+}
+:root[data-mac] .rp .app.is-folded {
+  padding-top: 32px;
+}
+.rp .app.is-folded > .rail {
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 0.14s ease-in,
+    visibility 0s linear 0.26s;
+}
+.rp .logo-acts {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rp .rail-fold {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: #a1a1a1;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.rp .rail-fold:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+.rp .rail-strip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px;
+  animation: rp-fade 0.2s ease-out both;
+}
+:root[data-mac] .rp .rail-strip {
+  height: 32px;
+  padding-left: 78px;
+}
+.rp .rail-strip .rail-fold {
+  width: 26px;
+  height: 26px;
+}
+.rp .rs-needs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  margin-left: 6px;
+  padding: 0 10px 0 8px;
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rp .rs-needs:hover,
+.rp .rs-needs.is-on {
+  background: rgb(255 255 255 / 0.16);
+}
+/* The Chief's own threads (the memory agent, those in its folder) fold under it, not into a card */
+.rp .navi-w {
+  position: relative;
+}
+.rp .navi-w.has-crew > .navi {
+  padding-right: 38px;
+}
+.rp .navi > span.tg-ct {
+  flex: none;
+  overflow: visible;
+}
+.rp .navi-fold {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: #a1a1a1;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.rp .navi-fold svg {
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rp .navi-fold.is-folded svg {
+  transform: rotate(-90deg);
+}
+.rp .navi-fold:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+.rp .chief-crew {
+  margin: 1px 0 4px 20px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .app,
+  .rp .app > .rail,
+  .rp .app.is-folded > .rail,
+  .rp .navi-fold svg {
+    transition: none;
+  }
+}

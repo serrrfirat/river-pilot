@@ -10,6 +10,8 @@ import type { AppState } from './store';
  * threads and warps:
  *
  * - the Chief of Staff: the thread that acts for the user (`delegate`),
+ * - the Chief's own threads, which are no project: the memory agent, and
+ *   those in a folder named for the Chief (`crewOf`),
  * - projects: each warp, plus one per folder for threads in no warp,
  * - each project's thread tree, nested under the thread that started each,
  *   and its lead: the root with the most threads under it, a captain once it
@@ -42,6 +44,8 @@ export function chiefOf(threads: readonly Thread[]): Thread | undefined {
 }
 
 const STAFF = /^staff$/i;
+/** A folder named for the Chief, such as `~/Documents/Chief of Staff`. */
+const CHIEFS_FOLDER = /^(chief[\s_-]*of[\s_-]*)?staff$/i;
 
 /** The last part of a path, as a project's name. */
 export function baseName(path: string): string {
@@ -55,15 +59,50 @@ function repoName(url: string | undefined): string | undefined {
   return match?.[1];
 }
 
-/** Every project, warps in their order first, then folders by name. */
-export function projectsOf(
-  state: Pick<AppState, 'threads' | 'warps' | 'repoUrls'>,
-  chief: Thread | undefined,
-): Project[] {
-  const open = state.threads.filter(
-    (thread) => thread.placement !== 'retired' && !thread.deleted && thread.id !== chief?.id,
+type Sources = Pick<AppState, 'threads' | 'warps' | 'repoUrls'>;
+
+/** The open threads but the Chief, each root with what it started. */
+function openRoots(state: Sources, chief: Thread | undefined): ThreadBranch[] {
+  return threadTree(
+    state.threads.filter(
+      (thread) => thread.placement !== 'retired' && !thread.deleted && thread.id !== chief?.id,
+    ),
   );
-  const roots = threadTree(open);
+}
+
+/** Open roots first (active, then parked), each in its place. */
+function placed(list: readonly ThreadBranch[]): ThreadBranch[] {
+  return [...list].sort(
+    (a, b) =>
+      Number(a.thread.placement !== 'active') - Number(b.thread.placement !== 'active') ||
+      a.thread.position - b.thread.position,
+  );
+}
+
+/**
+ * Whether a root thread is the Chief's own rather than a project's: the memory agent, and a
+ * thread in no warp in a folder named for the Chief ("Chief of Staff"), such as the welcome
+ * thread first run leaves there. Where the Chief itself runs says nothing: that is often a
+ * project's folder, whose threads stay that project's.
+ */
+function chiefsOwn(state: Sources): (thread: Thread) => boolean {
+  return (thread) => {
+    if (thread.memoryAgent) return true;
+    if (thread.warp || state.repoUrls[thread.id]) return false;
+    return CHIEFS_FOLDER.test(baseName(workspaceOf(thread.cwd)));
+  };
+}
+
+/** The Chief's own threads, which sit under it rather than in a project (`chiefsOwn`). */
+export function crewOf(state: Sources, chief: Thread | undefined): ThreadBranch[] {
+  const own = chiefsOwn(state);
+  return placed(openRoots(state, chief).filter((branch) => own(branch.thread)));
+}
+
+/** Every project, warps in their order first, then folders by name. */
+export function projectsOf(state: Sources, chief: Thread | undefined): Project[] {
+  const own = chiefsOwn(state);
+  const roots = openRoots(state, chief).filter((branch) => !own(branch.thread));
   const byWarp = new Map<string, ThreadBranch[]>();
   const byFolder = new Map<string, { name: string; cwd: string; roots: ThreadBranch[] }>();
   for (const branch of roots) {
@@ -80,12 +119,6 @@ export function projectsOf(
     entry.roots.push(branch);
     byFolder.set(key, entry);
   }
-  const placed = (list: ThreadBranch[]) =>
-    [...list].sort(
-      (a, b) =>
-        Number(a.thread.placement !== 'active') - Number(b.thread.placement !== 'active') ||
-        a.thread.position - b.thread.position,
-    );
   const warps = state.warps.filter(
     (warp) => !(chief && chief.warp === warp.id) && !STAFF.test(warp.name),
   );

@@ -128,6 +128,8 @@ export interface Thread {
   style?: ThreadStyle;
   /** The user marked this thread as acting for them. */
   delegate?: boolean;
+  /** River Pilot's memory agent, the one standing thread that files what threads learn. */
+  memoryAgent?: boolean;
   /** Extension-owned boolean flags persisted with the thread. */
   flags?: string[];
   /** The rules the user allowed for the rest of this thread; its calls under them do not ask. */

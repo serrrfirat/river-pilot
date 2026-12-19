@@ -12,6 +12,7 @@ import {
   titleOf,
   type Project,
 } from '../data/model';
+import { isFolded as isPanelFolded, setFolded as setPanelFolded } from '../data/panels';
 import { go, openSettings, usePlace } from '../data/route';
 import { useApp } from '../data/store';
 import { ChiefAvatar, Wordmark } from '../ui/brand';
@@ -39,6 +40,8 @@ export const HUES = [
 ];
 
 const FOLD_KEY = 'river-pilot-next-folded';
+/** Set while the Chief's own threads show under it; folded away until asked for. */
+const CREW_KEY = 'river-pilot-next-crew-open';
 
 function readFolded(): Set<string> {
   try {
@@ -59,12 +62,18 @@ function readFolded(): Set<string> {
  */
 export const Rail = memo(function Rail({
   projects,
+  crew,
   needs,
   closed,
+  away,
 }: {
   projects: readonly Project[];
+  /** The Chief's own threads (the memory agent, its folder's), nested under it, not a project. */
+  crew: readonly ThreadBranch[];
   needs: readonly HumanNeed[];
   closed: readonly Thread[];
+  /** Folded away (⌘B): kept, so it comes back as it was, but out of reach of focus. */
+  away: boolean;
 }) {
   const { route, settings } = usePlace();
   const alerts = useApp((state) => state.alerts);
@@ -74,7 +83,16 @@ export const Rail = memo(function Rail({
   const [asking, setAsking] = useState<string | null>(null);
   const [undo, setUndo] = useState<(Closing & { title: string }) | null>(null);
   const [closedOpen, setClosedOpen] = useState(false);
+  const [crewOpen, setCrewOpen] = useState(() => localStorage.getItem(CREW_KEY) === '1');
   const searchBox = useRef<HTMLInputElement>(null);
+  const foldButton = useRef<HTMLButtonElement>(null);
+  // Coming back from the strip's button, whose strip is gone, focus moves to the way to fold.
+  const wasAway = useRef(away);
+  useEffect(() => {
+    if (wasAway.current && !away && document.activeElement === document.body)
+      foldButton.current?.focus();
+    wasAway.current = away;
+  }, [away]);
   const counts = useMemo(() => needsByThread(needs), [needs]);
   // Cards about the app itself (a sign-in, a used-up limit) wait in Needs you too.
   const notices = useApp((state) => state.notices.length);
@@ -85,8 +103,15 @@ export const Rail = memo(function Rail({
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
         event.preventDefault();
-        searchBox.current?.focus();
-        searchBox.current?.select();
+        const find = () => {
+          searchBox.current?.focus();
+          searchBox.current?.select();
+        };
+        // A folded sidebar comes back to search in.
+        if (isPanelFolded('rail')) {
+          setPanelFolded('rail', false);
+          requestAnimationFrame(find);
+        } else find();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -117,6 +142,7 @@ export const Rail = memo(function Rail({
     if (current && family.has(current)) {
       const project = projects.find((each) => each.roots.some((root) => root === branch));
       if (project) go({ page: 'project', key: project.key }, { replace: true });
+      else if (crew.includes(branch)) go({ page: 'chief' }, { replace: true });
     }
     closeThread(thread).then(
       (closing) => setUndo({ ...closing, title: titleOf(thread) }),
@@ -129,43 +155,68 @@ export const Rail = memo(function Rail({
     else close(branch);
   };
 
-  const newThread = (project?: Project) => {
-    const lead = project && leadOf(project);
-    const { id, created } = createThread({
-      warp: project?.warp?.id ?? null,
-      projectOf: lead?.thread.id,
-      cwd: project?.cwd || undefined,
-    });
-    created.catch(() => {});
-    go({ page: 'thread', id });
-  };
+  const newThread = startThread;
 
   const query = search.trim().toLowerCase();
   const found = useMemo(() => {
     if (!query) return [];
-    const open: { thread: Thread; project: Project | undefined }[] = projects.flatMap((project) =>
-      project.roots.flatMap(threadsIn).map((thread) => ({ thread, project })),
+    const open: { thread: Thread; place: string }[] = projects.flatMap((project) =>
+      project.roots.flatMap(threadsIn).map((thread) => ({ thread, place: project.name })),
     );
     return open
-      .concat(closed.map((thread) => ({ thread, project: undefined })))
+      .concat(crew.flatMap(threadsIn).map((thread) => ({ thread, place: 'Chief of Staff' })))
+      .concat(closed.map((thread) => ({ thread, place: 'Closed' })))
       .filter(({ thread }) => titleOf(thread).toLowerCase().includes(query))
       .slice(0, 40);
-  }, [projects, closed, query]);
+  }, [projects, crew, closed, query]);
+
+  // The Chief's own threads show while asked for, and while one of them is on screen.
+  const crewThreads = useMemo(() => crew.flatMap(threadsIn), [crew]);
+  const crewShows =
+    crewThreads.length > 0 && (crewOpen || crewThreads.some((thread) => thread.id === current));
+  const toggleCrew = () => {
+    const next = !crewShows;
+    if (next) localStorage.setItem(CREW_KEY, '1');
+    else localStorage.removeItem(CREW_KEY);
+    setCrewOpen(next);
+    // Folded while one of them is on screen, the Chief's conversation takes its place.
+    if (!next && crewThreads.some((thread) => thread.id === current)) go({ page: 'chief' });
+  };
+  const crewNeed = crewThreads.reduce((total, thread) => total + (counts.get(thread.id) ?? 0), 0);
+  const crewLive = crewThreads.filter(isWorking).length;
+  const crewSaid = [
+    crewNeed && `${crewNeed} ${crewNeed === 1 ? 'needs' : 'need'} you`,
+    crewLive && `${crewLive} working`,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   return (
-    <aside className="rail" aria-label="Pilot">
+    <aside className="rail" aria-label="Pilot" inert={away} aria-hidden={away || undefined}>
       <div className="rail-drag" data-tauri-drag-region />
       <div className="logo">
         <Wordmark />
-        <button
-          className="rail-new"
-          type="button"
-          aria-label="New thread"
-          title="New thread"
-          onClick={() => newThread(projectOfRoute(route, projects))}
-        >
-          <Icon name="plus" size={16} stroke={2} />
-        </button>
+        <span className="logo-acts">
+          <button
+            ref={foldButton}
+            className="rail-fold"
+            type="button"
+            aria-label="Hide the sidebar"
+            title="Hide the sidebar (⌘B)"
+            onClick={() => setPanelFolded('rail', true)}
+          >
+            <Icon name="panelLeft" size={17} />
+          </button>
+          <button
+            className="rail-new"
+            type="button"
+            aria-label="New thread"
+            title="New thread"
+            onClick={() => newThread(projectOfRoute(route, projects))}
+          >
+            <Icon name="plus" size={16} stroke={2} />
+          </button>
+        </span>
       </div>
       <label className={`rsearch${search ? ' is-on' : ''}`}>
         <Icon name="search" size={15} />
@@ -195,15 +246,58 @@ export const Rail = memo(function Rail({
           <kbd>⌘⇧F</kbd>
         )}
       </label>
-      <button
-        className={`navi${!settings && route.page === 'chief' ? ' is-on' : ''}`}
-        type="button"
-        onClick={() => go({ page: 'chief' })}
-        aria-current={!settings && route.page === 'chief' ? 'page' : undefined}
-      >
-        <ChiefAvatar size={22} label />
-        <span>Chief of Staff</span>
-      </button>
+      <div className={`navi-w${crewThreads.length ? ' has-crew' : ''}`}>
+        <button
+          className={`navi${!settings && route.page === 'chief' ? ' is-on' : ''}`}
+          type="button"
+          onClick={() => go({ page: 'chief' })}
+          aria-current={!settings && route.page === 'chief' ? 'page' : undefined}
+        >
+          <ChiefAvatar size={22} label />
+          <span>Chief of Staff</span>
+          {!crewShows && crewSaid && (
+            <span className="tg-ct" title={crewSaid} aria-label={crewSaid}>
+              {crewNeed ? <b className="tr-n">{crewNeed}</b> : null}
+              {crewLive ? (
+                <>
+                  <Shape shape="arc" tone="text" words="" />
+                  <span>{crewLive}</span>
+                </>
+              ) : null}
+            </span>
+          )}
+        </button>
+        {crewThreads.length > 0 && (
+          <button
+            className={`navi-fold${crewShows ? '' : ' is-folded'}`}
+            type="button"
+            aria-expanded={crewShows}
+            aria-label={crewShows ? 'Hide the Chief’s own threads' : 'Show the Chief’s own threads'}
+            title={crewShows ? 'Hide its own threads' : 'Its own threads'}
+            onClick={toggleCrew}
+          >
+            <Icon name="down" size={13} stroke={2.2} />
+          </button>
+        )}
+      </div>
+      {crewShows && (
+        <div className="tr-kids chief-crew" role="group" aria-label="The Chief’s own threads">
+          {crew.map((branch) => (
+            <TreeRow
+              key={branch.thread.id}
+              branch={branch}
+              closable={!branch.thread.memoryAgent}
+              current={current}
+              counts={counts}
+              alerts={alerts}
+              asking={asking}
+              onAsk={askOrClose}
+              onClose={close}
+              onKeep={() => setAsking(null)}
+            />
+          ))}
+        </div>
+      )}
       <button
         className={`navi${!settings && route.page === 'needs' ? ' is-on' : ''}`}
         type="button"
@@ -217,7 +311,7 @@ export const Rail = memo(function Rail({
       {query ? (
         <div className="rail-tree" role="list" aria-label="Threads found">
           {found.length ? (
-            found.map(({ thread, project }) => (
+            found.map(({ thread, place }) => (
               <button
                 key={thread.id}
                 className={`rs-row${thread.id === current ? ' is-on' : ''}`}
@@ -230,7 +324,7 @@ export const Rail = memo(function Rail({
               >
                 <Shape {...shapeOf(thread, alerts[thread.id] ?? 0)} />
                 <span className="rs-t">{titleOf(thread)}</span>
-                <small>{project ? project.name : 'Closed'}</small>
+                <small>{place}</small>
               </button>
             ))
           ) : (
@@ -343,6 +437,76 @@ export const Rail = memo(function Rail({
     </aside>
   );
 });
+
+/** A new thread in `project` (its lead's, in its folder), or on its own, opened. */
+function startThread(project?: Project) {
+  const lead = project && leadOf(project);
+  const { id, created } = createThread({
+    warp: project?.warp?.id ?? null,
+    projectOf: lead?.thread.id,
+    cwd: project?.cwd || undefined,
+  });
+  created.catch(() => {});
+  go({ page: 'thread', id });
+}
+
+/**
+ * What stays of the sidebar while it is folded away, in the window's top edge beside the
+ * window's own buttons: the way back, a new thread, and how many cards need you.
+ */
+export function RailStrip({
+  projects,
+  needs,
+}: {
+  projects: readonly Project[];
+  needs: readonly HumanNeed[];
+}) {
+  const { route, settings } = usePlace();
+  const notices = useApp((state) => state.notices.length);
+  const waiting = needs.length + notices;
+  const here = !settings && route.page === 'needs';
+  const show = useRef<HTMLButtonElement>(null);
+  // Focus in the sidebar, as on its own fold button, has nowhere to stay: it moves here.
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body || active.closest('.rail')) show.current?.focus();
+  }, []);
+  return (
+    <div className="rail-strip" data-tauri-drag-region>
+      <button
+        className="rail-fold"
+        type="button"
+        aria-label="Show the sidebar"
+        aria-expanded={false}
+        title="Show the sidebar (⌘B)"
+        ref={show}
+        onClick={() => setPanelFolded('rail', false)}
+      >
+        <Icon name="panelLeft" size={17} />
+      </button>
+      <button
+        className="rail-fold"
+        type="button"
+        aria-label="New thread"
+        title="New thread (⌘N)"
+        onClick={() => startThread(projectOfRoute(route, projects))}
+      >
+        <Icon name="plus" size={17} />
+      </button>
+      {waiting > 0 && (
+        <button
+          className={`rs-needs${here ? ' is-on' : ''}`}
+          type="button"
+          aria-current={here ? 'page' : undefined}
+          onClick={() => go({ page: 'needs' })}
+        >
+          <Icon name="inbox" size={15} />
+          {waiting} {waiting === 1 ? 'needs' : 'need'} you
+        </button>
+      )}
+    </div>
+  );
+}
 
 function projectOfRoute(
   route: ReturnType<typeof usePlace>['route'],
@@ -476,9 +640,15 @@ function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps
 type RowProps = Pick<
   CardProps,
   'current' | 'counts' | 'alerts' | 'asking' | 'onAsk' | 'onClose' | 'onKeep'
-> & { branch: ThreadBranch; parentTitle?: string; captain?: string };
+> & {
+  branch: ThreadBranch;
+  parentTitle?: string;
+  captain?: string;
+  /** Whether its row offers Close: not the memory agent's, which Memory turns off instead. */
+  closable?: boolean;
+};
 
-function TreeRow({ branch, parentTitle, captain, ...row }: RowProps) {
+function TreeRow({ branch, parentTitle, captain, closable = true, ...row }: RowProps) {
   const { thread, children } = branch;
   const { current, counts, alerts, asking, onAsk, onClose, onKeep } = row;
   const shape = shapeOf(thread, alerts[thread.id] ?? 0, parentTitle);
@@ -548,15 +718,17 @@ function TreeRow({ branch, parentTitle, captain, ...row }: RowProps) {
               </b>
             ) : null}
           </button>
-          <button
-            className="tr-x"
-            type="button"
-            aria-label={`Close ${title}`}
-            title="Close"
-            onClick={() => onAsk(branch)}
-          >
-            <Icon name="x" size={12} stroke={2.2} />
-          </button>
+          {closable && (
+            <button
+              className="tr-x"
+              type="button"
+              aria-label={`Close ${title}`}
+              title="Close"
+              onClick={() => onAsk(branch)}
+            >
+              <Icon name="x" size={12} stroke={2.2} />
+            </button>
+          )}
         </div>
       )}
       {children.length > 0 && (

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { isFolded, setFolded } from '../data/panels';
 
 /**
  * Which artifact is open beside which conversation, by the conversation's thread id. It lasts
@@ -70,9 +71,15 @@ export function closeBeside(thread: string) {
   save(next);
 }
 
-/** Opens `artifact` beside `thread`, or closes it when it is the one already open there. */
+/**
+ * Opens `artifact` beside `thread`, or closes it when it is the one already open there. A pane
+ * folded away comes back to show it instead, as the user asked for it.
+ */
 export function toggleBeside(thread: string, artifact: string) {
-  if (beside[thread] === artifact) closeBeside(thread);
+  if (isFolded('artifact')) {
+    setFolded('artifact', false);
+    openBeside(thread, artifact);
+  } else if (beside[thread] === artifact) closeBeside(thread);
   else openBeside(thread, artifact);
 }
 

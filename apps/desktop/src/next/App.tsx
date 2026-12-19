@@ -9,7 +9,16 @@ import { Toast } from '../Toast';
 import { WindowControls, useWindowMaximized } from '../WindowControls';
 import { WindowResizeEdges } from '../WindowResizeEdges';
 import { createThread } from './data/actions';
-import { chiefOf, leadOf, needsOf, projectOfThread, projectsOf, titleOf } from './data/model';
+import {
+  chiefOf,
+  crewOf,
+  leadOf,
+  needsOf,
+  projectOfThread,
+  projectsOf,
+  threadsIn,
+  titleOf,
+} from './data/model';
 import { useShowChiefMood } from './ui/chief';
 import {
   closeSettings,
@@ -29,7 +38,8 @@ import { StartPage } from './pages/StartPage';
 import { ThreadPage } from './pages/ThreadPage';
 import { ImportHost } from './pages/ImportSheet';
 import { Palette } from './palette/Palette';
-import { Rail } from './rail/Rail';
+import { Rail, RailStrip } from './rail/Rail';
+import { toggleFolded, useFolded } from './data/panels';
 import { SettingsPanel } from './settings/SettingsPanel';
 
 const platform = navigator.platform.toLowerCase();
@@ -71,6 +81,10 @@ export function App() {
     () => projectsOf({ threads, warps, repoUrls }, chief),
     [threads, warps, repoUrls, chief],
   );
+  const crew = useMemo(
+    () => crewOf({ threads, warps, repoUrls }, chief),
+    [threads, warps, repoUrls, chief],
+  );
   const needs = useMemo(() => needsOf({ needsHuman }), [needsHuman]);
   useShowChiefMood(chief, needs);
   const closed = useMemo(
@@ -87,6 +101,7 @@ export function App() {
 
   const { route, settings } = usePlace();
   const [palette, setPalette] = useState(false);
+  const railFolded = useFolded('rail');
   const fail = useCallback((error: unknown) => reportUnscoped(error), []);
   const maximized = useWindowMaximized(customHeader, fail);
 
@@ -140,6 +155,9 @@ export function App() {
       } else if (key === 'n' && !event.shiftKey) {
         event.preventDefault();
         newThread();
+      } else if (event.code === 'KeyB' && !event.shiftKey) {
+        event.preventDefault();
+        toggleFolded('rail');
       } else if (event.key === '[') {
         event.preventDefault();
         goBack();
@@ -184,6 +202,7 @@ export function App() {
         id={route.id}
         tab={route.tab ?? 'conversation'}
         projects={projects}
+        chiefs={crew.flatMap(threadsIn).some((thread) => thread.id === route.id)}
         needs={needs}
       />
     );
@@ -207,8 +226,17 @@ export function App() {
             <DecisionLink value={decisionLink}>
               <AppliedThemeMode fail={fail} />
               <div className="rp">
-                <div className={`app${customHeader ? ' has-wc' : ''}`}>
-                  <Rail projects={projects} needs={needs} closed={closed} />
+                <div
+                  className={`app${customHeader ? ' has-wc' : ''}${railFolded ? ' is-folded' : ''}`}
+                >
+                  {railFolded && <RailStrip projects={projects} needs={needs} />}
+                  <Rail
+                    projects={projects}
+                    crew={crew}
+                    needs={needs}
+                    closed={closed}
+                    away={railFolded}
+                  />
                   <main className="panel" key={settings ? 'settings' : routeKey(route)}>
                     {main}
                   </main>
@@ -216,6 +244,7 @@ export function App() {
                 {palette && (
                   <Palette
                     projects={projects}
+                    crew={crew}
                     chief={chief}
                     closed={closed}
                     onNewThread={newThread}

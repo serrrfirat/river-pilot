@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { briefArchived } from '../../briefState';
 import { useBriefSummaries } from '../../planStore';
 import { reportUnscoped } from '../../report';
+import type { ThreadBranch } from '../../threadTree';
 import type { Thread } from '../../types';
 import { send, startThread } from '../data/actions';
-import { leadOf, projectThreads, titleOf, type Project } from '../data/model';
+import { leadOf, projectThreads, threadsIn, titleOf, type Project } from '../data/model';
+import { isFolded, setFolded } from '../data/panels';
 import { go, openSettings, type SettingsPage } from '../data/route';
 import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
@@ -25,12 +27,15 @@ interface Entry {
  */
 export function Palette({
   projects,
+  crew,
   chief,
   closed,
   onNewThread,
   onClose,
 }: {
   projects: readonly Project[];
+  /** The Chief's own threads, which no project holds. */
+  crew: readonly ThreadBranch[];
   chief: Thread | undefined;
   closed: readonly Thread[];
   onNewThread(): void;
@@ -89,6 +94,14 @@ export function Palette({
         });
       }
     }
+    for (const thread of crew.flatMap(threadsIn))
+      places.push({
+        group: 'Go to',
+        title: titleOf(thread),
+        icon: 'message',
+        side: 'Chief of Staff',
+        run: () => go({ page: 'thread', id: thread.id }),
+      });
     for (const thread of closed.slice(0, 40))
       places.push({
         group: 'Go to',
@@ -135,7 +148,22 @@ export function Palette({
         title: 'Search every thread',
         icon: 'search',
         side: '⌘⇧F',
-        run: () => document.querySelector<HTMLInputElement>('.rp .rsearch input')?.focus(),
+        run: () => {
+          const find = () =>
+            document.querySelector<HTMLInputElement>('.rp .rsearch input')?.focus();
+          // A folded sidebar comes back to search in.
+          if (isFolded('rail')) {
+            setFolded('rail', false);
+            requestAnimationFrame(find);
+          } else find();
+        },
+      },
+      {
+        group: 'Do',
+        title: isFolded('rail') ? 'Show the sidebar' : 'Hide the sidebar',
+        icon: 'panelLeft',
+        side: '⌘B',
+        run: () => setFolded('rail', !isFolded('rail')),
       },
       {
         group: 'Do',
@@ -152,7 +180,7 @@ export function Palette({
       run: () => openSettings(page as SettingsPage),
     }));
     return [...places, ...actions, ...settings];
-  }, [projects, closed, artifacts, onNewThread]);
+  }, [projects, crew, closed, artifacts, onNewThread]);
 
   const text = query.trim();
   const shown = useMemo(() => {

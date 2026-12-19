@@ -3,7 +3,14 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { workflow } from '../src/api';
-import { ImportHost, openImport } from '../src/next/pages/ImportSheet';
+import { offerWords } from '../src/next/pages/ChiefPage';
+import {
+  declineImportOffer,
+  ImportHost,
+  openImport,
+  resetImportOfferForTest,
+  useImportOffer,
+} from '../src/next/pages/ImportSheet';
 import type { ImportCandidate } from '../src/types';
 
 vi.mock('../src/api', () => ({ act: vi.fn(), backend: vi.fn(), workflow: vi.fn() }));
@@ -83,6 +90,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  resetImportOfferForTest();
+  localStorage.clear();
 });
 
 it('lists sessions by project, nested under the one they came from, with the new ones chosen', async () => {
@@ -183,4 +192,49 @@ it('says there is nothing to bring over, and offers to look again when the list 
   await click('Try again');
   await act(async () => {});
   expect(button('Bring over 4 sessions')).toBeDefined();
+});
+
+it('asks the first time to bring over what is not here yet, until brought or declined', async () => {
+  function Offer() {
+    const offer = useImportOffer();
+    return (
+      <p className="offer">{offer === undefined ? 'asking' : offer ? offerWords(offer) : 'none'}</p>
+    );
+  }
+  const text = () => document.querySelector('.offer')?.textContent;
+  await act(async () => root.render(<Offer />));
+  await act(async () => {});
+  // The one already brought over, and the one from no project, count as they are.
+  expect(text()).toBe('I found 4 Claude Code and Codex sessions on this computer, in 2 projects.');
+  const asked = () =>
+    vi.mocked(workflow).mock.calls.filter(([, operation]) => operation === 'import_candidates')
+      .length;
+  expect(asked()).toBe(1);
+  // Bringing them over asks again once the sheet closes.
+  listing = async () => sessions.map((each) => ({ ...each, imported: true }));
+  await act(async () =>
+    root.render(
+      <>
+        <Offer />
+        <ImportHost projects={[]} />
+      </>,
+    ),
+  );
+  await act(async () => openImport());
+  await act(async () => {});
+  await click('Cancel');
+  await act(async () => {});
+  expect(text()).toBe('none');
+  // Not now keeps it away, without asking.
+  listing = async () => sessions;
+  resetImportOfferForTest();
+  await act(async () => {});
+  expect(text()).toMatch(/^I found 4/);
+  await act(async () => declineImportOffer());
+  expect(text()).toBe('none');
+  expect(localStorage.getItem('river-pilot-next-import-offer')).toBe('declined');
+  const before = asked();
+  resetImportOfferForTest();
+  await act(async () => {});
+  expect(asked()).toBe(before);
 });

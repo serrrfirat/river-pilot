@@ -449,3 +449,41 @@
 .rp .mdl-head .sq-btn:hover {
   background: var(--wash);
 }
+
+/* The Chief's first screen asks to bring the sessions it found over */
+.rp .hello .hello-import {
+  width: 100%;
+  margin-top: 6px;
+  text-align: left;
+}
+.rp .hello-import .bx {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.rp .hello-import .hi-i {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  color: var(--brand);
+}
+.rp .hello-import b {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+}
+.rp .hello .hello-import p {
+  margin: 3px 0 10px;
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .hello-import .acts {
+  display: flex;
+  gap: 6px;
+  margin: 0;
+}

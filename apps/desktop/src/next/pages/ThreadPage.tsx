@@ -55,11 +55,14 @@ export function ThreadPage({
   id,
   tab,
   projects,
+  chiefs = false,
   needs,
 }: {
   id: string;
   tab: ThreadTab;
   projects: readonly Project[];
+  /** One of the Chief's own threads, which sit under it rather than in a project. */
+  chiefs?: boolean;
   needs: readonly HumanNeed[];
 }) {
   const thread = useApp((state) => state.threads.find((each) => each.id === id));
@@ -90,6 +93,14 @@ export function ThreadPage({
                     onClick={() => go({ page: 'project', key: project.key })}
                   >
                     {project.name}
+                  </button>
+                  <span>/</span>
+                </>
+              )}
+              {!project && chiefs && (
+                <>
+                  <button className="link" type="button" onClick={() => go({ page: 'chief' })}>
+                    Chief of Staff
                   </button>
                   <span>/</span>
                 </>

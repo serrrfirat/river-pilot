@@ -16,7 +16,7 @@ import { ChiefAvatar } from '../ui/brand';
 import { Head, StatePill, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { DailyPage, useDailyUnread } from './DailyPage';
-import { openImport } from './ImportSheet';
+import { declineImportOffer, openImport, useImportOffer, type ImportOffer } from './ImportSheet';
 import { MemoryPage, useMemoryWaiting } from './MemoryPage';
 import { modelLabel } from '../ui/models';
 
@@ -199,13 +199,53 @@ function Hello({ hasModel }: { hasModel: boolean }) {
           Start a thread yourself
         </button>
       </div>
-      <p className="hello-also">
-        <Icon name="history" size={15} />
-        Worked in Claude Code or Codex on this computer?{' '}
-        <button className="link" type="button" onClick={openImport}>
-          Bring those sessions over
-        </button>
-      </p>
+      <ImportAsk />
     </div>
   );
+}
+
+/**
+ * The first time, the Chief asks to bring over the Claude Code and Codex sessions it found here,
+ * with how many there are; after "Not now", a quiet line keeps the way.
+ */
+function ImportAsk() {
+  const found = useImportOffer();
+  if (found)
+    return (
+      <section className="box hello-import" aria-label="Bring your sessions over">
+        <div className="bx">
+          <span className="hi-i" aria-hidden="true">
+            <Icon name="history" size={17} />
+          </span>
+          <div>
+            <b>Bring your sessions over?</b>
+            <p>{offerWords(found)} Each comes over as a thread, with its whole history.</p>
+            <div className="acts">
+              <button className="btn sm ring" type="button" onClick={openImport}>
+                Choose sessions…
+              </button>
+              <button className="btn sm ghost" type="button" onClick={declineImportOffer}>
+                Not now
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    );
+  return (
+    <p className="hello-also">
+      <Icon name="history" size={15} />
+      Worked in Claude Code or Codex on this computer?{' '}
+      <button className="link" type="button" onClick={openImport}>
+        Bring those sessions over
+      </button>
+    </p>
+  );
+}
+
+/** "I found 48 Claude Code and Codex sessions on this computer, in 6 projects." */
+export function offerWords({ sessions, tools, projects }: ImportOffer): string {
+  const from = tools.length ? `${tools.join(' and ')} ` : '';
+  const where = projects > 1 ? `, in ${projects} projects` : '';
+  return `I found ${sessions} ${from}${sessions === 1 ? 'session' : 'sessions'} on this computer${where}.`;
 }

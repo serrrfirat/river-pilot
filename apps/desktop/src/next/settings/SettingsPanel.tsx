@@ -536,6 +536,8 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['Search every thread', '⌘⇧F'],
   ['Chief of Staff, Needs you', '⌘1 ⌘2'],
   ['Back and forward', '⌘[ ⌘]'],
+  ['Hide or show the sidebar', '⌘B'],
+  ['Fold the artifact away, or back', '⌘⌥B'],
   ['Settings', '⌘,'],
   ['Send', '↵'],
   ['Send after this turn', 'Tab'],
