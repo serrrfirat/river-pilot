@@ -62,6 +62,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
       'Add a provider',
       'openai anthropic openrouter google ollama lm studio claude code chatgpt custom url key',
     ],
+    [
+      'models',
+      'Claude account',
+      'claudeShare',
+      'Share on claude.ai',
+      'claude sign in anthropic publish artifacts subscription',
+    ],
     ['models', 'New threads', 'model', 'Model for new threads', 'default model'],
     ['models', 'New threads', 'effort', 'Effort', 'reasoning thinking'],
     ['models', 'New threads', 'reviewer', 'Reviews', 'reviewer model'],
@@ -88,13 +95,6 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['agents', 'Memory', 'memAuto', 'Let Memory decide', 'autonomous'],
     ['agents', 'Artifacts', 'rich', 'Pages, not plain text', 'html briefs artifacts'],
     ['agents', 'Artifacts', 'replies', 'Pages can reply to their thread', 'page replies buttons'],
-    [
-      'agents',
-      'Artifacts',
-      'claudeShare',
-      'Share on claude.ai',
-      'claude sign in anthropic publish artifacts subscription',
-    ],
     ['computers', 'Other computers', 'hosts', 'Other computers', 'ssh iroh host remote link'],
     [
       'computers',

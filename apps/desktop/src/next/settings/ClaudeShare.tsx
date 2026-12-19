@@ -5,10 +5,11 @@ import { reportUnscoped } from '../../report';
 import { setConfig } from '../data/actions';
 import { useApp } from '../data/store';
 import { Icon } from '../ui/icons';
-import { Row, Switch } from './parts';
+import { Group, Row, Switch } from './parts';
 
 /**
- * Agents › Artifacts › Share on claude.ai: Claude Code's own sign-in on this computer, only for
+ * Models › Claude account › Share on claude.ai, beside the providers, where a Claude sign-in is
+ * looked for: Claude Code's own sign-in on this computer, only for
  * artifacts. Signed in, each artifact an agent makes is also published to claude.ai, private
  * until shared; threads keep their own models. River Pilot never reads the sign-in.
  */
@@ -39,7 +40,7 @@ export function ClaudeShare() {
     if (await perform('code', code.trim())) setCode('');
   };
   return (
-    <>
+    <Group title="Claude account">
       <Row
         id="claudeShare"
         title="Share on claude.ai"
@@ -152,6 +153,6 @@ export function ClaudeShare() {
           </button>
         </div>
       )}
-    </>
+    </Group>
   );
 }

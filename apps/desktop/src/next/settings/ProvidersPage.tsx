@@ -35,8 +35,23 @@ import { appStore, useApp } from '../data/store';
 import { Icon } from '../ui/icons';
 import { Group, Select, SettingsContext } from './parts';
 
-/** Presets "Add another" shows before "More providers". */
-const FEATURED = 4;
+/**
+ * Presets "Add another" shows before "More providers", by id: the ones most people start with,
+ * NEAR AI among them. Both lists are in alphabetical order, none put first.
+ */
+const FEATURED: ReadonlySet<string> = new Set([
+  'anthropic',
+  'chatgpt',
+  'claude-code',
+  'nearai',
+  'openai',
+  'openrouter',
+  'river',
+  'river-api',
+]);
+
+const byName = (a: ProviderPreset, b: ProviderPreset) =>
+  a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 /** Models a provider's card names before "N more". */
 const MODELS_SHOWN = 8;
 
@@ -100,8 +115,10 @@ export function Providers() {
   );
   const custom = offered.find((preset) => preset.connect === 'custom');
   const named = offered.filter((preset) => preset !== custom);
-  const featured = named.slice(0, FEATURED);
-  const rest = [...named.slice(FEATURED), ...again];
+  const featured = named.filter((preset) => FEATURED.has(preset.id)).sort(byName);
+  const rest = [...named.filter((preset) => !FEATURED.has(preset.id)), ...again].sort(byName);
+  // A development build made without ChatGPT's sign-in says how to build it in.
+  const chatgptLeftOut = import.meta.env.DEV && chatgptOffered === false;
 
   /** Adds `added` after the providers there are, opened and lit; true once saved. */
   const keep = async (added: ProviderConfig[], key: string) => {
@@ -157,6 +174,26 @@ export function Providers() {
     if (!(await keep(added, preset.id))) return;
     if (added[0]) setUnfinished((current) => new Set(current).add(added[0].id));
   };
+
+  const addRow = (preset: ProviderPreset) => (
+    <AddRow
+      key={`${preset.id}${taken.has(preset.id) ? ':again' : ''}`}
+      preset={preset}
+      again={taken.has(preset.id)}
+      open={adding === preset.id}
+      error={errors[preset.id]}
+      canCheck={canCheck}
+      onOpen={() => {
+        clear(preset.id);
+        if (preset.connect === 'sign-in') void signInTo(preset);
+        else setAdding(preset.id);
+      }}
+      onClose={() => setAdding(null)}
+      onCheck={check}
+      onKeep={(added) => keep(added, preset.id)}
+      onError={fail(preset.id)}
+    />
+  );
 
   return (
     <>
@@ -250,25 +287,9 @@ export function Providers() {
       )}
       {addable && (
         <Group title={groups.length ? 'Add another' : 'Connect one'}>
-          {[...featured, ...(all ? rest : [])].map((preset) => (
-            <AddRow
-              key={`${preset.id}${taken.has(preset.id) ? ':again' : ''}`}
-              preset={preset}
-              again={taken.has(preset.id)}
-              open={adding === preset.id}
-              error={errors[preset.id]}
-              canCheck={canCheck}
-              onOpen={() => {
-                clear(preset.id);
-                if (preset.connect === 'sign-in') void signInTo(preset);
-                else setAdding(preset.id);
-              }}
-              onClose={() => setAdding(null)}
-              onCheck={check}
-              onKeep={(added) => keep(added, preset.id)}
-              onError={fail(preset.id)}
-            />
-          ))}
+          {featured.map(addRow)}
+          {chatgptLeftOut && <ChatgptNotBuilt />}
+          {all && rest.map(addRow)}
           {!all && rest.length > 0 && (
             <div className="ord srow conn" data-add="more">
               <div className="pa-top">
@@ -304,6 +325,30 @@ export function Providers() {
         </Group>
       )}
     </>
+  );
+}
+
+/**
+ * ChatGPT's sign-in, which Codex uses, in a development build made without it: how to build it
+ * in. Release builds leave the sign-in out without a word (docs/building.md).
+ */
+function ChatgptNotBuilt() {
+  return (
+    <div className="ord srow conn is-off" data-add="chatgpt">
+      <div className="pa-top">
+        <span className="tile" aria-hidden="true">
+          <Icon name="lock" size={15} />
+        </span>
+        <div>
+          <b>ChatGPT</b>
+          <small>
+            Signing in with ChatGPT, as Codex does, isn’t in this build. Add{' '}
+            <span className="mono">RIVER_PILOT_PROVIDER_SIGNIN=openai</span> to{' '}
+            <span className="mono">.env.local</span> at the repository root, then build again.
+          </small>
+        </div>
+      </div>
+    </div>
   );
 }
 

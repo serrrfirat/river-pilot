@@ -372,6 +372,7 @@ function Models() {
   return (
     <>
       <Providers />
+      <ClaudeShare />
       <Group title="New threads">
         <Row
           id="model"
@@ -515,7 +516,6 @@ function Agents() {
             onChange={(pageReplies) => save({ pageReplies })}
           />
         </Row>
-        <ClaudeShare />
       </Group>
     </>
   );

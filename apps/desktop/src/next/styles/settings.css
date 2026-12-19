@@ -196,3 +196,13 @@
   font-family: inherit;
   font-size: 13.5px;
 }
+/* Models: a provider this build can't add, which says how to build it in */
+.rp .srow.is-off .tile {
+  color: var(--mute);
+}
+.rp .srow.is-off b {
+  color: var(--mid);
+}
+.rp .srow.is-off small {
+  display: block;
+}

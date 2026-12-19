@@ -72,12 +72,14 @@ const preset = (
 const presets: ProviderPreset[] = [
   preset('anthropic', 'key'),
   preset('openrouter', 'key', { keyUrl: 'https://openrouter.example/keys' }),
+  preset('nearai', 'key', { name: 'NEAR AI' }),
   preset('example', 'sign-in', {
     signIn: 'example',
     oauth: { name: 'Example', issuer: 'https://auth.example.com', clientId: 'river-pilot' },
     providers: [template('example', { credential: 'session:example' })],
   }),
   preset('custom', 'custom', { providers: [template('custom', { credential: 'none' })] }),
+  preset('google', 'key'),
 ];
 const anthropic = { ...template('anthropic'), preset: 'anthropic' };
 
@@ -153,10 +155,30 @@ afterEach(() => {
 it('shows each provider with how it stands, and offers the rest', async () => {
   await render();
   expect(card('anthropic')?.textContent).toContain('Connected · 1 model');
+  // The ones most people start with, NEAR AI among them, in alphabetical order; the rest wait.
+  const offered = () =>
+    [...container.querySelectorAll('[data-add]')].map((row) => row.getAttribute('data-add'));
+  // A development build without ChatGPT's sign-in says how to build it in.
+  expect(offered()).toEqual(['nearai', 'openrouter', 'chatgpt', 'more', 'custom']);
+  expect(addRow('chatgpt')?.textContent).toContain('RIVER_PILOT_PROVIDER_SIGNIN=openai');
+  expect(addRow('chatgpt')?.querySelector('button')).toBeNull();
+  expect(addRow('anthropic')).toBeNull();
+  expect(addRow('more')?.textContent).toContain('Example and Google, or any OpenAI-style URL');
+  await react(async () => button('Show all')!.click());
+  expect(offered()).toEqual([
+    'nearai',
+    'openrouter',
+    'chatgpt',
+    'anthropic',
+    'example',
+    'google',
+    'custom',
+  ]);
   expect(button('Add key', addRow('openrouter')!)).toBeTruthy();
   expect(button('Sign in', addRow('example')!)).toBeTruthy();
   expect(button('Add', addRow('custom')!)).toBeTruthy();
-  expect(addRow('anthropic')).toBeNull();
+  // One added with a key can take another key.
+  expect(addRow('anthropic')?.textContent).toContain('Anthropic');
 });
 
 it('a refused key stays in its form with why; a good one is saved as the preset’s', async () => {
@@ -185,9 +207,10 @@ it('a refused key stays in its form with why; a good one is saved as the preset�
 
 it('a sign-in is added and begins on one click; Cancel takes it back', async () => {
   await render();
+  await react(async () => button('Show all')!.click());
   await react(async () => button('Sign in', addRow('example')!)!.click());
   await flush();
-  expect(saved[0]).toEqual({ signIns: { example: presets[2].oauth } });
+  expect(saved[0]).toEqual({ signIns: { example: presets[3].oauth } });
   expect(providers().map(({ id }) => id)).toEqual(['anthropic', 'example']);
   expect(native.calls.some(([command]) => command === 'sign_in_begin')).toBe(true);
   await flush();
