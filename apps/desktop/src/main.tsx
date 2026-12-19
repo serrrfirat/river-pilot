@@ -1,4 +1,8 @@
 import { PrepareError, bootstrap } from './bootstrap';
+import { leaveForChosenSurface } from './next/surface';
+
+// This machine chose the new app: its page loads in this one's place.
+if (leaveForChosenSurface('classic')) await new Promise<never>(() => {});
 
 if (import.meta.env.VITE_DESKTOP_TEST === '1') {
   const errors: string[] = [];

@@ -1,0 +1,222 @@
+import { useEffect, useState } from 'react';
+import { act } from '../../api';
+import { Markdown } from '../../Markdown';
+import type { HumanNeed } from '../../NeedsYou';
+import { reportUnscoped } from '../../report';
+import type { Thread } from '../../types';
+import { Composer } from '../conversation/Composer';
+import { Conversation, type Speaker } from '../conversation/Conversation';
+import { timeOf } from '../ui/time';
+import { markRead } from '../data/actions';
+import { leadOf, projectOfThread, titleOf, type Project } from '../data/model';
+import { go, type ThreadTab } from '../data/route';
+import { useApp } from '../data/store';
+import { Head, StatePill, Tabs } from '../ui/Head';
+import { modelLabel } from '../ui/models';
+
+const TABS = [
+  ['conversation', 'Conversation'],
+  ['instructions', 'Instructions'],
+  ['scratchpad', 'Scratchpad'],
+] as const;
+
+/** Where a thread stands, in the words its header's pill uses. */
+export function threadState(
+  thread: Thread,
+  waits: number,
+): { tone: 'live' | 'warn' | 'idle'; text: string } {
+  if (waits) return { tone: 'warn', text: 'Waits on you' };
+  if (thread.sleep) return { tone: 'idle', text: `Asleep until ${timeOf(thread.sleep.until)}` };
+  switch (thread.status) {
+    case 'running':
+      return { tone: 'live', text: 'Working' };
+    case 'waiting':
+      return { tone: 'live', text: 'Waiting on its threads' };
+    case 'delegating':
+      return { tone: 'live', text: 'Delegating' };
+    case 'killed':
+      return { tone: 'idle', text: 'On hold' };
+    case 'failed':
+      return { tone: 'idle', text: 'Stopped' };
+    case 'disconnected':
+      return { tone: 'idle', text: 'Offline' };
+    default:
+      return { tone: 'idle', text: thread.setup?.state === 'preparing' ? 'Starting' : 'Idle' };
+  }
+}
+
+/**
+ * One thread: its conversation, its standing instructions and its own
+ * scratchpad. A captain's conversation reads as messages from the captain.
+ */
+export function ThreadPage({
+  id,
+  tab,
+  projects,
+  needs,
+}: {
+  id: string;
+  tab: ThreadTab;
+  projects: readonly Project[];
+  needs: readonly HumanNeed[];
+}) {
+  const thread = useApp((state) => state.threads.find((each) => each.id === id));
+  const config = useApp((state) => state.config);
+  const unread = thread?.unread;
+  useEffect(() => {
+    if (unread) void markRead(id);
+  }, [id, unread]);
+  if (!thread) return null;
+  const project = projectOfThread(projects, id);
+  const lead = project && leadOf(project);
+  const speaker: Speaker = lead?.thread.id === id && lead.workers ? 'captain' : 'worker';
+  const waits = needs.filter((need) => need.threadId === id && !need.dismissed).length;
+  const state = threadState(thread, waits);
+  const model = modelLabel(thread.model || config.defaultModel, config);
+  const title = speaker === 'captain' ? `Captain of ${project?.name}` : titleOf(thread);
+  return (
+    <div className="tv">
+      <div className="tv-main">
+        <Head
+          title={
+            <>
+              {project && (
+                <>
+                  <button
+                    className="link"
+                    type="button"
+                    onClick={() => go({ page: 'project', key: project.key })}
+                  >
+                    {project.name}
+                  </button>
+                  <span>/</span>
+                </>
+              )}
+              {title}
+            </>
+          }
+          meta={
+            <>
+              {speaker === 'captain' && <span>{titleOf(thread)}</span>}
+              {speaker === 'captain' && <span>·</span>}
+              <span>{model.name}</span>
+              {model.provider && <span>· {model.provider}</span>}
+            </>
+          }
+          tabs={
+            <Tabs
+              label="Thread"
+              tabs={TABS}
+              value={tab}
+              onChange={(next) => go({ page: 'thread', id, tab: next }, { replace: true })}
+            />
+          }
+          side={<StatePill {...state} />}
+        />
+        {tab === 'conversation' ? (
+          <>
+            <Conversation thread={thread} speaker={speaker} />
+            <Composer
+              thread={thread}
+              placeholder={
+                speaker === 'captain'
+                  ? 'Message the captain'
+                  : thread.parent
+                    ? 'Reply to the worker'
+                    : 'Reply'
+              }
+            />
+          </>
+        ) : (
+          <ThreadDocument thread={thread} kind={tab} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Instructions are the user's standing requests; the scratchpad is the thread's own notes. */
+function ThreadDocument({ thread, kind }: { thread: Thread; kind: 'instructions' | 'scratchpad' }) {
+  const instructions = kind === 'instructions';
+  const saved = (instructions ? thread.instructions : thread.scratchpad) ?? '';
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(saved);
+  const edit = () => {
+    if (editing) return;
+    setText(saved);
+    setEditing(true);
+  };
+  const save = () => {
+    if (!editing) return;
+    setEditing(false);
+    if (text === saved) return;
+    const action = instructions
+      ? act({ action: 'set_instructions', id: thread.id, instructions: text })
+      : act({
+          action: 'set_scratchpad',
+          id: thread.id,
+          text,
+          revision: thread.scratchpadRevision ?? 0,
+        });
+    action.catch(reportUnscoped);
+  };
+  return (
+    <div className="th-body">
+      <div className="th-col page-col">
+        <div className="doc-head">
+          <div>
+            <b>{instructions ? 'Thread instructions' : 'Scratchpad'}</b>
+            <small>
+              {instructions
+                ? 'Your standing requests for this thread. Kept through restarts and compaction, and applied from its next step.'
+                : 'The thread’s own working state: what’s open, what it waits on, what it decided. It writes this, and you can edit it.'}
+            </small>
+          </div>
+          <div className="seg" role="group" aria-label="View">
+            <button
+              className={editing ? '' : 'is-on'}
+              type="button"
+              aria-pressed={!editing}
+              onClick={save}
+            >
+              Preview
+            </button>
+            <button
+              className={editing ? 'is-on' : ''}
+              type="button"
+              aria-pressed={editing}
+              onClick={edit}
+            >
+              Edit
+            </button>
+          </div>
+        </div>
+        {editing ? (
+          <textarea
+            className="doc-edit"
+            value={text}
+            autoFocus
+            aria-label={instructions ? 'Thread instructions' : 'Scratchpad'}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+                event.preventDefault();
+                save();
+              }
+            }}
+          />
+        ) : saved.trim() ? (
+          <article className="doc sheet-doc md-body">
+            <Markdown text={saved} cwd={thread.cwd} />
+          </article>
+        ) : (
+          <p className="ev-text">
+            {instructions
+              ? 'No instructions yet. Edit to add what this thread should always do.'
+              : 'The thread has written nothing here yet.'}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

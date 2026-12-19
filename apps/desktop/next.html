@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en" data-surface="next">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>River Pilot</title>
+    <style>
+      @layer startup {
+        :root {
+          color-scheme: light dark;
+          background: #262626;
+          color: #a1a1a1;
+        }
+        body {
+          margin: 0;
+        }
+        .startup-shell {
+          position: relative;
+          display: grid;
+          place-content: center;
+          justify-items: center;
+          gap: 6px;
+          min-height: 100vh;
+          padding: 32px;
+          box-sizing: border-box;
+          font:
+            500 14px system-ui,
+            -apple-system,
+            BlinkMacSystemFont,
+            'Segoe UI',
+            sans-serif;
+          text-align: center;
+        }
+        .startup-shell strong {
+          color: #fff;
+          font-size: 20px;
+          font-weight: 600;
+          letter-spacing: -0.02em;
+        }
+        .startup-close {
+          position: fixed;
+          top: 6px;
+          right: 6px;
+          width: 34px;
+          height: 28px;
+          border: 0;
+          border-radius: 6px;
+          background: transparent;
+          color: inherit;
+          font-size: 18px;
+          line-height: 1;
+          cursor: default;
+        }
+        .startup-close:hover {
+          background: #e5484d;
+          color: #fff;
+        }
+        .startup-actions {
+          display: flex;
+          gap: 8px;
+          margin-top: 12px;
+        }
+        .startup-actions button {
+          height: 32px;
+          padding: 0 14px;
+          border: 0;
+          border-radius: 8px;
+          background: rgb(255 255 255 / 0.09);
+          color: #fff;
+          font: inherit;
+          cursor: pointer;
+        }
+        #startup-message {
+          max-width: 640px;
+          margin: 0;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        #startup-message.startup-migration {
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 8px;
+        }
+        #startup-message progress {
+          width: 320px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root">
+      <div class="startup-shell" data-tauri-drag-region="deep">
+        <strong>River Pilot</strong>
+        <p id="startup-message" role="status">Opening your projects…</p>
+      </div>
+    </div>
+    <script type="module" src="/src/next/main.tsx"></script>
+  </body>
+</html>

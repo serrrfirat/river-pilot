@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import {
+  chiefOf,
+  leadOf,
+  projectOfThread,
+  projectsOf,
+  projectThreads,
+  workspaceOf,
+} from '../src/next/data/model';
+import type { Thread, Warp } from '../src/types';
+
+function thread(id: string, patch: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    title: id,
+    cwd: '/home/dev/Projects/app',
+    model: '',
+    effort: '',
+    window: 0,
+    contextWindow: null,
+    instructions: '',
+    placement: 'active',
+    hold: '',
+    position: 0,
+    draft: '',
+    document: '',
+    scroll: 0,
+    status: 'idle',
+    unread: false,
+    untitled: false,
+    queuePaused: false,
+    warp: null,
+    ...patch,
+  };
+}
+
+function warp(id: string, name: string, color = 3): Warp {
+  return { id, name, color } as Warp;
+}
+
+const state = (threads: Thread[], warps: Warp[] = [], repoUrls: Record<string, string> = {}) => ({
+  threads,
+  warps,
+  repoUrls,
+});
+
+describe('the new app’s projects', () => {
+  it('finds the Chief of Staff, preferring the open one that persists', () => {
+    const threads = [
+      thread('old', { delegate: true, placement: 'retired' }),
+      thread('backlog', { delegate: true, placement: 'backlog' }),
+      thread('chief', { delegate: true, persistent: { tickSecs: 60 } }),
+      thread('worker'),
+    ];
+    expect(chiefOf(threads)?.id).toBe('chief');
+    expect(chiefOf([thread('worker')])).toBeUndefined();
+  });
+
+  it('lists warps in their order, then folders by name, without the Chief or closed threads', () => {
+    const chief = thread('chief', {
+      delegate: true,
+      persistent: { tickSecs: 60 },
+      cwd: '/home/dev',
+    });
+    const projects = projectsOf(
+      state(
+        [
+          chief,
+          thread('a', { warp: 'w2' }),
+          thread('b', { warp: 'w1' }),
+          thread('c', { cwd: '/home/dev/Projects/zeta' }),
+          thread('d', { cwd: '/home/dev/Projects/alpha' }),
+          thread('gone', { cwd: '/home/dev/Projects/alpha', placement: 'retired' }),
+        ],
+        [warp('w1', 'First'), warp('w2', 'Second'), warp('staff', 'Staff')],
+      ),
+      chief,
+    );
+    expect(projects.map((project) => project.name)).toEqual(['First', 'Second', 'alpha', 'zeta']);
+    expect(projects.flatMap(projectThreads).map((each) => each.id)).not.toContain('gone');
+    expect(projects.flatMap(projectThreads).map((each) => each.id)).not.toContain('chief');
+  });
+
+  it('counts a worktree’s thread in its repository’s project, named after its remote', () => {
+    const projects = projectsOf(
+      state(
+        [
+          thread('main', { cwd: '/home/dev/Projects/app' }),
+          thread('branch', { cwd: '/home/dev/Projects/app/.river-pilot/worktrees/fix-1' }),
+        ],
+        [],
+        { main: 'https://github.com/someone/app.git' },
+      ),
+      undefined,
+    );
+    expect(projects).toHaveLength(1);
+    expect(projects[0].name).toBe('app');
+    expect(projects[0].cwd).toBe('/home/dev/Projects/app');
+    expect(projectThreads(projects[0]).map((each) => each.id)).toEqual(['main', 'branch']);
+    expect(workspaceOf('/home/dev/Projects/app/.river-pilot/worktrees/fix-1')).toBe(
+      '/home/dev/Projects/app',
+    );
+    expect(workspaceOf('/home/dev/Projects/app')).toBe('/home/dev/Projects/app');
+  });
+
+  it('makes the open root running the most threads the lead, and counts its workers', () => {
+    const [project] = projectsOf(
+      state([
+        thread('solo'),
+        thread('captain', { position: 1 }),
+        thread('w1', { parent: 'captain' }),
+        thread('w2', { parent: 'captain' }),
+        thread('w3', { parent: 'w2' }),
+        thread('bigger-in-backlog', { placement: 'backlog' }),
+        thread('p1', { parent: 'bigger-in-backlog', placement: 'backlog' }),
+        thread('p2', { parent: 'bigger-in-backlog', placement: 'backlog' }),
+        thread('p3', { parent: 'bigger-in-backlog', placement: 'backlog' }),
+        thread('p4', { parent: 'bigger-in-backlog', placement: 'backlog' }),
+      ]),
+      undefined,
+    );
+    expect(leadOf(project)).toEqual({
+      thread: expect.objectContaining({ id: 'captain' }),
+      workers: 3,
+    });
+    expect(projectOfThread([project], 'w3')?.key).toBe(project.key);
+    expect(projectOfThread([project], 'nowhere')).toBeUndefined();
+  });
+
+  it('has one worker lead a project with no captain, and no lead once nothing is open', () => {
+    const [one] = projectsOf(state([thread('only')]), undefined);
+    expect(leadOf(one)).toEqual({ thread: expect.objectContaining({ id: 'only' }), workers: 0 });
+    const [waiting] = projectsOf(state([thread('idle', { placement: 'backlog' })]), undefined);
+    expect(leadOf(waiting)).toBeUndefined();
+  });
+});

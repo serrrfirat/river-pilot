@@ -17,6 +17,15 @@ licenses and notices of the crates and packages they bundle in
 THIRD-PARTY-NOTICES.txt, which the apps show in their Settings; `deny.toml`
 lists the licenses Rust dependencies may use.
 
+The new desktop app (apps/desktop/src/next) bundles the Figtree typeface
+(https://github.com/erikdkennedy/figtree), Copyright 2022 The Figtree
+Project Authors, and the Geist Mono typeface
+(https://github.com/vercel/geist-font), Copyright 2024 The Geist Project
+Authors, each licensed under the SIL Open Font License 1.1
+(LICENSES/OFL-1.1.txt). Its icons (apps/desktop/src/next/ui/icons.tsx) are
+drawn from Lucide's (https://lucide.dev), Copyright (c) 2026 Lucide Icons
+and Contributors, licensed under the ISC License (LICENSES/ISC.txt).
+
 The Android app's New message and Threads icons
 (apps/android/app/src/main/res/drawable/ic_new_message.xml and
 ic_threads.xml) are Lucide's `square-pen` and `messages-square`

@@ -1,0 +1,107 @@
+import { useSyncExternalStore } from 'react';
+
+/** Where the new app is: one of its screens, and what is open on it. */
+export type Route =
+  | { page: 'chief'; tab?: ChiefTab }
+  | { page: 'needs'; id?: string }
+  | { page: 'projects' }
+  | { page: 'project'; key: string }
+  | { page: 'thread'; id: string; tab?: ThreadTab };
+
+export type ChiefTab = 'conversation' | 'daily' | 'artifacts' | 'memory';
+export type ThreadTab = 'conversation' | 'instructions' | 'scratchpad';
+export type SettingsPage = 'general' | 'models' | 'agents' | 'computers' | 'look' | 'privacy';
+
+interface Place {
+  route: Route;
+  back: Route[];
+  forward: Route[];
+  /** Settings is a panel over the screen, not a screen of its own. */
+  settings: SettingsPage | null;
+}
+
+const KEY = 'river-pilot-next-place';
+
+function readPlace(): Place {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Partial<Place> | null;
+    if (saved?.route && typeof saved.route === 'object' && 'page' in saved.route)
+      return { route: saved.route, back: [], forward: [], settings: null };
+  } catch {
+    // A place that does not read starts at the Chief.
+  }
+  return { route: { page: 'chief' }, back: [], forward: [], settings: null };
+}
+
+let place: Place = readPlace();
+const listeners = new Set<() => void>();
+
+function update(next: Place) {
+  place = next;
+  try {
+    sessionStorage.setItem(KEY, JSON.stringify({ route: next.route }));
+  } catch {
+    // Storage full or gone: the place is still right for this session.
+  }
+  listeners.forEach((listener) => listener());
+}
+
+const same = (a: Route, b: Route) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Opens `route`; Back returns to where the user was. */
+export function go(route: Route, { replace = false } = {}) {
+  if (same(route, place.route) && !place.settings) return;
+  update({
+    route,
+    back: replace ? place.back : [...place.back.slice(-49), place.route],
+    forward: [],
+    settings: null,
+  });
+}
+
+export function goBack() {
+  const previous = place.back.at(-1);
+  if (!previous) return;
+  update({
+    route: previous,
+    back: place.back.slice(0, -1),
+    forward: [place.route, ...place.forward],
+    settings: place.settings,
+  });
+}
+
+export function goForward() {
+  const next = place.forward[0];
+  if (!next) return;
+  update({
+    route: next,
+    back: [...place.back, place.route],
+    forward: place.forward.slice(1),
+    settings: place.settings,
+  });
+}
+
+export function openSettings(page: SettingsPage = 'general') {
+  update({ ...place, settings: page });
+}
+
+export function closeSettings() {
+  if (place.settings) update({ ...place, settings: null });
+}
+
+export const currentPlace = () => place;
+
+export function usePlace(): Place {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    () => place,
+  );
+}
+
+/** For the lab and tests: start somewhere. */
+export function resetPlace(route: Route = { page: 'chief' }, settings: SettingsPage | null = null) {
+  update({ route, back: [], forward: [], settings });
+}

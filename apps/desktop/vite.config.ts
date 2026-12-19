@@ -13,6 +13,15 @@ export default defineConfig({
   plugins: [react()],
   clearScreen: false,
   server: { port: 1420, strictPort: true },
+  // The classic app and the new one (`src/next`), each its own page on the same host.
+  build: {
+    rolldownOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        next: fileURLToPath(new URL('./next.html', import.meta.url)),
+      },
+    },
+  },
   envPrefix: ['VITE_'],
   resolve: {
     // Extensions outside the package share the desktop's React and native APIs.

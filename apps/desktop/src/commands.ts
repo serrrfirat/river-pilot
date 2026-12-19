@@ -1,6 +1,8 @@
 import { choosePalette, palettes } from './colorTheme';
 import { isLocal } from './hosts';
 import { KEY_ACTIONS, label, runAction } from './keys';
+import { openSurface } from './next/surface';
+import { reportUnscoped } from './report';
 import type { Config, KeyAction, Thread } from './types';
 
 export type CommandGroup =
@@ -216,6 +218,15 @@ export function buildCommands(context: CommandContext): Command[] {
       run: context.shareArtifact,
     });
   }
+  // The new app runs on the same threads; its Settings has the way back.
+  actions.push({
+    id: 'surface:next',
+    title: 'Open the new River Pilot',
+    group: 'App',
+    shortcut: '',
+    enabled: true,
+    run: () => void openSurface('next').catch(reportUnscoped),
+  });
   return [...actions, ...themes, ...modes, ...debugCommands];
 }
 

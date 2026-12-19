@@ -1,0 +1,568 @@
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import type { HumanNeed } from '../../NeedsYou';
+import type { ThreadBranch } from '../../threadTree';
+import type { Thread } from '../../types';
+import { closeThread, createThread, reopen, undoClose, type Closing } from '../data/actions';
+import {
+  isWorking,
+  leadOf,
+  needsByThread,
+  shapeOf,
+  threadsIn,
+  titleOf,
+  type Project,
+} from '../data/model';
+import { go, openSettings, usePlace } from '../data/route';
+import { useApp } from '../data/store';
+import { RiverChip, ChiefAvatar } from '../ui/brand';
+import { Icon } from '../ui/icons';
+import { Shape } from '../ui/Shape';
+import { modelLabel } from '../ui/models';
+import { reportUnscoped } from '../../report';
+
+/** Each project's pale hue, by its warp's colour slot, as RGB for `rgb(var(--tg) / a)`. */
+export const HUES = [
+  '103 176 249',
+  '94 195 134',
+  '227 152 73',
+  '190 149 236',
+  '242 135 136',
+  '0 195 203',
+  '232 135 182',
+  '176 178 70',
+  '184 151 240',
+  '155 161 251',
+  '212 141 216',
+  '232 135 182',
+  '242 137 126',
+  '240 134 152',
+];
+
+const FOLD_KEY = 'river-pilot-next-folded';
+
+function readFolded(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(FOLD_KEY) ?? '[]');
+    return new Set(Array.isArray(saved) ? saved.filter((key) => typeof key === 'string') : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/**
+ * The sidebar, kept from the classic app: a card per project in its pale
+ * hue, threads nested under the thread that started them, one shape per
+ * state, a needs-you count per row, a card folds and keeps its counts, and
+ * any thread closes from its row. Close asks in place only when it would
+ * stop work or take a card out of Needs you; Undo follows for five minutes,
+ * and Closed keeps the rest with Reopen.
+ */
+export const Rail = memo(function Rail({
+  projects,
+  chief,
+  needs,
+  closed,
+}: {
+  projects: readonly Project[];
+  chief: Thread | undefined;
+  needs: readonly HumanNeed[];
+  closed: readonly Thread[];
+}) {
+  const { route, settings } = usePlace();
+  const alerts = useApp((state) => state.alerts);
+  const config = useApp((state) => state.config);
+  const [search, setSearch] = useState('');
+  const [folded, setFolded] = useState(readFolded);
+  const [asking, setAsking] = useState<string | null>(null);
+  const [undo, setUndo] = useState<(Closing & { title: string }) | null>(null);
+  const [closedOpen, setClosedOpen] = useState(false);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const counts = useMemo(() => needsByThread(needs), [needs]);
+  const current = route.page === 'thread' ? route.id : undefined;
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'f') {
+        event.preventDefault();
+        searchBox.current?.focus();
+        searchBox.current?.select();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Undo stays while the host keeps the way back, five minutes.
+  useEffect(() => {
+    if (!undo) return;
+    const timer = setTimeout(() => setUndo(null), 5 * 60_000);
+    return () => clearTimeout(timer);
+  }, [undo]);
+
+  const toggleFold = (key: string) =>
+    setFolded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      localStorage.setItem(FOLD_KEY, JSON.stringify([...next]));
+      return next;
+    });
+
+  const close = (branch: ThreadBranch) => {
+    setAsking(null);
+    const { thread } = branch;
+    // The thread on screen gives way to its project.
+    const family = new Set(threadsIn(branch).map((each) => each.id));
+    if (current && family.has(current)) {
+      const project = projects.find((each) => each.roots.some((root) => root === branch));
+      if (project) go({ page: 'project', key: project.key }, { replace: true });
+    }
+    closeThread(thread).then(
+      (closing) => setUndo({ ...closing, title: titleOf(thread) }),
+      reportUnscoped,
+    );
+  };
+
+  const askOrClose = (branch: ThreadBranch) => {
+    if (closeCost(branch, counts).text) setAsking(branch.thread.id);
+    else close(branch);
+  };
+
+  const newThread = (project?: Project) => {
+    const lead = project && leadOf(project);
+    const { id, created } = createThread({
+      warp: project?.warp?.id ?? null,
+      projectOf: lead?.thread.id,
+      cwd: project?.cwd || undefined,
+    });
+    created.catch(() => {});
+    go({ page: 'thread', id });
+  };
+
+  const query = search.trim().toLowerCase();
+  const found = useMemo(() => {
+    if (!query) return [];
+    const open: { thread: Thread; project: Project | undefined }[] = projects.flatMap((project) =>
+      project.roots.flatMap(threadsIn).map((thread) => ({ thread, project })),
+    );
+    return open
+      .concat(closed.map((thread) => ({ thread, project: undefined })))
+      .filter(({ thread }) => titleOf(thread).toLowerCase().includes(query))
+      .slice(0, 40);
+  }, [projects, closed, query]);
+
+  const working = projects.reduce(
+    (total, project) => total + project.roots.flatMap(threadsIn).filter(isWorking).length,
+    0,
+  );
+
+  return (
+    <aside className="rail" aria-label="River Pilot">
+      <div className="rail-drag" data-tauri-drag-region />
+      <div className="logo">
+        <RiverChip />
+        <button
+          className="rail-new"
+          type="button"
+          aria-label="New thread"
+          title="New thread"
+          onClick={() => newThread(projectOfRoute(route, projects))}
+        >
+          <Icon name="plus" size={16} stroke={2} />
+        </button>
+      </div>
+      <label className={`rsearch${search ? ' is-on' : ''}`}>
+        <Icon name="search" size={15} />
+        <input
+          ref={searchBox}
+          value={search}
+          placeholder="Search threads"
+          aria-label="Search every thread"
+          onChange={(event) => setSearch(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setSearch('');
+              event.currentTarget.blur();
+            }
+          }}
+        />
+        {search ? (
+          <button
+            className="rs-x"
+            type="button"
+            aria-label="Clear the search"
+            onClick={() => setSearch('')}
+          >
+            <Icon name="x" size={13} stroke={2.2} />
+          </button>
+        ) : (
+          <kbd>⌘⇧F</kbd>
+        )}
+      </label>
+      <button
+        className={`navi${!settings && route.page === 'chief' ? ' is-on' : ''}`}
+        type="button"
+        onClick={() => go({ page: 'chief' })}
+        aria-current={!settings && route.page === 'chief' ? 'page' : undefined}
+      >
+        <ChiefAvatar size={22} />
+        <span>Chief of Staff</span>
+        {chief && isWorking(chief) ? <span className="live" aria-label="Working" /> : null}
+      </button>
+      <button
+        className={`navi${!settings && route.page === 'needs' ? ' is-on' : ''}`}
+        type="button"
+        onClick={() => go({ page: 'needs' })}
+        aria-current={!settings && route.page === 'needs' ? 'page' : undefined}
+      >
+        <Icon name="inbox" size={18} />
+        <span>Needs you</span>
+        {needs.length ? <b className="count">{needs.length}</b> : <small>0</small>}
+      </button>
+      <button
+        className={`navi${!settings && route.page === 'projects' ? ' is-on' : ''}`}
+        type="button"
+        onClick={() => go({ page: 'projects' })}
+        aria-current={!settings && route.page === 'projects' ? 'page' : undefined}
+      >
+        <Icon name="grid" size={18} />
+        <span>Projects</span>
+        <small title={working ? `${working} working` : undefined}>{projects.length}</small>
+      </button>
+      {query ? (
+        <div className="rail-tree" role="list" aria-label="Threads found">
+          {found.length ? (
+            found.map(({ thread, project }) => (
+              <button
+                key={thread.id}
+                className={`rs-row${thread.id === current ? ' is-on' : ''}`}
+                type="button"
+                role="listitem"
+                onClick={() => {
+                  if (thread.placement === 'retired') void reopen(thread.id);
+                  go({ page: 'thread', id: thread.id });
+                }}
+              >
+                <Shape {...shapeOf(thread, alerts[thread.id] ?? 0)} />
+                <span className="rs-t">{titleOf(thread)}</span>
+                <small>{project ? project.name : 'Closed'}</small>
+              </button>
+            ))
+          ) : (
+            <p className="rail-empty">No thread is called that.</p>
+          )}
+        </div>
+      ) : (
+        <nav className="rail-tree" aria-label="Threads">
+          {projects.map((project) => (
+            <ProjectCard
+              key={project.key}
+              project={project}
+              folded={folded.has(project.key)}
+              current={current}
+              open={!settings && route.page === 'project' && route.key === project.key}
+              counts={counts}
+              alerts={alerts}
+              asking={asking}
+              onFold={() => toggleFold(project.key)}
+              onAsk={askOrClose}
+              onClose={close}
+              onKeep={() => setAsking(null)}
+              onNew={() => newThread(project)}
+            />
+          ))}
+          {!projects.length && <p className="rail-empty">No projects yet</p>}
+          {closed.length > 0 && (
+            <div className="tg-cl">
+              <button
+                className="tg-clh"
+                type="button"
+                aria-expanded={closedOpen}
+                onClick={() => setClosedOpen((open) => !open)}
+              >
+                <Icon name="down" size={13} stroke={2.2} />
+                <span>Closed</span>
+                <small>{closed.length}</small>
+              </button>
+              {closedOpen && (
+                <div className="cl-rows">
+                  {closed.slice(0, 60).map((thread) => (
+                    <div className="cl" key={thread.id}>
+                      <span className="cl-t">
+                        <span>{titleOf(thread)}</span>
+                        <small>{closedWhen(thread)}</small>
+                      </span>
+                      <button
+                        className="cl-r"
+                        type="button"
+                        aria-label={`Reopen ${titleOf(thread)}`}
+                        onClick={() => void reopen(thread.id)}
+                      >
+                        Reopen
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </nav>
+      )}
+      {undo && (
+        <div className="rail-undo" role="status">
+          <span>
+            Closed <b>{undo.title}</b>
+          </span>
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              void undoClose(undo);
+              setUndo(null);
+            }}
+          >
+            Undo
+          </button>
+        </div>
+      )}
+      <button
+        className={`rail-foot${settings ? ' is-on' : ''}`}
+        type="button"
+        aria-label="Settings"
+        onClick={() => openSettings('models')}
+      >
+        <Icon name="cpu" size={16} />
+        <span>
+          {config.defaultModel ? (
+            <>
+              <b>{modelLabel(config.defaultModel, config).name}</b>
+              {modelLabel(config.defaultModel, config).provider
+                ? ` · ${modelLabel(config.defaultModel, config).provider}`
+                : ''}
+            </>
+          ) : (
+            'No model yet'
+          )}
+        </span>
+        <Icon name="gear" size={16} />
+      </button>
+    </aside>
+  );
+});
+
+function projectOfRoute(
+  route: ReturnType<typeof usePlace>['route'],
+  projects: readonly Project[],
+): Project | undefined {
+  if (route.page === 'project') return projects.find((project) => project.key === route.key);
+  if (route.page === 'thread')
+    return projects.find((project) =>
+      project.roots.flatMap(threadsIn).some((thread) => thread.id === route.id),
+    );
+  return undefined;
+}
+
+function closedWhen(thread: Thread): string {
+  const at = thread.lastUsedAt ? new Date(thread.lastUsedAt) : undefined;
+  if (!at || Number.isNaN(at.getTime())) return 'Closed';
+  const days = Math.floor((Date.now() - at.getTime()) / 86_400_000);
+  if (days < 1) return 'Today';
+  if (days < 2) return 'Yesterday';
+  if (days < 7) return at.toLocaleDateString(undefined, { weekday: 'long' });
+  return at.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
+/** What closing a thread would cost, in words; nothing means it closes at once. */
+export function closeCost(
+  branch: ThreadBranch,
+  counts: ReadonlyMap<string, number>,
+): { text: string; stops: boolean } {
+  const self = isWorking(branch.thread);
+  const under = branch.children.flatMap(threadsIn);
+  const kids = under.filter(isWorking).length;
+  const needs = [branch.thread, ...under].reduce(
+    (total, thread) => total + (counts.get(thread.id) ?? 0),
+    0,
+  );
+  const out: string[] = [];
+  if (self) out.push('It’s working, and closing stops it.');
+  if (kids) out.push(`Its ${kids} working ${kids === 1 ? 'thread stops' : 'threads stop'} too.`);
+  if (needs === 1) out.push('Its request leaves Needs you.');
+  else if (needs) out.push(`${needs} of its requests leave Needs you.`);
+  return { text: out.join(' '), stops: self || kids > 0 };
+}
+
+interface CardProps {
+  project: Project;
+  folded: boolean;
+  open: boolean;
+  current: string | undefined;
+  counts: ReadonlyMap<string, number>;
+  alerts: Record<string, number>;
+  asking: string | null;
+  onFold(): void;
+  onAsk(branch: ThreadBranch): void;
+  onClose(branch: ThreadBranch): void;
+  onKeep(): void;
+  onNew(): void;
+}
+
+function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps) {
+  const threads = project.roots.flatMap(threadsIn);
+  const live = threads.filter(isWorking).length;
+  const need = threads.reduce((total, thread) => total + (row.counts.get(thread.id) ?? 0), 0);
+  const hasRows = project.roots.length > 0;
+  const isFolded = hasRows && folded;
+  const said = [need && `${need} ${need === 1 ? 'needs' : 'need'} you`, live && `${live} working`]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <section
+      className={`tgp${isFolded ? ' is-folded' : ''}${hasRows ? '' : ' is-empty'}`}
+      aria-label={project.name}
+      style={{ '--tg': HUES[project.hue % HUES.length] } as CSSProperties}
+    >
+      <div className="tg-h">
+        {hasRows ? (
+          <button
+            className="tg-c"
+            type="button"
+            aria-expanded={!isFolded}
+            aria-label={`${isFolded ? 'Expand' : 'Collapse'} ${project.name}`}
+            onClick={onFold}
+          >
+            <Icon name="down" size={13} stroke={2.2} />
+          </button>
+        ) : (
+          <span className="tg-c" aria-hidden="true" />
+        )}
+        <button
+          className={`tg-n${open ? ' is-on' : ''}`}
+          type="button"
+          aria-current={open ? 'page' : undefined}
+          onClick={() => go({ page: 'project', key: project.key })}
+        >
+          {project.name}
+        </button>
+        {said && (
+          <span className="tg-ct" title={said} aria-label={said}>
+            {isFolded && need ? <b className="tr-n">{need}</b> : null}
+            {live ? (
+              <>
+                <Shape shape="arc" tone="text" words="" />
+                <span>{live}</span>
+              </>
+            ) : null}
+          </span>
+        )}
+        <button
+          className="tg-add"
+          type="button"
+          aria-label={`New thread in ${project.name}`}
+          title={`New thread in ${project.name}`}
+          onClick={onNew}
+        >
+          <Icon name="plus" size={14} stroke={2} />
+        </button>
+      </div>
+      {hasRows && !isFolded && (
+        <div className="tg-rows">
+          {project.roots.map((branch) => (
+            <TreeRow key={branch.thread.id} branch={branch} {...row} />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+type RowProps = Pick<
+  CardProps,
+  'current' | 'counts' | 'alerts' | 'asking' | 'onAsk' | 'onClose' | 'onKeep'
+> & { branch: ThreadBranch; parentTitle?: string };
+
+function TreeRow({ branch, parentTitle, ...row }: RowProps) {
+  const { thread, children } = branch;
+  const { current, counts, alerts, asking, onAsk, onClose, onKeep } = row;
+  const shape = shapeOf(thread, alerts[thread.id] ?? 0, parentTitle);
+  const need = counts.get(thread.id) ?? 0;
+  const on = current === thread.id;
+  const title = titleOf(thread);
+  const label = `${title}. ${shape.words}${need ? `. ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}`;
+  const keep = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const isAsking = asking === thread.id;
+  useEffect(() => {
+    if (isAsking) keep.current?.focus();
+  }, [isAsking]);
+  const cost = isAsking ? closeCost(branch, counts) : undefined;
+  return (
+    <div className="tr-f">
+      {cost ? (
+        <div
+          className="tr-ask"
+          role="group"
+          aria-label={`Close ${title}?`}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              onKeep();
+              requestAnimationFrame(() => opener.current?.focus());
+            }
+          }}
+        >
+          <Shape {...shape} />
+          <div>
+            <p>
+              <b>Close {title}?</b> {cost.text}
+            </p>
+            <div className="tr-ask-b">
+              <button className="tr-yes" type="button" onClick={() => onClose(branch)}>
+                {cost.stops ? 'Stop and close' : 'Close'}
+              </button>
+              <button ref={keep} className="tr-no" type="button" onClick={onKeep}>
+                Keep
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className={`tr${on ? ' is-on' : ''}`} data-tid={thread.id}>
+          <button
+            ref={opener}
+            className="tr-b"
+            type="button"
+            aria-label={label}
+            title={shape.words}
+            aria-current={on ? 'page' : undefined}
+            onClick={() => go({ page: 'thread', id: thread.id })}
+          >
+            <Shape {...shape} />
+            <span className="tr-t">{title}</span>
+            {need ? (
+              <b className="tr-n" aria-hidden="true">
+                {need}
+              </b>
+            ) : null}
+          </button>
+          <button
+            className="tr-x"
+            type="button"
+            aria-label={`Close ${title}`}
+            title="Close"
+            onClick={() => onAsk(branch)}
+          >
+            <Icon name="x" size={12} stroke={2.2} />
+          </button>
+        </div>
+      )}
+      {children.length > 0 && (
+        <div className="tr-kids" role="group" aria-label={`Threads under ${title}`}>
+          {children.map((child) => (
+            <TreeRow key={child.thread.id} branch={child} parentTitle={title} {...row} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

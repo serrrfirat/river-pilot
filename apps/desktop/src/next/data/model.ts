@@ -1,0 +1,227 @@
+import { openNeeds, type HumanNeed } from '../../NeedsYou';
+import { threadIndicatorState } from '../../ThreadIndicator';
+import { threadShape, type ThreadShape } from '../../threadShape';
+import { threadTree, type ThreadBranch } from '../../threadTree';
+import type { Thread, Warp } from '../../types';
+import type { AppState } from './store';
+
+/**
+ * What the new app's three screens are made of, worked out from the host's
+ * threads and warps:
+ *
+ * - the Chief of Staff: the thread that acts for the user (`delegate`),
+ * - projects: each warp, plus one per folder for threads in no warp,
+ * - each project's thread tree, nested under the thread that started each,
+ *   and its lead: the root with the most threads under it, a captain once it
+ *   leads others, else the one worker,
+ * - Needs you: what waits on the user, by the thread it came from.
+ */
+
+/** A project: a warp, or the folder threads in no warp share. */
+export interface Project {
+  /** `warp:<id>` for a warp, `cwd:<path>` for a folder. */
+  key: string;
+  name: string;
+  warp: Warp | null;
+  /** The folder new threads in it start in, when it has one. */
+  cwd: string;
+  /** Root threads, open first (active, then parked), each with what it started. */
+  roots: ThreadBranch[];
+  /** The palette slot its card is tinted from. */
+  hue: number;
+}
+
+/** The thread that acts for the user, preferring one that is open. */
+export function chiefOf(threads: readonly Thread[]): Thread | undefined {
+  const acting = threads.filter((thread) => thread.delegate && !thread.deleted);
+  return (
+    acting.find((thread) => thread.placement === 'active' && thread.persistent) ??
+    acting.find((thread) => thread.placement === 'active') ??
+    acting.find((thread) => thread.placement !== 'retired')
+  );
+}
+
+const STAFF = /^staff$/i;
+
+/** The last part of a path, as a project's name. */
+export function baseName(path: string): string {
+  const parts = path.replace(/[\\/]+$/, '').split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+/** A repository URL's `name`, or undefined for anything else. */
+function repoName(url: string | undefined): string | undefined {
+  const match = url?.match(/github\.com[/:][\w.-]+\/([\w.-]+?)(?:\.git)?\/?$/i);
+  return match?.[1];
+}
+
+/** Every project, warps in their order first, then folders by name. */
+export function projectsOf(
+  state: Pick<AppState, 'threads' | 'warps' | 'repoUrls'>,
+  chief: Thread | undefined,
+): Project[] {
+  const open = state.threads.filter(
+    (thread) => thread.placement !== 'retired' && !thread.deleted && thread.id !== chief?.id,
+  );
+  const roots = threadTree(open);
+  const byWarp = new Map<string, ThreadBranch[]>();
+  const byFolder = new Map<string, { name: string; cwd: string; roots: ThreadBranch[] }>();
+  for (const branch of roots) {
+    const { thread } = branch;
+    if (thread.warp) {
+      const list = byWarp.get(thread.warp) ?? [];
+      list.push(branch);
+      byWarp.set(thread.warp, list);
+      continue;
+    }
+    const name = repoName(state.repoUrls[thread.id]) ?? baseName(workspaceOf(thread.cwd));
+    const key = name.toLowerCase();
+    const entry = byFolder.get(key) ?? { name, cwd: workspaceOf(thread.cwd), roots: [] };
+    entry.roots.push(branch);
+    byFolder.set(key, entry);
+  }
+  const placed = (list: ThreadBranch[]) =>
+    [...list].sort(
+      (a, b) =>
+        Number(a.thread.placement !== 'active') - Number(b.thread.placement !== 'active') ||
+        a.thread.position - b.thread.position,
+    );
+  const warps = state.warps.filter(
+    (warp) => !(chief && chief.warp === warp.id) && !STAFF.test(warp.name),
+  );
+  const projects: Project[] = warps.map((warp) => {
+    const list = placed(byWarp.get(warp.id) ?? []);
+    return {
+      key: `warp:${warp.id}`,
+      name: warp.name,
+      warp,
+      cwd: list[0] ? workspaceOf(list[0].thread.cwd) : '',
+      roots: list,
+      hue: warp.color,
+    };
+  });
+  // Threads whose warp this window does not know (a linked host's) join a folder.
+  for (const [id, list] of byWarp)
+    if (!warps.some((warp) => warp.id === id) && !(chief && chief.warp === id))
+      for (const branch of list) {
+        const name = baseName(workspaceOf(branch.thread.cwd));
+        const key = name.toLowerCase();
+        const entry = byFolder.get(key) ?? {
+          name,
+          cwd: workspaceOf(branch.thread.cwd),
+          roots: [],
+        };
+        entry.roots.push(branch);
+        byFolder.set(key, entry);
+      }
+  const folders = [...byFolder.entries()].sort(([a], [b]) => a.localeCompare(b));
+  folders.forEach(([key, entry], index) =>
+    projects.push({
+      key: `cwd:${key}`,
+      name: entry.name,
+      warp: null,
+      cwd: entry.cwd,
+      roots: placed(entry.roots),
+      hue: (warps.length + index) % 14,
+    }),
+  );
+  return projects;
+}
+
+/**
+ * The repository a worktree belongs to, so a thread working on its own
+ * branch counts in its repository's project: `…/repo/.river-pilot/worktrees/x`
+ * and `…/repo-worktrees/x` read as `…/repo`.
+ */
+export function workspaceOf(cwd: string): string {
+  const nested = cwd.match(/^(.*?)[\\/]\.[\w-]+[\\/]worktrees[\\/][^\\/]+[\\/]?$/);
+  if (nested) return nested[1];
+  return cwd;
+}
+
+/** Every thread in a branch, the branch's own first. */
+export function threadsIn(branch: ThreadBranch): Thread[] {
+  return [branch.thread, ...branch.children.flatMap(threadsIn)];
+}
+
+/** Every thread in a project. */
+export function projectThreads(project: Project): Thread[] {
+  return project.roots.flatMap(threadsIn);
+}
+
+/** The thread that leads a project: the root with the most threads under it. */
+export function leadOf(project: Project): { thread: Thread; workers: number } | undefined {
+  let best: ThreadBranch | undefined;
+  let size = 0;
+  for (const branch of project.roots) {
+    if (branch.thread.placement !== 'active') continue;
+    const count = threadsIn(branch).length;
+    if (count > size) {
+      best = branch;
+      size = count;
+    }
+  }
+  return best && { thread: best.thread, workers: size - 1 };
+}
+
+/** The project a thread is in. */
+export function projectOfThread(projects: readonly Project[], id: string): Project | undefined {
+  return projects.find((project) => projectThreads(project).some((thread) => thread.id === id));
+}
+
+/** What waits on the user, newest first. */
+export function needsOf(state: Pick<AppState, 'needsHuman'>): HumanNeed[] {
+  return openNeeds(state.needsHuman).sort((a, b) => b.since.localeCompare(a.since));
+}
+
+/** How many of `needs` came from each thread. */
+export function needsByThread(needs: readonly HumanNeed[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const need of needs) counts.set(need.threadId, (counts.get(need.threadId) ?? 0) + 1);
+  return counts;
+}
+
+/** One of the app's six state shapes, its tone, and the state in words. */
+export interface Shape {
+  shape: ThreadShape;
+  tone: string;
+  words: string;
+}
+
+/** How the sidebar draws a thread's state, as the classic app's indicator does. */
+export function shapeOf(thread: Thread, alerts: number, parentTitle?: string): Shape {
+  const indicator = threadIndicatorState({
+    status: thread.status,
+    unread: thread.unread,
+    alerts,
+    parent: parentTitle,
+    delegation: thread.delegation,
+    acknowledged: thread.acknowledged,
+    sleep: thread.sleep,
+    persistent: thread.persistent,
+    nudge: thread.nudge,
+    queuePaused: thread.queuePaused,
+  });
+  const { shape, tone } = threadShape({
+    status: thread.status,
+    unread: thread.unread,
+    running: indicator.running,
+    silent: false,
+    sleeping: Boolean(indicator.sleeping),
+    armed: indicator.armed,
+    paused: indicator.paused,
+    hasAlert: indicator.hasAlert,
+    openTask: Boolean(indicator.openTask),
+    review: indicator.review,
+    subthreads: indicator.waiting || undefined,
+  });
+  return { shape, tone, words: indicator.label };
+}
+
+/** Whether a thread is doing work now. */
+export const isWorking = (thread: Thread) =>
+  thread.status === 'running' || (thread.status === 'waiting' && !thread.sleep);
+
+/** A thread's title as the app shows it. */
+export const titleOf = (thread: Pick<Thread, 'title' | 'untitled'>) =>
+  thread.untitled || !thread.title.trim() ? 'New thread' : thread.title;

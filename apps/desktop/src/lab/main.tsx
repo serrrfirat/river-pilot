@@ -9,9 +9,9 @@ import { scenes, type Scene, type SceneName } from './scenes';
 /**
  * The UI lab: the real window on a fake host, with no daemon and no model.
  * `lab.html` lists the scenes; `lab.html?scene=threads&theme=light&palette=mac`
- * opens one in a mode and a theme. `&width=900` lays it out as a window that
- * wide would, whatever the browser's width: 900 has the workspace pane as a
- * sheet, 480 the thread list too.
+ * opens one in a mode and a theme, and `&app=next` in the new app (`src/next`).
+ * `&width=900` lays it out as a window that wide would, whatever the browser's
+ * width: 900 has the workspace pane as a sheet, 480 the thread list too.
  */
 const params = new URLSearchParams(location.search);
 const name = params.get('scene');
@@ -63,8 +63,11 @@ async function open(scene: SceneName) {
   // the window an event a host or the menu bar would (`river-pilot-open-settings`).
   const lab = { ...report, emit };
   Object.assign(window, { __riverPilotLab: lab });
+  // `&app=next` opens the scene in the new app (src/next) instead of the classic window.
+  const next = params.get('app') === 'next';
+  if (next) document.documentElement.dataset.surface = 'next';
   const [{ mount }, { loadCompose }] = await Promise.all([
-    import('../mount'),
+    next ? import('../next/mount') : import('../mount'),
     import('../compose'),
   ]);
   await loadCompose();

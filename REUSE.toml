@@ -33,6 +33,15 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "Copyright 2026 River AI Inc."
 SPDX-License-Identifier = "Apache-2.0"
 
+# River Pilot's own, except the new app's icon geometry, which is Lucide's
+# (https://lucide.dev, ISC, as NOTICE says), marked as a snippet in the file
+# itself with its holder and license.
+[[annotations]]
+path = "apps/desktop/src/next/ui/icons.tsx"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "Copyright 2026 River AI Inc."
+SPDX-License-Identifier = "Apache-2.0"
+
 # River Pilot's own, except the two marks Import sessions shows beside a session to
 # say which tool it came from, marked as snippets in the file itself with
 # their holders and licenses, as the presets they are copied from record them:
@@ -260,3 +269,19 @@ path = "scripts/notices-upstream/wravery-webview2-rs-LICENSE"
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) 2021 Bill Avery"
 SPDX-License-Identifier = "MIT"
+
+# The new app's bundled faces (apps/desktop/src/next/fonts), unmodified latin
+# subsets from Fontsource: Figtree (https://github.com/erikdkennedy/figtree)
+# and Geist Mono (https://github.com/vercel/geist-font), each under the SIL
+# Open Font License 1.1.
+[[annotations]]
+path = "apps/desktop/src/next/fonts/figtree-*.woff2"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2022 The Figtree Project Authors"
+SPDX-License-Identifier = "OFL-1.1"
+
+[[annotations]]
+path = "apps/desktop/src/next/fonts/geist-mono-*.woff2"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2024 The Geist Project Authors"
+SPDX-License-Identifier = "OFL-1.1"

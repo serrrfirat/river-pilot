@@ -1,0 +1,466 @@
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
+import { copyText } from '../../clipboard';
+import { updateComposerDraft, composerDraft } from '../../composerDrafts';
+import { ChatMarkdown, FileThread } from '../../hooks';
+import { Markdown } from '../../Markdown';
+import { acknowledge, acknowledgeListed, pendingSends, settleHeld, useOutbox } from '../../outbox';
+import { reportUnscoped } from '../../report';
+import { useThreadReferences } from '../../threadReferences';
+import type { Item, Thread } from '../../types';
+import { useTranscript } from '../../useTranscript';
+import { groupWork, type WorkRun } from '../../WorkBlock';
+import { forkThread } from '../data/actions';
+import { isWorking, titleOf } from '../data/model';
+import { go } from '../data/route';
+import { transcripts, useApp } from '../data/store';
+import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
+import { Icon } from '../ui/icons';
+import { dayLabel, timeOf } from '../ui/time';
+import { WorkFold } from './WorkFold';
+
+/** Who speaks for the thread: the Chief, a captain, or a worker answering. */
+export type Speaker = 'chief' | 'captain' | 'worker';
+
+const NO_ITEMS: Item[] = [];
+const AT_BOTTOM = 24;
+
+/**
+ * A thread's conversation as the Claude app reads: the user's messages on
+ * the right, the thread's answers in full width, and the work between them
+ * folded into one line each. Earlier history loads as the user scrolls up;
+ * the view keeps to the latest while it is there.
+ */
+export const Conversation = memo(function Conversation({
+  thread,
+  speaker,
+  before,
+}: {
+  thread: Thread;
+  speaker: Speaker;
+  /** What opens the conversation, above its first message. */
+  before?: ReactNode;
+}) {
+  const allItems = useApp((state) => state.items);
+  const allQueued = useApp((state) => state.queued);
+  const threads = useApp((state) => state.threads);
+  const initial = useMemo(() => {
+    const own = allItems.filter((item) => item.threadId === thread.id);
+    return own.length ? own : NO_ITEMS;
+  }, [allItems, thread.id]);
+  const queued = useMemo(
+    () => allQueued.filter((message) => message.threadId === thread.id),
+    [allQueued, thread.id],
+  );
+  const history = useTranscript(transcripts, thread.id, initial);
+  const items = history.items;
+  const outbox = useOutbox(thread.id);
+  const pending = useMemo(
+    () => pendingSends(queued, outbox, new Set(items.map((item) => item.id))),
+    [items, queued, outbox],
+  );
+  // What the host shows settles what the outbox held, as in the classic chat.
+  useEffect(() => {
+    const received = new Set(items.map((item) => item.id));
+    const listed = new Set(queued.map((message) => message.id));
+    const held = outbox.filter(
+      (message) => received.has(message.item.id) || listed.has(message.item.id),
+    );
+    const done = held.filter((message) => message.state === 'delivered');
+    acknowledge(done.filter((message) => received.has(message.item.id)).map((m) => m.item.id));
+    if (history.loaded) acknowledgeListed(done.map((message) => message.item.id));
+    settleHeld(
+      held.filter((message) => message.state === 'failed').map((message) => message.item.id),
+    );
+  }, [items, queued, outbox, history.loaded]);
+
+  const working = isWorking(thread);
+  const entries = useMemo(() => groupWork(items, working), [items, working]);
+  const names = useMemo(
+    () => Object.fromEntries(threads.map((each) => [each.id, titleOf(each)])),
+    [threads],
+  );
+  const references = useThreadReferences(thread.id);
+  const lastAnswer = useMemo(
+    () => [...items].reverse().find((item) => item.kind === 'assistant' && item.text.trim())?.id,
+    [items],
+  );
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  const [away, setAway] = useState(false);
+  // Keeps to the latest while the user is there: after each change, and on open.
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element && pinned.current) element.scrollTop = element.scrollHeight;
+  }, [entries, pending]);
+  const onScroll = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const bottom = element.scrollHeight - element.scrollTop - element.clientHeight < AT_BOTTOM;
+    pinned.current = bottom;
+    setAway(!bottom);
+    if (element.scrollTop < 400 && history.before !== null && !history.loading) {
+      const height = element.scrollHeight;
+      const top = element.scrollTop;
+      void history
+        .load(() => {
+          // Earlier messages land above: the view stays where the user reads.
+          requestAnimationFrame(() => {
+            element.scrollTop = top + (element.scrollHeight - height);
+          });
+        })
+        .catch(reportUnscoped);
+    }
+  }, [history]);
+
+  const quote = useCallback(
+    (text: string) => {
+      const quoted = text
+        .trim()
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n');
+      composerDraft(thread);
+      updateComposerDraft(thread.id, (current) => ({
+        ...current,
+        text: current.text ? `${current.text}\n\n${quoted}\n\n` : `${quoted}\n\n`,
+      }));
+      document.querySelector<HTMLTextAreaElement>('.rp .composer textarea')?.focus();
+    },
+    [thread],
+  );
+
+  // A day divider goes before the first entry of each day.
+  const days = useMemo(() => {
+    const starts = new Map<string, string>();
+    let day = '';
+    for (const entry of entries) {
+      const at = entry.kind === 'work' ? (entry as WorkRun).items[0]?.at : (entry as Item).at;
+      if (!at) continue;
+      const label = dayLabel(at);
+      if (label === day) continue;
+      day = label;
+      starts.set(entry.id, label);
+    }
+    return starts;
+  }, [entries]);
+  const dayOf = (id: string) => {
+    const label = days.get(id);
+    return label ? (
+      <div className="day-div">
+        <span>{label}</span>
+      </div>
+    ) : null;
+  };
+
+  return (
+    <FileThread value={thread.id}>
+      <ChatMarkdown value>
+        <div className="th-body tail" ref={scroller} onScroll={onScroll}>
+          <div className="th-col">
+            {history.loading && !items.length && <p className="conv-note">Opening…</p>}
+            {before}
+            {entries.map((entry) => {
+              if (entry.kind === 'work') {
+                return (
+                  <Fragment key={entry.id}>
+                    {dayOf(entry.id)}
+                    <WorkFold run={entry as WorkRun} titles={names} />
+                  </Fragment>
+                );
+              }
+              const item = entry as Item;
+              return (
+                <Fragment key={item.id}>
+                  {dayOf(item.id)}
+                  <Entry
+                    item={item}
+                    speaker={speaker}
+                    names={names}
+                    cwd={thread.cwd}
+                    references={references}
+                    latest={item.id === lastAnswer}
+                    onQuote={quote}
+                    onFork={() =>
+                      void forkThread(thread, item.id).then(
+                        (created) => go({ page: 'thread', id: created.id }),
+                        reportUnscoped,
+                      )
+                    }
+                  />
+                </Fragment>
+              );
+            })}
+            {pending.map(({ item, state, delivery }) => (
+              <div className="me m-host is-pending" key={item.id}>
+                <small>
+                  {state === 'failed'
+                    ? 'Not sent yet'
+                    : delivery === 'queue'
+                      ? 'After this turn'
+                      : 'Sending'}
+                </small>
+                <p>{item.text}</p>
+              </div>
+            ))}
+            {!items.length && !pending.length && history.loaded && !before && (
+              <p className="conv-note">Nothing here yet. Say what you need below.</p>
+            )}
+            <div className="jump-w">
+              <button
+                className={`jump${away ? ' is-on' : ''}`}
+                type="button"
+                tabIndex={away ? 0 : -1}
+                onClick={() => {
+                  const element = scroller.current;
+                  if (!element) return;
+                  pinned.current = true;
+                  element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+                }}
+              >
+                <Icon name="down" size={14} stroke={2} />
+                Jump to the latest
+              </button>
+            </div>
+          </div>
+        </div>
+      </ChatMarkdown>
+    </FileThread>
+  );
+});
+
+function Entry({
+  item,
+  speaker,
+  names,
+  cwd,
+  references,
+  latest,
+  onQuote,
+  onFork,
+}: {
+  item: Item;
+  speaker: Speaker;
+  names: Record<string, string>;
+  cwd: string;
+  references: ReturnType<typeof useThreadReferences>;
+  latest: boolean;
+  onQuote(text: string): void;
+  onFork(): void;
+}) {
+  const streaming = item.state === 'running';
+  switch (item.kind) {
+    case 'user': {
+      const from = item.from && names[item.from];
+      return (
+        <div className="me m-host">
+          {(from || item.scheduled) && (
+            <small>
+              <Icon name={from ? 'flag' : 'clock'} size={13} />
+              {from ? `From ${from}` : 'Scheduled'}
+            </small>
+          )}
+          <p>{item.text}</p>
+          <MeBar text={item.text} at={item.at} />
+        </div>
+      );
+    }
+    case 'peer': {
+      const from = (item.from && names[item.from]) || 'Another thread';
+      return (
+        <div className="say">
+          <span className="capav peer" aria-hidden="true">
+            <Icon name="message" size={13} stroke={2} />
+          </span>
+          <div>
+            <div className="say-n">
+              {from}
+              {item.at && ` · ${timeOf(item.at)}`}
+            </div>
+            <div className="say-t md-body">
+              <Markdown text={item.text} at={item.at} cwd={cwd} {...references} />
+            </div>
+          </div>
+        </div>
+      );
+    }
+    case 'assistant': {
+      const body = (
+        <Markdown text={item.text} at={item.at} cwd={cwd} streaming={streaming} {...references} />
+      );
+      if (speaker !== 'worker')
+        return (
+          <div className="say m-host">
+            {speaker === 'chief' ? <ChiefAvatar size={26} /> : <CaptainAvatar />}
+            <div>
+              <div className="say-n">
+                {speaker === 'chief' ? 'Chief of Staff' : 'Captain'}
+                {item.at && ` · ${timeOf(item.at)}`}
+              </div>
+              <div className="say-t md-body">{body}</div>
+              {!streaming && (
+                <AnswerBar text={item.text} at={item.at} latest={latest} onQuote={onQuote} />
+              )}
+            </div>
+          </div>
+        );
+      return (
+        <>
+          <div
+            className={`answer m-host rich md-body${item.display === 'background' ? ' is-bg' : ''}`}
+          >
+            {body}
+          </div>
+          {!streaming && (
+            <AnswerBar
+              text={item.text}
+              at={item.at}
+              latest={latest}
+              onQuote={onQuote}
+              onFork={onFork}
+            />
+          )}
+        </>
+      );
+    }
+    case 'error':
+      return (
+        <div className="strip is-err" role="note">
+          <Icon name="alert" size={15} />
+          <span>{firstLine(item.text)}</span>
+        </div>
+      );
+    case 'system':
+      return (
+        <div className="day-div compact">
+          <span>{firstLine(item.text)}</span>
+        </div>
+      );
+    case 'question':
+    case 'approval':
+      return <Asks item={item} />;
+    case 'compaction':
+      return (
+        <div className="day-div compact">
+          <span>Compacted. Everything above stays here; the model sees a summary of it.</span>
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
+/** A question or an approval in the conversation: answered there, or in Needs you. */
+function Asks({ item }: { item: Item }) {
+  const open = item.state === 'pending' || item.state === 'running';
+  const text =
+    item.request?.questions?.map((question) => question.question).join(' · ') ||
+    firstLine(item.text);
+  return (
+    <div className={`asks${open ? ' is-open' : ''}`}>
+      <span className="kind">
+        <Icon name={item.kind === 'approval' ? 'shield' : 'message'} size={13} />
+        {item.kind === 'approval' ? 'Asks to run' : 'Question'}
+      </span>
+      <span className="asks-t">{text}</span>
+      {open ? (
+        <button className="btn sm ring" type="button" onClick={() => go({ page: 'needs' })}>
+          <Icon name="inbox" size={14} />
+          Decide in Needs you
+        </button>
+      ) : (
+        <span className="badge ok">
+          <Icon name="check" size={12} stroke={2.4} />
+          Answered
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Under an answer: Copy, Quote, Fork from here, and when it was written. */
+function AnswerBar({
+  text,
+  at,
+  latest,
+  onQuote,
+  onFork,
+}: {
+  text: string;
+  at?: string;
+  latest: boolean;
+  onQuote(text: string): void;
+  onFork?(): void;
+}) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div
+      className={`mb${latest || copied ? ' is-on' : ''}`}
+      role="toolbar"
+      aria-label="Answer actions"
+    >
+      <button
+        type="button"
+        aria-label={copied ? 'Copied' : 'Copy'}
+        title="Copy"
+        onClick={() => void copyText(text).then(() => setCopied(true), reportUnscoped)}
+      >
+        <Icon name={copied ? 'check' : 'copy'} size={15} />
+      </button>
+      <button
+        type="button"
+        aria-label="Quote in your message"
+        title="Quote"
+        onClick={() => onQuote(text)}
+      >
+        <Icon name="quote" size={15} />
+      </button>
+      {onFork && (
+        <button type="button" aria-label="Fork from here" title="Fork from here" onClick={onFork}>
+          <Icon name="fork" size={15} />
+        </button>
+      )}
+      {at && <span className="mb-t">{timeOf(at)}</span>}
+    </div>
+  );
+}
+
+/** Under the user's own message: Copy. */
+function MeBar({ text, at }: { text: string; at?: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className={`mb me-b${copied ? ' is-on' : ''}`} role="toolbar" aria-label="Your message">
+      {at && <span className="mb-t">{timeOf(at)}</span>}
+      <button
+        type="button"
+        aria-label={copied ? 'Copied' : 'Copy'}
+        title="Copy"
+        onClick={() => void copyText(text).then(() => setCopied(true), reportUnscoped)}
+      >
+        <Icon name={copied ? 'check' : 'copy'} size={15} />
+      </button>
+    </div>
+  );
+}
+
+const firstLine = (text: string) => text.trim().split('\n')[0] ?? '';

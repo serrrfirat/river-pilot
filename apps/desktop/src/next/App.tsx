@@ -1,0 +1,225 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppliedThemeMode } from '../AppliedThemeMode';
+import { DaemonCapabilities, OpenThread, OpenWarp, ThreadTitles } from '../hooks';
+import { ownerRuns, useAttachState, useDaemonCapabilities } from '../HostChip';
+import { REQUEST_OUTCOMES, followOutcomes } from '../outbox';
+import { reportUnscoped } from '../report';
+import { WindowControls, useWindowMaximized } from '../WindowControls';
+import { WindowResizeEdges } from '../WindowResizeEdges';
+import { createThread } from './data/actions';
+import { chiefOf, leadOf, needsOf, projectOfThread, projectsOf, titleOf } from './data/model';
+import {
+  closeSettings,
+  currentPlace,
+  go,
+  goBack,
+  goForward,
+  openSettings,
+  usePlace,
+} from './data/route';
+import { appStore, followHost, useApp } from './data/store';
+import { ChiefPage } from './pages/ChiefPage';
+import { NeedsPage } from './pages/NeedsPage';
+import { ProjectPage, ProjectsPage } from './pages/ProjectsPage';
+import { ThreadPage } from './pages/ThreadPage';
+import { Palette } from './palette/Palette';
+import { Rail } from './rail/Rail';
+import { SettingsPanel } from './settings/SettingsPanel';
+
+const platform = navigator.platform.toLowerCase();
+const customHeader =
+  (platform.includes('linux') || platform.includes('win')) && '__TAURI_INTERNALS__' in window;
+
+/**
+ * The new River Pilot: one window of three screens, the Chief of Staff,
+ * Needs you and Projects, with the sidebar kept from the classic app.
+ * It reads the same host as the classic page, through `data/store.ts`.
+ */
+export function App() {
+  useEffect(() => followHost(), []);
+  const attach = useAttachState();
+  const capabilities = useDaemonCapabilities(attach);
+  // A message this window sent settles on its owner's word where it stands,
+  // as in the classic window (`followOutcomes`).
+  useEffect(
+    () =>
+      followOutcomes((threadId) => {
+        const hub = ownerRuns(undefined, REQUEST_OUTCOMES, capabilities);
+        if (hub === false) return 'legacy';
+        const thread = appStore.get().threads.find((each) => each.id === threadId);
+        const owner = thread && ownerRuns(thread.host, REQUEST_OUTCOMES, capabilities);
+        if (hub === undefined || owner === undefined) return undefined;
+        return owner ? 'signal' : 'legacy';
+      }),
+    [capabilities],
+  );
+
+  const threads = useApp((state) => state.threads);
+  const warps = useApp((state) => state.warps);
+  const repoUrls = useApp((state) => state.repoUrls);
+  const needsHuman = useApp((state) => state.needsHuman);
+  const ready = useApp((state) => state.ready);
+  const chief = useMemo(() => chiefOf(threads), [threads]);
+  const projects = useMemo(
+    () => projectsOf({ threads, warps, repoUrls }, chief),
+    [threads, warps, repoUrls, chief],
+  );
+  const needs = useMemo(() => needsOf({ needsHuman }), [needsHuman]);
+  const closed = useMemo(
+    () =>
+      threads
+        .filter((thread) => thread.placement === 'retired' && !thread.deleted && !thread.delegate)
+        .sort((a, b) => (b.lastUsedAt ?? '').localeCompare(a.lastUsedAt ?? '')),
+    [threads],
+  );
+  const titles = useMemo(
+    () => Object.fromEntries(threads.map((thread) => [thread.id, titleOf(thread)])),
+    [threads],
+  );
+
+  const { route, settings } = usePlace();
+  const [palette, setPalette] = useState(false);
+  const fail = useCallback((error: unknown) => reportUnscoped(error), []);
+  const maximized = useWindowMaximized(customHeader, fail);
+
+  // A thread that is no longer there gives way to its project, or the Chief.
+  useEffect(() => {
+    if (!ready || route.page !== 'thread') return;
+    if (threads.some((thread) => thread.id === route.id)) return;
+    go({ page: 'chief' }, { replace: true });
+  }, [ready, route, threads]);
+
+  /** A new thread in the project on screen, or on its own. */
+  const newThread = useCallback(() => {
+    const project =
+      route.page === 'thread'
+        ? projectOfThread(projects, route.id)
+        : route.page === 'project'
+          ? projects.find((each) => each.key === route.key)
+          : undefined;
+    const lead = project && leadOf(project);
+    const { id, created } = createThread({
+      warp: project?.warp?.id ?? null,
+      projectOf: lead?.thread.id,
+      cwd: project?.cwd || undefined,
+    });
+    created.catch(() => {});
+    go({ page: 'thread', id });
+  }, [route, projects]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const mod = event.metaKey || event.ctrlKey;
+      // Escape closes Settings once nothing open inside it, or over it, takes the key first.
+      if (
+        event.key === 'Escape' &&
+        !mod &&
+        currentPlace().settings &&
+        !document.querySelector('.rp .pal, .rp .menu-pop')
+      ) {
+        closeSettings();
+        return;
+      }
+      if (!mod || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key === 'k' && !event.shiftKey) {
+        event.preventDefault();
+        setPalette((open) => !open);
+      } else if (key === ',') {
+        event.preventDefault();
+        if (currentPlace().settings) closeSettings();
+        else openSettings('general');
+      } else if (key === 'n' && !event.shiftKey) {
+        event.preventDefault();
+        newThread();
+      } else if (event.key === '[') {
+        event.preventDefault();
+        goBack();
+      } else if (event.key === ']') {
+        event.preventDefault();
+        goForward();
+      } else if (key === '1' || key === '2' || key === '3') {
+        event.preventDefault();
+        go({ page: key === '1' ? 'chief' : key === '2' ? 'needs' : 'projects' });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [newThread]);
+
+  const openThread = useCallback((id: string) => go({ page: 'thread', id }), []);
+  const openWarp = useCallback((id: string) => go({ page: 'project', key: `warp:${id}` }), []);
+
+  let main;
+  if (settings) main = <SettingsPanel page={settings} />;
+  else if (route.page === 'needs')
+    main = <NeedsPage needs={needs} projects={projects} selected={route.id} />;
+  else if (route.page === 'projects') main = <ProjectsPage projects={projects} needs={needs} />;
+  else if (route.page === 'project')
+    main = (
+      <ProjectPage
+        project={projects.find((each) => each.key === route.key)}
+        needs={needs}
+        projects={projects}
+      />
+    );
+  else if (route.page === 'thread' && route.id !== chief?.id)
+    main = (
+      <ThreadPage
+        id={route.id}
+        tab={route.tab ?? 'conversation'}
+        projects={projects}
+        needs={needs}
+      />
+    );
+  else
+    main = (
+      <ChiefPage
+        chief={chief}
+        tab={route.page === 'chief' ? (route.tab ?? 'conversation') : 'conversation'}
+        projects={projects}
+        needs={needs}
+      />
+    );
+
+  return (
+    <DaemonCapabilities value={capabilities}>
+      <ThreadTitles value={titles}>
+        <OpenThread value={openThread}>
+          <OpenWarp value={openWarp}>
+            <AppliedThemeMode fail={fail} />
+            <div className="rp">
+              <div className={`app${customHeader ? ' has-wc' : ''}`}>
+                <Rail projects={projects} chief={chief} needs={needs} closed={closed} />
+                <main className="panel" key={settings ? 'settings' : routeKey(route)}>
+                  {main}
+                </main>
+              </div>
+              {palette && (
+                <Palette
+                  projects={projects}
+                  chief={chief}
+                  closed={closed}
+                  onNewThread={newThread}
+                  onClose={() => setPalette(false)}
+                />
+              )}
+              {customHeader && (
+                <div className="rp-wc">
+                  <WindowControls maximized={maximized} fail={fail} />
+                </div>
+              )}
+            </div>
+            {customHeader && <WindowResizeEdges active={!maximized} fail={fail} />}
+          </OpenWarp>
+        </OpenThread>
+      </ThreadTitles>
+    </DaemonCapabilities>
+  );
+}
+
+function routeKey(route: ReturnType<typeof usePlace>['route']): string {
+  if (route.page === 'thread') return `thread:${route.id}`;
+  if (route.page === 'project') return `project:${route.key}`;
+  return route.page;
+}

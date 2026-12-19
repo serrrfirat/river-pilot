@@ -1,0 +1,639 @@
+/* What the live app adds to the board's CSS (pilot.css): the parts the prototype drew as pictures
+   and the app draws from real data — Markdown answers, the window's own chrome, search results in
+   the rail, the conversation's notes, and Settings rows. Same tokens, same .rp scope. */
+
+.rp {
+  --syntax-keyword: #cf222e;
+  --syntax-string: #0a3069;
+  --syntax-literal: #0550ae;
+  --syntax-name: #8250df;
+  --syntax-invalid: #cf222e;
+  --syntax-tag: #116329;
+}
+:root[data-theme='dark'] .rp {
+  --syntax-keyword: #ff7b72;
+  --syntax-string: #a5d6ff;
+  --syntax-literal: #79c0ff;
+  --syntax-name: #d2a8ff;
+  --syntax-invalid: #f85149;
+  --syntax-tag: #7ee787;
+}
+.rp ::selection {
+  background: color-mix(in srgb, var(--brand) 38%, transparent);
+}
+
+/* window chrome: macOS draws its lights over the shell; Linux and Windows get controls at the right */
+.rp .rail-drag {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 40px;
+}
+.rp .rail {
+  position: relative;
+}
+.rp .rail > :not(.rail-drag) {
+  position: relative;
+}
+.rp .rp-wc {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 20;
+  height: 34px;
+  color: #d4d4d4;
+}
+.rp .rp-wc .window-controls {
+  display: flex;
+  height: 100%;
+}
+.rp .rp-wc .window-control {
+  width: 40px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: #a1a1a1;
+}
+.rp .rp-wc .window-control:hover {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+.rp .rp-wc .window-control.close:hover {
+  background: #e5484d;
+  color: #fff;
+}
+:root:not([data-mac]) .rp .rail {
+  padding-top: 14px;
+}
+.rp .app.has-wc {
+  padding-top: 34px;
+}
+.rp .app.has-wc > .rail {
+  margin-top: -34px;
+  padding-top: 44px;
+}
+
+/* search results in the rail */
+.rp .rs-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  color: #d4d4d4;
+  font-size: 13.5px;
+}
+.rp .rs-row:hover,
+.rp .rs-row.is-on {
+  background: rgb(255 255 255 / 0.08);
+  color: #fff;
+}
+.rp .rs-t {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .rs-row small {
+  flex: 0 1 auto;
+  max-width: 34%;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: #8a8a8a;
+}
+.rp .cl-rows {
+  display: flex;
+  flex-direction: column;
+}
+
+/* a screen's empty state */
+.rp .empty-state {
+  margin: 72px auto 0;
+  width: 440px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+}
+.rp .empty-state b {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.rp .empty-state p {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--mute);
+}
+.rp .empty-state .btn {
+  margin-top: 6px;
+}
+.rp .es-i {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--okbg);
+  color: var(--ok);
+}
+
+/* the conversation */
+.rp .conv-note {
+  margin: 8px auto;
+  font-size: 13.5px;
+  color: var(--mute);
+  text-align: center;
+}
+.rp .me p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rp .me.is-pending p {
+  opacity: 0.7;
+}
+.rp .capav.peer {
+  background: var(--wash2);
+  color: var(--mid);
+}
+.rp .say {
+  align-items: start;
+}
+.rp .say:hover .mb,
+.rp .say .mb:focus-within {
+  opacity: 1;
+}
+.rp .say .mb {
+  margin: 2px 0 -8px -6px;
+}
+.rp .answer.is-bg {
+  color: var(--mid);
+}
+.rp .answer:hover + .mb {
+  opacity: 1;
+}
+.rp .strip.is-err {
+  margin: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--badbg);
+  color: var(--bad);
+  padding: 9px 12px;
+}
+.rp .asks {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--frame);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13.5px;
+}
+.rp .asks.is-open {
+  background: var(--warnbg);
+  box-shadow: none;
+}
+.rp .asks-t {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ink);
+}
+.rp .wi-h .x.is-bad {
+  color: var(--bad);
+}
+.rp .wi .term {
+  margin: 4px 0 8px 22px;
+}
+
+/* Markdown as an answer reads it: near.com type, code in framed boxes, tables with hairlines */
+.rp .md-body {
+  overflow-wrap: anywhere;
+}
+.rp .md-body > * + * {
+  margin-top: 10px;
+}
+.rp .md-body p {
+  margin: 0;
+}
+.rp .md-body p + p {
+  margin-top: 10px;
+}
+.rp .md-body h1,
+.rp .md-body h2,
+.rp .md-body h3,
+.rp .md-body h4 {
+  margin: 18px 0 4px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+}
+.rp .md-body h1 {
+  font-size: 20px;
+}
+.rp .md-body h2 {
+  font-size: 17px;
+}
+.rp .md-body h3 {
+  font-size: 15.5px;
+}
+.rp .md-body h4 {
+  font-size: 14.5px;
+}
+.rp .md-body > :first-child,
+.rp .md-body > div > :first-child {
+  margin-top: 0;
+}
+.rp .md-body ul,
+.rp .md-body ol {
+  padding-left: 22px;
+}
+.rp .md-body ul {
+  list-style: disc;
+}
+.rp .md-body ol {
+  list-style: decimal;
+}
+.rp .md-body li + li {
+  margin-top: 4px;
+}
+.rp .md-body li > ul,
+.rp .md-body li > ol {
+  margin-top: 4px;
+}
+.rp .md-body li.task-list-item {
+  list-style: none;
+}
+.rp .md-body a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--field);
+  text-underline-offset: 3px;
+}
+.rp .md-body a:hover {
+  text-decoration-color: var(--ink);
+}
+.rp .md-body blockquote {
+  margin: 0;
+  padding: 2px 0 2px 14px;
+  border-left: 3px solid var(--line);
+  color: var(--mid);
+}
+.rp .md-body hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 16px 0;
+}
+.rp .md-body img {
+  max-width: 100%;
+  border-radius: 10px;
+}
+.rp .md-body strong {
+  font-weight: 600;
+}
+.rp .markdown-code-block {
+  position: relative;
+  margin: 2px 0;
+  border-radius: 12px;
+  background: var(--frame);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .markdown-code-block pre {
+  margin: 0;
+  padding: 12px 16px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  font: 12.5px/1.65 var(--mono);
+  color: var(--ink);
+}
+.rp .markdown-code-block pre code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+.rp .markdown-code-block .copy-code {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+  background: var(--frame);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.rp .markdown-code-block:hover .copy-code,
+.rp .markdown-code-block .copy-code:focus-visible {
+  opacity: 1;
+}
+.rp .markdown-code-block .copy-code:hover {
+  background: var(--wash2);
+  color: var(--ink);
+}
+.rp .markdown-code-block .tok-keyword {
+  color: var(--syntax-keyword);
+}
+.rp .markdown-code-block .tok-tagName {
+  color: var(--syntax-tag);
+}
+.rp .markdown-code-block .tok-string {
+  color: var(--syntax-string);
+}
+.rp .markdown-code-block :is(.tok-number, .tok-propertyName) {
+  color: var(--syntax-literal);
+}
+.rp .markdown-code-block :is(.tok-function, .tok-link) {
+  color: var(--syntax-name);
+}
+.rp .markdown-code-block .tok-comment {
+  color: var(--mute);
+}
+.rp .markdown-code-block .tok-invalid {
+  color: var(--syntax-invalid);
+}
+.rp .markdown-table-block {
+  position: relative;
+  margin: 2px 0;
+}
+.rp .markdown-table-frame {
+  position: relative;
+}
+.rp .markdown-table-clip {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.rp .markdown-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.rp .markdown-table th {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--field);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.rp .markdown-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.rp .markdown-table th:first-child,
+.rp .markdown-table td:first-child {
+  padding-left: 0;
+}
+.rp .markdown-table-tools {
+  position: absolute;
+  top: -30px;
+  right: 0;
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.rp .markdown-table-block:hover .markdown-table-tools,
+.rp .markdown-table-tools[data-open] {
+  opacity: 1;
+}
+.rp .markdown-table-tools button {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--mute);
+}
+.rp .markdown-table-tools button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .file-reference {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--wash);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 0.86em;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease;
+}
+.rp a.file-reference:hover {
+  border-color: var(--field);
+  background: var(--wash2);
+}
+.rp .file-reference[data-missing='true'] {
+  border-color: color-mix(in srgb, var(--bad) 45%, var(--line));
+}
+.rp .file-reference[data-resolving='true'] {
+  opacity: 0.7;
+}
+.rp .file-reference svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  align-self: center;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+}
+.rp .file-reference code {
+  padding: 0;
+  background: none;
+  font-size: inherit;
+}
+
+/* the message box */
+.rp .mdl-list {
+  max-height: 300px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: flex;
+  flex-direction: column;
+}
+.rp .mdl-pop .seg.eff {
+  margin: 2px 4px 4px;
+}
+.rp .composer.v7 textarea {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+/* Needs you: a question's own answer box, and the bar that stays in reach under a long one */
+.rp .dec-bar.is-sticky {
+  position: sticky;
+  bottom: -18px;
+  z-index: 2;
+  margin: auto -30px -18px;
+  background: var(--bg);
+}
+.rp .dec-from.link {
+  text-decoration: none;
+}
+.rp .dec-from.link:hover {
+  color: var(--ink);
+}
+.rp .dec-ctx.md-body {
+  max-width: 66ch;
+}
+.rp .qs {
+  margin: 16px 0 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rp .q.is-skipped .bx,
+.rp .q.is-skipped .q-own {
+  opacity: 0.45;
+}
+.rp .q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.rp .q-head > span:last-child {
+  margin-left: auto;
+  font-weight: 400;
+}
+.rp .q-head .qn {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.rp .q-head .link {
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.rp .q-head + .q-own {
+  margin-top: 8px;
+}
+/* The decision's buttons sit at the foot of the pane, and stay there as it scrolls. */
+.rp .dec-scroll {
+  display: flex;
+  flex-direction: column;
+}
+.rp .dec-scroll > * {
+  flex: none;
+}
+.rp .cmd-box {
+  margin-top: 16px;
+}
+.rp .cmd-box .ev-file {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.rp .cmd-box .ev-file:last-child {
+  border-bottom: 0;
+}
+
+/* rows that open something */
+.rp .ev-row.as-btn {
+  width: 100%;
+  text-align: left;
+}
+.rp .ev-row.as-btn:not(:disabled):hover {
+  background: var(--frame);
+}
+.rp .pj-none {
+  padding: 16px 14px;
+}
+.rp button.badge {
+  cursor: pointer;
+}
+
+/* a thread's instructions and scratchpad, edited in place */
+.rp .doc-edit {
+  width: 100%;
+  min-height: 320px;
+  padding: 14px 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--frame);
+  box-shadow: inset 0 0 0 1px var(--line);
+  resize: vertical;
+  outline: 0;
+  font: 13.5px/1.6 var(--mono);
+  color: var(--ink);
+}
+.rp .doc-edit:focus {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+/* Settings is a panel in the window's place */
+.rp .settings-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rp .srow .pa-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.rp .srow .pa-top .badge {
+  margin-left: 6px;
+}
+.rp .srow.is-hi {
+  background: var(--warnbg);
+}
+
+/* a state pill that opens what it counts */
+.rp .state.is-btn {
+  cursor: pointer;
+  transition: box-shadow 0.12s ease;
+}
+.rp .state.is-btn:hover {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 30%, transparent);
+}
+.rp .state.is-btn:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* a project's feed: the time keeps to one line, whatever the clock format */
+.rp .fd {
+  grid-template-columns: minmax(50px, max-content) minmax(0, 1fr);
+}
+.rp .fd time {
+  white-space: nowrap;
+}
