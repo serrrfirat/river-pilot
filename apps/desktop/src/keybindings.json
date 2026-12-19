@@ -282,7 +282,7 @@
   },
   "open_briefs": {
     "scope": "app",
-    "label": "Open Briefs",
+    "label": "Open Artifacts",
     "keys": [],
     "opens": true
   },

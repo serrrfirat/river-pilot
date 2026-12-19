@@ -464,15 +464,15 @@ fn pr_links_open_in_the_prs_tab_until_their_own_file_says_the_default_browser() 
 }
 
 #[test]
-fn rich_html_briefs_default_off_and_live_in_their_own_file() {
+fn rich_html_briefs_default_on_and_live_in_their_own_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
     let setting = dir.path().join("briefs.toml");
     fs_err::write(&path, "defaultModel = \"gpt-5.5\"\n").unwrap();
-    // No file yet: off by default, backwards-compatible with existing configs.
+    // No file yet: on by default, so agents make pages without a setting.
     let config = load(&path).unwrap();
-    assert!(!config.briefs.rich_html);
-    assert_eq!(json!(config)["briefs"]["richHtml"], false);
+    assert!(config.briefs.rich_html);
+    assert_eq!(json!(config)["briefs"]["richHtml"], true);
 
     let config = patch_file(&path, json!({"briefs": {"richHtml": true}})).unwrap();
     assert!(config.briefs.rich_html);
@@ -493,9 +493,9 @@ fn rich_html_briefs_default_off_and_live_in_their_own_file() {
     assert!(!config.briefs.rich_html);
     assert!(!load(&path).unwrap().briefs.rich_html);
 
-    // An empty briefs.toml keeps the default (false).
+    // An empty briefs.toml keeps the default (true).
     fs_err::write(&setting, "").unwrap();
-    assert!(!load(&path).unwrap().briefs.rich_html);
+    assert!(load(&path).unwrap().briefs.rich_html);
 
     fs_err::write(&setting, "richHtml = 1\n").unwrap();
     let error = format!("{:#}", load(&path).unwrap_err());

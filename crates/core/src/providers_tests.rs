@@ -1050,6 +1050,7 @@ async fn requests_carry_the_provider_s_model_id_effort_search_and_tier_settings(
             Api::Messages => AuthScheme::ApiKey,
             Api::Interactions => AuthScheme::GoogApiKey,
             Api::Responses | Api::Chat => AuthScheme::Bearer,
+            Api::ClaudeCode => unreachable!("Claude Code sends no wire requests"),
         };
         providers.push(provider);
     }

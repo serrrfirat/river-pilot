@@ -115,6 +115,7 @@ export function installHost(scene: Scene): LabReport {
   };
   // The thread rows as the lab's host holds them, moved by the window's drags.
   let held = scene.commands.rows as Batch | undefined;
+  let previews = 0;
   mockWindows('main');
   mockIPC(
     (command, payload) => {
@@ -164,6 +165,13 @@ export function installHost(scene: Scene): LabReport {
         void emit('river-pilot-rows', moved);
         return null;
       }
+      // The lab has no `river-pilot-page:` scheme: a blob URL shows the same bytes in the same sandbox.
+      if (command === 'page_preview_open' && !(command in scene.commands)) {
+        const html = String(args.html ?? '');
+        const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+        return { session: `lab-preview-${++previews}`, url, sha256: '' };
+      }
+      if (command === 'page_preview_close' && !(command in scene.commands)) return null;
       if (command in scene.commands) return replay(scene.commands[command], args);
       return accepted.has(command) ? null : miss(command);
     },

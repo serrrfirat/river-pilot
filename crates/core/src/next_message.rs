@@ -1506,7 +1506,7 @@ pub(crate) fn fast_model(model: &str) -> bool {
 /// sent under another account than the one it was asked under. Another
 /// sign-in is not offered until it can be pinned.
 fn suggesting_provider(accounts: &Accounts, provider: &Provider) -> bool {
-    provider.api != Api::Chat
+    !matches!(provider.api, Api::Chat | Api::ClaudeCode)
         && provider.account().is_none_or(|name| {
             accounts
                 .get(name)
@@ -1652,7 +1652,7 @@ async fn preview_text(
                 .await
         }
         // Never offered (`suggesting_provider`).
-        Api::Chat => Ok(None),
+        Api::Chat | Api::ClaudeCode => Ok(None),
     }
 }
 

@@ -112,7 +112,7 @@ host leaves out a Control chord whose Command form another action uses.
 | `open_work_log`        | app     | unbound                         | Open Work Log                                        |
 | `open_instructions`    | app     | unbound                         | Open Instructions                                    |
 | `open_plans`           | app     | unbound                         | Open Plans                                           |
-| `open_briefs`          | app     | unbound                         | Open Briefs                                          |
+| `open_briefs`          | app     | unbound                         | Open Artifacts                                       |
 | `open_needs`           | app     | unbound                         | Open Status board                                    |
 | `open_prs`             | app     | unbound                         | Open PRs                                             |
 | `open_daily`           | app     | unbound                         | Open Daily                                           |

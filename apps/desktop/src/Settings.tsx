@@ -1122,12 +1122,13 @@ export function Settings({
                   </p>
                 </SettingsGroup>
                 {config.briefs && (
-                  <SettingsGroup title="Briefs">
-                    {check(['briefs', 'richHtml'], config.briefs.richHtml, 'Rich HTML briefs')}
+                  <SettingsGroup title="Artifacts">
+                    {check(['briefs', 'richHtml'], config.briefs.richHtml, 'Rich HTML artifacts')}
                     <p className="muted">
-                      Instructs threads to write self-contained HTML briefs with inline diagrams and
-                      structured layout instead of Markdown, from each thread’s next turn. HTML
-                      briefs render inline in the Briefs pane regardless of this setting.
+                      Agents write artifacts as self-contained HTML pages, with diagrams, charts and
+                      controls, instead of Markdown, and make one on their own when their work is
+                      easier to look at than to read. Takes effect from each thread’s next turn.
+                      HTML artifacts open in the Artifacts pane whatever this setting says.
                     </p>
                   </SettingsGroup>
                 )}
@@ -1135,12 +1136,12 @@ export function Settings({
                   {check(
                     ['pageReplies'],
                     config.pageReplies,
-                    'Let HTML previews and Rich HTML briefs reply to threads',
+                    'Let HTML previews and artifacts reply to threads',
                   )}
                   <p className="muted">
-                    Interactive HTML previews and Rich HTML briefs can send replies to their thread
-                    when you trigger Send, Ignore, or Explain (the first time, each page or brief
-                    asks whether to allow it and remembers your answer), and agents receive the
+                    Interactive HTML previews and artifacts can send replies to their thread when
+                    you trigger Send, Ignore, or Explain (the first time, each page or artifact asks
+                    whether to allow it and remembers your answer), and agents receive the
                     interactive-page skill from each thread’s next turn.
                   </p>
                 </SettingsGroup>

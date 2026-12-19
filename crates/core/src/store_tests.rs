@@ -2700,7 +2700,7 @@ fn rebinding_an_idle_thread_preserves_its_work_and_rejects_busy_turns() -> Resul
     );
     assert_ne!(
         crate::agent::TurnShape::of(&thread, &plain),
-        with(|config| config.briefs.rich_html = true),
+        with(|config| config.briefs.rich_html = !config.briefs.rich_html),
         "toggling Rich HTML briefs restarts an idle session so host and tool guidance update"
     );
     let search = river_pilot_harness::HostedSearch::default();

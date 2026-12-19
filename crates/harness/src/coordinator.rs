@@ -657,6 +657,107 @@ impl Handle {
     }
 }
 
+/// The loop's side of a `Handle` for an engine that runs outside this
+/// loop (`crate::claude_code`): the same inputs, Stop and Kill, and the
+/// same busy and pending bookkeeping, so the owner treats both alike.
+pub(crate) struct Driven {
+    pub(crate) inputs: mpsc::Receiver<Input>,
+    pub(crate) control: Controls,
+    turn: Arc<TurnState>,
+    peer_wake: Arc<AtomicBool>,
+}
+
+/// Stop and Kill as `Driven` sees them.
+pub(crate) struct Controls {
+    control: watch::Receiver<Control>,
+    stops_seen: u64,
+}
+
+/// One input `Driven::recv` handed out, counted pending until dropped.
+pub(crate) struct DrivenInput(#[expect(dead_code, reason = "held for its drop")] Handled);
+
+/// What `Driven::control` saw change.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Signal {
+    Stop,
+    Kill,
+}
+
+impl Driven {
+    /// A `Handle` and its loop's side, for a new session.
+    pub(crate) fn new() -> (Handle, Self) {
+        let (inputs, input_rx) = mpsc::channel::<Input>(64);
+        let (control_tx, control) = watch::channel(Control::default());
+        let (cancels_tx, mut cancels_rx) = mpsc::channel::<String>(64);
+        // Single tool calls cannot be cancelled here; drain the queue so a
+        // cancellation never fails for want of room.
+        tokio::spawn(async move { while cancels_rx.recv().await.is_some() {} });
+        let turn = Arc::new(TurnState::default());
+        let peer_wake = Arc::new(AtomicBool::new(false));
+        let handle = Handle {
+            session: SESSIONS.fetch_add(1, Ordering::Relaxed),
+            inputs,
+            control: Arc::new(control_tx),
+            cancels: cancels_tx,
+            turn: turn.clone(),
+            peer_wake: peer_wake.clone(),
+        };
+        let driven = Self {
+            inputs: input_rx,
+            control: Controls {
+                control,
+                stops_seen: 0,
+            },
+            turn,
+            peer_wake,
+        };
+        (handle, driven)
+    }
+
+    /// Wraps an input just received so it counts as handled once dropped.
+    pub(crate) fn taken(&self, input: &Input) -> DrivenInput {
+        if matches!(input, Input::PeerWake) {
+            self.peer_wake.store(false, Ordering::SeqCst);
+        }
+        DrivenInput(Handled(self.turn.clone()))
+    }
+
+    /// Marks a turn begun or ended for `Handle::is_busy`.
+    pub(crate) fn set_busy(&self, busy: bool) {
+        if busy {
+            self.turn.begun.fetch_add(1, Ordering::SeqCst);
+        }
+        self.turn.busy.store(busy, Ordering::SeqCst);
+    }
+}
+
+impl Controls {
+    /// The next Stop or Kill. Pending forever once the handle is gone.
+    pub(crate) async fn signal(&mut self) -> Signal {
+        loop {
+            {
+                let control = *self.control.borrow_and_update();
+                if control.killed {
+                    return Signal::Kill;
+                }
+                if control.stops > self.stops_seen {
+                    self.stops_seen = control.stops;
+                    return Signal::Stop;
+                }
+            }
+            if self.control.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
+impl Drop for Driven {
+    fn drop(&mut self) {
+        self.turn.busy.store(false, Ordering::SeqCst);
+    }
+}
+
 struct CompactionRun {
     task: JoinHandle<Result<Vec<Item>>>,
     calls: mpsc::UnboundedReceiver<compaction::SummaryCall>,

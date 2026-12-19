@@ -397,7 +397,7 @@ describe('rich-text copy across chat, plans, files, and message buttons', () => 
       id: 'plan-1',
       threadId: 'thread',
       kind: 'brief',
-      title: 'Brief',
+      title: 'Artifact',
       summary: 'Brief summary',
       text: '## Brief Heading\n\nShip **clean** [links](https://example.com) cleanly.',
       state: 'active',

@@ -1,6 +1,6 @@
 ---
 name: brief
-description: Write or revise a brief, a document the user keeps and rereads in the Briefs pane. Use when the user asks for a brief, write-up, report, or summary to keep, such as "write up a brief on the state of our research into X", or when producing a recurring report such as an hourly or daily brief.
+description: Write or revise a brief, a document or page the user keeps and rereads in the Artifacts pane (the app lists briefs as artifacts). Use when the user asks for a brief, artifact, page, write-up, report, or summary to keep, such as "write up a brief on the state of our research into X" or "make an artifact comparing these layouts", when producing a recurring report such as an hourly or daily brief, or when your output is easier to look at than to read.
 ---
 
 # Brief
@@ -15,6 +15,28 @@ plan, it needs no approval and starts no work.
    one-sentence summary. Lead the body with the answer, then the evidence,
    then open questions.
 3. Link it in your reply as `[Title](brief:<id>)` instead of repeating it.
+
+The app shows briefs under the name **Artifacts**, so a user who asks for an
+artifact or a page means a brief, and you can call it an artifact in replies.
+
+## Pages: when to make one without being asked
+
+When Rich HTML briefs are on, make a brief on your own when what you produced
+is easier to look at or use than to read line by line, and link it in your
+reply. It opens beside the conversation as soon as you save it. Good fits:
+
+- A dashboard or summary of data you pulled, with KPI cards and charts.
+- Several options side by side (layouts, API shapes, plans), each with its
+  one-line tradeoff.
+- A diagram of an architecture, a flow, or a timeline.
+- A walkthrough of a change with the diff annotated inline.
+- A checklist or tracker you keep current while a long task runs: revise the
+  same brief with `update_brief` as you go instead of writing new ones.
+- Controls (sliders, toggles, inputs) for tuning values, with the result shown
+  live, and a "Copy as prompt" button when the outcome should come back to you.
+
+Keep short answers, code the user will paste, and anything that belongs in the
+repository out of briefs.
 
 Each report of a recurring series is its own brief, with the date or time in
 its title, so earlier reports stay readable. When the user asks to correct or
@@ -41,15 +63,18 @@ self-contained HTML document instead of Markdown:
   toggle or theme script.
 - Keep pages readable under Print / Save PDF (`@media print`).
 - Include **no external scripts, stylesheets, web fonts, or remote image URLs**,
-  and do not rely on inline `<script>` or workspace image file paths for core
-  brief content (network access and local image loads are blocked in brief
-  rendering; use inline `<svg>` or `data:` URIs for visuals, and keep the
-  underlying HTML readable without JavaScript so Print / Save PDF, older
-  scriptless renderers, and the Markdown fallback remain complete).
+  and no workspace image file paths (network access and local image loads are
+  blocked in brief rendering; use inline `<svg>` or `data:` URIs for visuals,
+  and inline any library code you need).
+- For a written brief, keep the underlying HTML readable without JavaScript so
+  Print / Save PDF, older scriptless renderers, and the Markdown fallback
+  remain complete. A page whose point is interaction (a tuner, a board, a
+  calculator, a sortable explorer) may depend on inline `<script>`; still put
+  its title and a one-paragraph summary in plain HTML.
 - For optional client-side interactivity (such as inline decision cards, tabs,
   or table sorting), prefer the declarative `<section data-rp-questions>` markup
-  below (no custom JavaScript required) or keep any inline `<script>` strictly
-  progressive inside River Pilot's opaque-origin, zero-network sandbox
+  below (no custom JavaScript required) or keep any inline `<script>` inside
+  River Pilot's opaque-origin, zero-network sandbox
   (`sandbox="allow-scripts"`, no `sessionStorage`, cookies, `<form action>`, or
   network access). Plain `window.localStorage` persists per brief across
   revisions, theme switches, tab switches, and restarts (up to 64 KiB per brief).

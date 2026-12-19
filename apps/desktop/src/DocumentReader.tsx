@@ -77,7 +77,7 @@ export const DocumentReader = memo(function DocumentReader({
         : !doc.text.trim()
           ? 'Nothing to save'
           : isHtmlBrief(doc.text)
-            ? 'Replies starting with raw HTML cannot be saved as a Markdown brief'
+            ? 'Replies starting with raw HTML cannot be saved as a Markdown artifact'
             : undefined;
 
   const copyReply = (anchor: HTMLElement | null = copyButton.current) => {
@@ -114,11 +114,11 @@ export const DocumentReader = memo(function DocumentReader({
               className="reader-action"
               disabled={saving || Boolean(unavailableReason)}
               aria-busy={saving || undefined}
-              title={unavailableReason ?? 'Save reply as a brief'}
+              title={unavailableReason ?? 'Save reply as an artifact'}
               onClick={() => !unavailableReason && saveReaderAsBrief(doc, fallbackTitle)}
             >
               <SaveIcon size={13} />
-              <span>{saving ? 'Saving…' : 'Save as Brief'}</span>
+              <span>{saving ? 'Saving…' : 'Save as Artifact'}</span>
             </button>
           )}
           <button

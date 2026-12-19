@@ -767,8 +767,8 @@ function PlanSession({
                   ? 'Plan Markdown'
                   : plan?.kind === 'brief'
                     ? isRichHtmlBrief
-                      ? 'Brief HTML'
-                      : 'Brief Markdown'
+                      ? 'Artifact HTML'
+                      : 'Artifact Markdown'
                     : 'Note Markdown'
               }
             />
@@ -838,7 +838,7 @@ function PlanSession({
                     label: isPlan
                       ? 'Copy plan'
                       : plan?.kind === 'brief'
-                        ? 'Copy brief'
+                        ? 'Copy artifact'
                         : 'Copy note',
                     copy: (anchor) => {
                       const text = previewMarkdownRef.current;
@@ -858,7 +858,7 @@ function PlanSession({
               savedBrief
                 ? () => [
                     {
-                      label: 'Download brief',
+                      label: 'Download artifact',
                       run: () => void downloadBrief(savedBrief, preview.current),
                     },
                   ]

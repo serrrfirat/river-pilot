@@ -9,6 +9,9 @@ pub mod auth;
 pub mod backoff;
 pub mod build;
 pub mod chat;
+pub mod claude_code;
+#[cfg(all(test, unix))]
+mod claude_code_tests;
 pub mod compaction;
 pub mod context;
 pub mod coordinator;

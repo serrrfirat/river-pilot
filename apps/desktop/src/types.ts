@@ -1308,7 +1308,8 @@ export interface ModelList {
   providers?: string[];
 }
 
-export type ProviderApi = 'responses' | 'messages' | 'interactions' | 'chat';
+/** `claude-code` runs the user's installed Claude Code; its `baseUrl` names the program. */
+export type ProviderApi = 'responses' | 'messages' | 'interactions' | 'chat' | 'claude-code';
 
 /** A place models run (`crates/core/src/provider.rs`). */
 export interface ProviderConfig {
@@ -1879,7 +1880,7 @@ export const defaultConfig: Config = {
   sidebarTabs: { needsYou: false },
   webLinks: { defaultBrowser: false },
   prLinks: { defaultBrowser: false },
-  briefs: { richHtml: false },
+  briefs: { richHtml: true },
   statusBar: {},
   webSearch: { dailyLimit: 10_000, threadDailyLimit: 50, baseUrl: 'https://google.serper.dev' },
   worktrees: { branchPrefix: 'river-pilot/', location: 'adjacent', directory: '' },

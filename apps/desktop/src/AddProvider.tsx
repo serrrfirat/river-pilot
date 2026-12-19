@@ -518,6 +518,8 @@ function ConnectStep({
   const keyed = preset.connect === 'key';
   const single = preset.providers.length === 1;
   const template = preset.providers[0];
+  // Claude Code: a program on this computer, which its `baseUrl` names.
+  const program = template?.api === 'claude-code';
   const env = presetEnv(preset);
   const [key, setKey] = useState('');
   const [useEnv, setUseEnv] = useState(false);
@@ -584,7 +586,7 @@ function ConnectStep({
               sameServer(provider.baseUrl, next[0].baseUrl),
           )
         : undefined;
-  const invalidUrl = !!baseUrl.trim() && !isHttpUrl(baseUrl);
+  const invalidUrl = !program && !!baseUrl.trim() && !isHttpUrl(baseUrl);
   const ready =
     !twin &&
     !invalidUrl &&
@@ -727,7 +729,13 @@ function ConnectStep({
           />
         </label>
       )}
-      {local && (
+      {local && program && (
+        <p className="muted">
+          River Pilot runs <code>{address}</code> on this computer. If you haven’t signed in to it
+          yet, open a terminal, run <code>{address}</code>, and type <code>/login</code>.
+        </p>
+      )}
+      {local && !program && (
         <p className="muted">
           River Pilot connects to {preset.name} at <code>{address}</code>.
         </p>
@@ -739,7 +747,8 @@ function ConnectStep({
       )}
       {twin && (
         <p className="add-provider-error" role="alert">
-          {hostOf(twin.baseUrl)} is set up already, as {twin.name || twin.id}.
+          {program ? preset.name : hostOf(twin.baseUrl)} is set up already, as{' '}
+          {twin.name || twin.id}.
         </p>
       )}
       {error &&
@@ -805,10 +814,10 @@ function ConnectStep({
           )}
           {!custom && single && (
             <label>
-              <span>Base URL</span>
+              <span>{program ? 'Program' : 'Base URL'}</span>
               <input
                 ref={urlField}
-                aria-label="Provider base URL"
+                aria-label={program ? `${preset.name} program` : 'Provider base URL'}
                 placeholder={template.baseUrl}
                 value={baseUrl}
                 spellCheck={false}
@@ -841,7 +850,7 @@ function ConnectStep({
         {phase === 'checking' && (
           <span className="add-provider-checking" role="status">
             <span className="add-provider-spinner" aria-hidden="true" />
-            Checking {hostOf(next[0]?.baseUrl ?? '')}…
+            Checking {program ? preset.name : hostOf(next[0]?.baseUrl ?? '')}…
           </span>
         )}
         {custom && error?.checked && (

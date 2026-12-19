@@ -116,7 +116,7 @@ function saveButton(): HTMLButtonElement | undefined {
     ...container.querySelectorAll<HTMLButtonElement>(
       '.workspace-panel:not([hidden]) .reader-action',
     ),
-  ].find((button) => /Save as Brief|Saving…/.test(button.textContent ?? ''));
+  ].find((button) => /Save as Artifact|Saving…/.test(button.textContent ?? ''));
 }
 
 beforeEach(() => {
@@ -232,7 +232,7 @@ it('saves a reply unchanged as a brief in the same thread, deduplicates clicks, 
   const button = saveButton();
   expect(button).toBeDefined();
   expect(button!.disabled).toBe(false);
-  expect(button!.textContent).toBe('Save as Brief');
+  expect(button!.textContent).toBe('Save as Artifact');
 
   // Double-clicking while in flight sends only one `create_brief` call.
   await act(async () => {
@@ -479,7 +479,7 @@ it('reports create_brief refusals to the owning thread via report(), keeps the r
   });
   expect(container.querySelector('.reader-pane')).not.toBeNull();
   expect(saveButton()?.disabled).toBe(false);
-  expect(saveButton()?.textContent).toBe('Save as Brief');
+  expect(saveButton()?.textContent).toBe('Save as Artifact');
 });
 
 it('prevents duplicate saves across thread switch and remount, and opens the brief when back on the thread', async () => {

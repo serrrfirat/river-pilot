@@ -21,7 +21,11 @@ export default defineConfig({
   },
   test: {
     include: ['tests/**/*.test.{ts,tsx}'],
-    setupFiles: ['tests/window-width.setup.ts', 'tests/web-locks.setup.ts'],
+    setupFiles: [
+      'tests/window-width.setup.ts',
+      'tests/web-locks.setup.ts',
+      'tests/artifact-view.setup.ts',
+    ],
     execArgv,
   },
 });

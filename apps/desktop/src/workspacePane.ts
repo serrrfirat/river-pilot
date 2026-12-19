@@ -38,13 +38,14 @@ const LEGACY_PLACEMENT_KEY = 'river-pilot-pane-placement';
 
 /**
  * This device's choice of how the workspace pane opens: as tabs above the chat, or in a sidebar
- * beside it.
+ * beside it. With no choice made it is the sidebar, so an artifact an agent makes opens beside
+ * the conversation that made it.
  */
 export const paneStart = storedPreference<PanePlacement>('river-pilot-pane-start', (saved) => {
   if (saved === 'beside' || saved === 'takeover') return saved;
   const legacy =
     typeof sessionStorage === 'undefined' ? null : sessionStorage.getItem(LEGACY_PLACEMENT_KEY);
-  return legacy === 'beside' ? 'beside' : 'takeover';
+  return legacy === 'takeover' ? 'takeover' : 'beside';
 });
 
 /**

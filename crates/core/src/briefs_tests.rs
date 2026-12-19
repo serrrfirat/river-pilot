@@ -76,6 +76,74 @@ fn a_brief_round_trips_through_the_store() -> Result<()> {
 }
 
 #[tokio::test]
+async fn an_agent_s_new_brief_opens_in_its_thread_and_a_saved_reply_does_not() -> Result<()> {
+    struct Opened(std::sync::Mutex<Vec<Value>>);
+    impl Events for Opened {
+        fn emit(&self, event: &str, payload: Value) -> Result<()> {
+            if event == "river-pilot-open-document" {
+                self.0.lock().unwrap().push(payload);
+            }
+            Ok(())
+        }
+    }
+    let root = tempfile::tempdir()?;
+    let state = Arc::new(State::new(
+        Install {
+            root: root.path().into(),
+            resource_dir: root.path().into(),
+            system_config_dir: root.path().into(),
+            version: "test".into(),
+        },
+        Store::open(root.path())?,
+        Config::default(),
+        None,
+    )?);
+    let events = Arc::new(Opened(std::sync::Mutex::new(Vec::new())));
+    let core = Core::new(state, events.clone(), Arc::new(NoopPlatform));
+    let id = {
+        let mut store = core.state.store.lock();
+        let id = thread(&mut store, "Writer")?;
+        let mut writer = store.thread(&id)?;
+        writer.active_turn = true;
+        store.save_thread(&writer)?;
+        id
+    };
+
+    let made = execute(
+        &core,
+        &id,
+        "create_brief",
+        json!({"title":"Deploys","summary":"This week","text":"<!DOCTYPE html><html><body><h1>Deploys</h1></body></html>"}),
+        true,
+    )
+    .await?;
+    let made = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        core.state.store.lock().thread(&id)?.document,
+        format!("artifact:{made}"),
+        "the agent's new page is the thread's document"
+    );
+    assert_eq!(*events.0.lock().unwrap(), vec![json!(id)]);
+
+    // A reply the user saves is opened by the window that saved it.
+    execute(
+        &core,
+        &id,
+        "create_brief",
+        json!({"title":"Saved reply","summary":"A reply kept","text":"Kept."}),
+        false,
+    )
+    .await?;
+    assert_eq!(
+        core.state.store.lock().thread(&id)?.document,
+        format!("artifact:{made}")
+    );
+    assert_eq!(events.0.lock().unwrap().len(), 1);
+    core.state.agent.shutdown();
+    Ok(())
+}
+
+#[tokio::test]
 async fn agent_tools_create_update_and_list_briefs() -> Result<()> {
     struct Quiet;
     impl Events for Quiet {
