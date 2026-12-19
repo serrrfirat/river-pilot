@@ -1,6 +1,6 @@
 /* The new River Pilot, drawn in the near.com look: Figtree 500/600, near grays, a dark shell with a
    white inset panel, gray framed boxes, black primary buttons, near green for the brand and
-   "Recommended". River's logo, in River's own navy and blue, sits top-left.
+   "Recommended". The word "Pilot" sits top-left, where the sidebar starts.
    Ported from the "River Pilot design" board (round 7), whose prototype draws the same classes;
    everything is scoped to .rp, the app's root, which fills the window. */
 .rp {
@@ -874,40 +874,18 @@
   gap: 10px;
   padding: 0 2px 14px;
 }
-/* River's own ground: navy opening into a strong blue on a 135-degree line, white marks */
-.rp {
-  --rv-ground: linear-gradient(135deg, #0a1433, #183584 62%, #1f4196);
-}
-.rp .rv-chip {
+/* the app's name, where the sidebar starts: the word alone, in the shell's ink */
+.rp .wordmark {
   display: inline-flex;
   align-items: center;
   height: 34px;
-  padding: 0 13px 0 12px;
-  border-radius: 10px;
-  background: var(--rv-ground);
+  padding: 0 7px;
   color: #fff;
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.1),
-    0 0 0 1px rgb(0 0 0 / 0.25);
-}
-.rp .rv-logo {
-  display: block;
-  width: auto;
-}
-/* River's tile: its mark in white on its ground. Unscoped, so the board's header can wear it too. */
-.rv-tile {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  border-radius: 26%;
-  background: linear-gradient(135deg, #0a1433, #183584 62%, #1f4196);
-  color: #fff;
-  vertical-align: middle;
-}
-.rv-tile svg {
-  display: block;
-  width: 62%;
-  height: auto;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  user-select: none;
 }
 .rp .rail-new {
   width: 28px;

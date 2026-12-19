@@ -14,7 +14,7 @@ import {
 } from '../data/model';
 import { go, openSettings, usePlace } from '../data/route';
 import { useApp } from '../data/store';
-import { RiverChip, ChiefAvatar } from '../ui/brand';
+import { ChiefAvatar, Wordmark } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { Shape } from '../ui/Shape';
 import { modelLabel } from '../ui/models';
@@ -157,10 +157,10 @@ export const Rail = memo(function Rail({
   );
 
   return (
-    <aside className="rail" aria-label="River Pilot">
+    <aside className="rail" aria-label="Pilot">
       <div className="rail-drag" data-tauri-drag-region />
       <div className="logo">
-        <RiverChip />
+        <Wordmark />
         <button
           className="rail-new"
           type="button"
