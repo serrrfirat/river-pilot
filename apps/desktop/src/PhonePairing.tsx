@@ -75,31 +75,18 @@ function words(error: unknown) {
 }
 
 /**
- * Pair a phone: lets phones connect where they can't yet, opens a one-time
- * code and shows it until a phone presents it. Then it asks the user to Allow that phone, naming the exact attempt it
- * answers, until it is allowed, denied, the sheet closes, or the code ends.
- * Whether the code has expired is the daemon's to say, by its own clock: the
- * window counts down only what the daemon tells it is left. Every call goes
- * to this window's own host, so a code opened on a linked host's Settings is
- * answered here, in the window that opened it.
+ * What Pair a phone runs, for any window that shows it: the code, the
+ * phone waiting for Allow, and how the code ended, as the daemon says
+ * (see `PairPhone`). `restore` says focus should go back to the trigger
+ * once the session closes.
  */
-export function PairPhone({
-  ready,
+export function usePairPhone({
   off = false,
   rests,
-  fallback,
   fail,
 }: {
-  ready: boolean;
-  /** Phones can't connect until one is paired: a code lets them first. */
   off?: boolean;
-  /**
-   * The daemon turns phones off by itself (`PhoneStatus.rests`). Where it
-   * doesn't, the user has the switch, and a code never turns phones on.
-   */
   rests: boolean;
-  /** Where focus goes when the sheet closes while Pair a phone is disabled. */
-  fallback: RefObject<HTMLElement | null>;
   fail(error: unknown): void;
 }) {
   const [session, setSession] = useState<Session>();
@@ -110,9 +97,6 @@ export function PairPhone({
   // One `left` behind as the window went away never asks for phones again.
   const current = useRef<{ id: number; offer?: string; left?: boolean }>(undefined);
   const sessions = useRef(0);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLHeadingElement>(null);
   const restore = useRef(false);
   const report = useRef(fail);
   const resting = useRef(rests);
@@ -265,25 +249,6 @@ export function PairPhone({
           : session.secret
             ? 'code'
             : 'opening';
-  useLayoutEffect(() => {
-    if (phase === 'none') {
-      if (restore.current) {
-        const target =
-          trigger.current && !trigger.current.disabled ? trigger.current : fallback.current;
-        target?.focus();
-      }
-      restore.current = false;
-      return;
-    }
-    const focused = document.activeElement;
-    if (
-      !focused ||
-      focused === document.body ||
-      focused === trigger.current ||
-      panel.current?.contains(focused)
-    )
-      heading.current?.focus();
-  }, [phase, fallback]);
 
   /** Whether the session still wants its code: not closed, replaced or left. */
   const wanted = (id: number) => current.current?.id === id && !current.current.left;
@@ -449,6 +414,86 @@ export function PairPhone({
   };
 
   const showingQr = !!session?.secret && !session.waiting && !session.outcome && !session.up;
+  return {
+    session,
+    phase,
+    expanded,
+    setExpanded,
+    showingQr,
+    restoreRef: restore,
+    pair,
+    again,
+    close,
+    copy,
+    allow,
+    deny,
+  };
+}
+
+/**
+ * Pair a phone: lets phones connect where they can't yet, opens a one-time
+ * code and shows it until a phone presents it. Then it asks the user to Allow that phone, naming the exact attempt it
+ * answers, until it is allowed, denied, the sheet closes, or the code ends.
+ * Whether the code has expired is the daemon's to say, by its own clock: the
+ * window counts down only what the daemon tells it is left. Every call goes
+ * to this window's own host, so a code opened on a linked host's Settings is
+ * answered here, in the window that opened it.
+ */
+export function PairPhone({
+  ready,
+  off = false,
+  rests,
+  fallback,
+  fail,
+}: {
+  ready: boolean;
+  /** Phones can't connect until one is paired: a code lets them first. */
+  off?: boolean;
+  /**
+   * The daemon turns phones off by itself (`PhoneStatus.rests`). Where it
+   * doesn't, the user has the switch, and a code never turns phones on.
+   */
+  rests: boolean;
+  /** Where focus goes when the sheet closes while Pair a phone is disabled. */
+  fallback: RefObject<HTMLElement | null>;
+  fail(error: unknown): void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const {
+    session,
+    phase,
+    expanded,
+    setExpanded,
+    showingQr,
+    restoreRef,
+    pair,
+    again,
+    close,
+    copy,
+    allow,
+    deny,
+  } = usePairPhone({ off, rests, fail });
+  useLayoutEffect(() => {
+    if (phase === 'none') {
+      if (restoreRef.current) {
+        const target =
+          trigger.current && !trigger.current.disabled ? trigger.current : fallback.current;
+        target?.focus();
+      }
+      restoreRef.current = false;
+      return;
+    }
+    const focused = document.activeElement;
+    if (
+      !focused ||
+      focused === document.body ||
+      focused === trigger.current ||
+      panel.current?.contains(focused)
+    )
+      heading.current?.focus();
+  }, [phase, fallback, restoreRef]);
 
   return (
     <>

@@ -18,6 +18,7 @@ import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { ClaudeShare } from './ClaudeShare';
 import { ComputersGroups } from './ComputersPage';
+import { PhonesGroup } from './PhonesPage';
 import { ConnectorsPage } from './ConnectorsPage';
 import { Providers } from './ProvidersPage';
 import { DeleteRows, UpdateRows } from './PrivacyParts';
@@ -521,23 +522,10 @@ function Agents() {
 }
 
 function Computers() {
-  const config = useApp((state) => state.config);
   return (
     <>
       <ComputersGroups />
-      <Group title="Phones">
-        <Row
-          id="phones"
-          title="Allow phones to connect"
-          about="Off until you turn it on. A phone you pair sees your threads and works in them, encrypted end to end. Pair one from the classic Settings for now."
-        >
-          <Switch
-            on={!!config.phones?.enabled}
-            label="Allow phones to connect"
-            onChange={(enabled) => save({ phones: { enabled } })}
-          />
-        </Row>
-      </Group>
+      <PhonesGroup />
     </>
   );
 }

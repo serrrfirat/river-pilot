@@ -145,3 +145,54 @@
 .rp .hst-sub progress::-moz-progress-bar {
   background: var(--ink);
 }
+/* Phones: one that is connected now, and the code and the phone that used it */
+.rp .srow b .dot-on {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  vertical-align: 1px;
+}
+.rp .pair {
+  outline: none;
+}
+.rp .pair > div {
+  flex: 1;
+  min-width: 0;
+}
+.rp .pair .acts {
+  margin-top: 10px;
+  gap: 8px;
+}
+.rp .pair-digits {
+  display: block;
+  margin: 6px 0 4px;
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.rp .pair-left {
+  font-variant-numeric: tabular-nums;
+}
+.rp .pair small.set-err {
+  color: var(--bad);
+}
+.rp .srow-note.set-err {
+  display: block;
+  margin-top: 0;
+}
+.rp .pair > .ord-i {
+  align-self: flex-start;
+}
+.rp .pair:not(.is-ask) > .ord-i {
+  margin-right: -6px;
+}
+.rp .key.is-name {
+  font-family: inherit;
+  font-size: 13.5px;
+}
