@@ -6,6 +6,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { DaemonCapabilities, FileHost, FileThread } from '../src/hooks';
 import { HtmlPreview } from '../src/HtmlPreview';
+import { workflow } from '../src/api';
+import { briefPagePath } from '../src/pageBridge';
 import { clearPageGrants, decidePage, GESTURE_REPORT_WAIT_MS } from '../src/pageBridge';
 import { deliverPagePreview } from '../src/pagePreview';
 import {
@@ -20,6 +22,10 @@ import {
 import type { PageReply } from '../src/types';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('../src/api', async (original) => ({
+  ...(await original<typeof import('../src/api')>()),
+  workflow: vi.fn(),
+}));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn(async () => undefined) }));
 const { submit } = vi.hoisted(() => ({ submit: vi.fn(async () => undefined) }));
@@ -56,6 +62,7 @@ beforeEach(() => {
   });
   submit.mockReset();
   submit.mockResolvedValue(undefined);
+  vi.mocked(workflow).mockReset();
   localStorage.clear();
   clearPageGrants();
   vi.mocked(openUrl).mockClear();
@@ -71,7 +78,14 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function mount({ pageReplies = true }: { pageReplies?: boolean } = {}) {
+async function mount({
+  pageReplies = true,
+  brief,
+}: {
+  pageReplies?: boolean;
+  /** The artifact the page is, rather than a workspace file. */
+  brief?: string;
+} = {}) {
   await act(async () => {
     root.render(
       <DaemonCapabilities value={['page_reply']}>
@@ -80,8 +94,10 @@ async function mount({ pageReplies = true }: { pageReplies?: boolean } = {}) {
             <HtmlPreview
               html="<button>Go</button>"
               name="app.html"
-              path="pages/app.html"
-              dir="/ws"
+              path={brief ? briefPagePath(brief) : 'pages/app.html'}
+              resolvedPath={brief ? briefPagePath(brief) : undefined}
+              syntheticIdentity={!!brief}
+              dir={brief ? undefined : '/ws'}
               host={null}
               quoteTarget={{ threadId: 'thread-1', locked: false }}
               pageReplies={pageReplies}
@@ -155,7 +171,7 @@ it('answers the MCP Apps handshake and ping, with replies off too, and nothing e
   expect(answer(heard, 2)).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
   await request(frame, 3, 'ui/request-display-mode', { mode: 'fullscreen' });
   expect(answer(heard, 3)?.result).toEqual({ mode: 'inline' });
-  await request(frame, 4, 'tools/call', { name: 'search', arguments: {} });
+  await request(frame, 4, 'resources/read', { uri: 'ui://poll' });
   expect(answer(heard, 4)?.error).toMatchObject({ code: -32601 });
   await request(frame, 5, 'ui/message', text('Hi'));
   expect(answer(heard, 5)?.error).toMatchObject({ code: -32000 });
@@ -297,4 +313,62 @@ it('reads requests and notifications, and turns messages and links into page rep
     url: 'https://example.com',
     nonce,
   });
+});
+
+it('lets an artifact’s page read and write its shared data as tools, and only its own', async () => {
+  vi.mocked(workflow).mockImplementation(async (_thread, operation, input) => {
+    const asked = input as Record<string, unknown>;
+    if (operation === 'write_artifact_data')
+      return { collection: asked.collection, key: asked.key, value: asked.value, revision: 1 };
+    if (operation === 'artifact_data') throw new Error('Artifact not found in this thread');
+    throw new Error(`unexpected ${operation}`);
+  });
+  const { frame, heard } = await mount({ brief: 'poll-1' });
+  await request(frame, 1, 'ui/initialize', {
+    appInfo: { name: 'Poll', version: '1' },
+    appCapabilities: {},
+    protocolVersion: MCP_APPS_PROTOCOL,
+  });
+  expect(answer(heard, 1)?.result).toMatchObject({ hostCapabilities: { serverTools: {} } });
+  await request(frame, 2, 'tools/list');
+  expect(
+    (answer(heard, 2)?.result as { tools: { name: string }[] }).tools.map(({ name }) => name),
+  ).toEqual(['read_data', 'write_data']);
+
+  // No gesture needed: the page keeps its data as it keeps its localStorage.
+  await request(frame, 3, 'tools/call', {
+    name: 'write_data',
+    // The page cannot name another artifact: River Pilot fills in its own.
+    arguments: { id: 'someone-else', collection: 'votes', key: 'ana', value: { place: 'Thai' } },
+  });
+  await settle();
+  expect(workflow).toHaveBeenCalledWith('thread-1', 'write_artifact_data', {
+    id: 'poll-1',
+    collection: 'votes',
+    key: 'ana',
+    value: { place: 'Thai' },
+  });
+  expect(answer(heard, 3)?.result).toMatchObject({
+    structuredContent: { collection: 'votes', key: 'ana', revision: 1 },
+  });
+  // A refusal is the tool's result, for the page to read.
+  await request(frame, 4, 'tools/call', { name: 'read_data', arguments: {} });
+  await settle();
+  expect(answer(heard, 4)?.result).toEqual({
+    content: [{ type: 'text', text: 'Artifact not found in this thread' }],
+    isError: true,
+  });
+  await request(frame, 5, 'tools/call', { name: 'run_shell', arguments: {} });
+  expect(answer(heard, 5)?.error).toMatchObject({ code: -32602 });
+});
+
+it('offers no tools to a workspace file’s page', async () => {
+  const { frame, heard } = await mount();
+  await request(frame, 1, 'tools/list');
+  expect(answer(heard, 1)?.result).toEqual({ tools: [] });
+  await request(frame, 2, 'tools/call', { name: 'read_data', arguments: {} });
+  expect(answer(heard, 2)?.error).toMatchObject({ code: -32602 });
+  expect(vi.mocked(workflow).mock.calls.map(([, operation]) => operation)).not.toContain(
+    'artifact_data',
+  );
 });
