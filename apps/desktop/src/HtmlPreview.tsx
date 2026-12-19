@@ -887,6 +887,7 @@ export function HtmlPreview({
   syntheticIdentity = false,
   needsHuman,
   toolbar,
+  onSelection,
 }: {
   html: string;
   name: string;
@@ -937,6 +938,8 @@ export function HtmlPreview({
    * absent, the icon gets a row of its own above the page.
    */
   toolbar?: HTMLElement | null;
+  /** Hears the text selected in the page each time the selection changes, empty when none. */
+  onSelection?(text: string): void;
 }) {
   const actions = useContext(Actions);
   const keys = useContext(KeyConfig);
@@ -2094,6 +2097,8 @@ export function HtmlPreview({
     setAsking(draft);
   });
 
+  const selected = useEffectEvent((text: string) => onSelection?.(text));
+
   /** A trusted gesture the isolated world saw in the frame at `at`. */
   const gestured = useEffectEvent((session: string, at: number) => {
     if (!pageReplies || !shown || shown.session !== session) return;
@@ -2106,7 +2111,10 @@ export function HtmlPreview({
     if (!shown) return;
     return onPagePreview(shown.session, (event) => {
       if (event.kind === 'link') handleLink(event.href, event.external === true);
-      else if (event.kind === 'selection') selection.current = event.text;
+      else if (event.kind === 'selection') {
+        selection.current = event.text;
+        selected(event.text);
+      }
       else if (event.kind === 'interact') {
         if (frame.current?.closest('.document-pane')) {
           window.dispatchEvent(new Event(WORKSPACE_FRAME_INTERACT));

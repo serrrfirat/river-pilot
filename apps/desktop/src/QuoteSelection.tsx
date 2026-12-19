@@ -56,16 +56,20 @@ export type QuoteTarget = { threadId: string; locked: boolean };
 export function DocumentQuote({
   scroller,
   target,
+  comment,
 }: {
   scroller: RefObject<HTMLElement | null>;
   target?: QuoteTarget;
+  /** Offers to comment on the selected text, which is still selected when this runs. */
+  comment?(): void;
 }) {
-  if (!target) return null;
+  if (!target && !comment) return null;
   return (
     <QuoteSelection
       scroller={scroller}
-      quote={(text) => quoteInMessage(target.threadId, text)}
-      disabled={target.locked}
+      quote={(text) => target && quoteInMessage(target.threadId, text)}
+      disabled={!target || target.locked}
+      comment={comment}
     />
   );
 }
@@ -147,6 +151,7 @@ export const QuoteSelection = memo(function QuoteSelection({
   scroller,
   quote,
   remember,
+  comment,
   disabled = false,
 }: {
   scroller: RefObject<HTMLElement | null>;
@@ -156,12 +161,15 @@ export const QuoteSelection = memo(function QuoteSelection({
    * message it was selected in; absent while memory is off.
    */
   remember?(text: string, itemId: string): void;
+  /** Offers to comment on the selected text, which is still selected when this runs. */
+  comment?(): void;
   disabled?: boolean;
 }) {
   const keys = useContext(KeyConfig);
   const layer = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const rememberButton = useRef<HTMLButtonElement>(null);
+  const commentButton = useRef<HTMLButtonElement>(null);
   /** Where the buttons go, and the one message the selection lies in, if one. */
   const [spot, setSpot] = useState<{ left: number; top: number; item?: string }>();
   useEffect(() => {
@@ -199,7 +207,12 @@ export const QuoteSelection = memo(function QuoteSelection({
       if (typeof event.button === 'number' && event.button !== 0) return;
       if (event.ctrlKey) return;
       const target = event.target as Node;
-      if (button.current?.contains(target) || rememberButton.current?.contains(target)) return;
+      if (
+        button.current?.contains(target) ||
+        rememberButton.current?.contains(target) ||
+        commentButton.current?.contains(target)
+      )
+        return;
       dragging = true;
       refresh();
     };
@@ -286,6 +299,33 @@ export const QuoteSelection = memo(function QuoteSelection({
               stroke="currentColor"
               strokeWidth="1.5"
               d="M4 2.5h8a1 1 0 0 1 1 1v10l-5-3-5 3v-10a1 1 0 0 1 1-1z"
+            />
+          </svg>
+        </button>
+      )}
+      {spot && comment && (
+        <button
+          ref={commentButton}
+          type="button"
+          className="quote-selection-button comment"
+          aria-label="Comment"
+          title="Comment on this"
+          style={{ left: spot.left + (disabled ? 0 : SIZE + GAP), top: spot.top }}
+          // Keep the selection: the comment reads it.
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            setSpot(undefined);
+            comment();
+            document.getSelection()?.removeAllRanges();
+          }}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+              d="M3.2 3h9.6c.7 0 1.2.5 1.2 1.2v6c0 .7-.5 1.2-1.2 1.2H8.4L5.3 13.6v-2.2H3.2c-.7 0-1.2-.5-1.2-1.2v-6C2 3.5 2.5 3 3.2 3Z"
             />
           </svg>
         </button>
