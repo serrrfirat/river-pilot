@@ -688,7 +688,6 @@ where
     let builder = tauri::Builder::default()
         .manage(crate::browser::Pages::default())
         .manage(crate::page_preview::PagePreviews::default())
-        .manage(crate::claude_terminal::ClaudeTerminals::default())
         .manage(crate::media_protocol::MediaStreams::default())
         .register_asynchronous_uri_scheme_protocol(
             crate::page_preview::scheme(),
@@ -1030,11 +1029,6 @@ where
             save_file,
             crate::file_dialog::pick_path,
             crate::clone_repo::clone_repository,
-            crate::claude_terminal::claude_terminal_open,
-            crate::claude_terminal::claude_terminal_input,
-            crate::claude_terminal::claude_terminal_resize,
-            crate::claude_terminal::claude_terminal_detach,
-            crate::claude_terminal::claude_terminal_close,
             open_config,
             attach_resumed,
             attach_badge,

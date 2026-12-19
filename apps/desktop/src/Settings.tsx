@@ -29,6 +29,7 @@ import { useModelCatalog } from './model-catalog';
 import { modelEffort, modelEfforts } from './models';
 import type { Updates } from './UpdateControls';
 import type { ChatgptAccount } from './ChatgptControls';
+import { ClaudeArtifactsSettings } from './ClaudeAccount';
 import { ProviderSettings } from './ProviderSettings';
 import { WorkingFolder } from './WorkingFolder';
 import { WorktreeCleanupSettings } from './WorktreeCleanupSettings';
@@ -1130,6 +1131,15 @@ export function Settings({
                       easier to look at than to read. Takes effect from each thread’s next turn.
                       HTML artifacts open in the Artifacts pane whatever this setting says.
                     </p>
+                    {config.claudeArtifacts && !isSharedClient && (
+                      <ClaudeArtifactsSettings
+                        toggle={check(
+                          ['claudeArtifacts', 'publish'],
+                          config.claudeArtifacts.publish,
+                          'Publish artifacts to claude.ai',
+                        )}
+                      />
+                    )}
                   </SettingsGroup>
                 )}
                 <SettingsGroup title="HTML previews">

@@ -131,7 +131,9 @@ export function installHost(scene: Scene): LabReport {
         const params = (args.params ?? {}) as Record<string, unknown>;
         const perThread = scene.threads[String(params.threadId)];
         if (perThread && method in perThread) return replay(perThread[method]);
-        return method in scene.backend ? replay(scene.backend[method]) : miss(`backend ${method}`);
+        return method in scene.backend
+          ? replay(scene.backend[method], params)
+          : miss(`backend ${method}`);
       }
       if (command === 'workflow') {
         // Reads are in the scene, a thread's under its id and the rest under ''.

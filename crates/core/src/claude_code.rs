@@ -104,6 +104,7 @@ pub(crate) fn spawn(
         read_only: start.read_only,
         keep_alive: KEEP_ALIVE,
         claude_home: claude_code::default_claude_home(),
+        artifacts: crate::share_claude::enabled(core),
     };
     let notified = core.clone();
     let signed_in: claude_code::SignedIn = Arc::new(move |signed_in| {

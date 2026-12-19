@@ -175,7 +175,7 @@ import {
 } from './splitView';
 import { ThreadPanes } from './ThreadPanes';
 import { ThreadFamily } from './ThreadFamily';
-import { FirstRun, SetupAppearance, SetupBack } from './FirstRun';
+import { FirstRun, SetupAppearance, SetupArtifacts, SetupBack } from './FirstRun';
 import { SetupPresets } from './HowItWorks';
 import { ImportDialog } from './ImportRecent';
 import { HostGlyph } from './HostGlyph';
@@ -630,8 +630,11 @@ export function App() {
   }, [instanceName]);
   const [welcome, setWelcome] = useState<WelcomeState | null>(null);
   // Where the setup wizard is once a folder is chosen: still on the folder until Continue,
-  // the theme, or the provider. A launch that already has its folder resumes at the provider.
-  const [setupStep, setSetupStep] = useState<'folder' | 'appearance' | 'connect'>('connect');
+  // the theme, artifacts on claude.ai, or the provider. A launch that already has its folder
+  // resumes at the provider.
+  const [setupStep, setSetupStep] = useState<'folder' | 'appearance' | 'artifacts' | 'connect'>(
+    'connect',
+  );
   const dismissWelcome = useCallback(async () => {
     await invoke('backend', { method: 'dismiss_welcome', params: {} });
     setWelcome((value) => (value ? { ...value, dismissed: true } : value));
@@ -2495,7 +2498,6 @@ export function App() {
         memory: 'Memory',
         analytics: 'Analytics',
         simulator: 'Simulator',
-        'claude-terminal': 'Claude Code',
         plan: 'Plan',
         'new-plan': 'New plan',
         browser: 'Web page',
@@ -6189,11 +6191,17 @@ export function App() {
           ) : welcome && !welcome.dismissed && setupStep === 'appearance' ? (
             <SetupAppearance
               back={() => setSetupStep('folder')}
+              next={() => setSetupStep('artifacts')}
+            />
+          ) : welcome && !welcome.dismissed && setupStep === 'artifacts' ? (
+            <SetupArtifacts
+              publishing={!!config.claudeArtifacts?.publish}
+              back={() => setSetupStep('appearance')}
               next={() => setSetupStep('connect')}
             />
           ) : welcome && !welcome.dismissed ? (
             <Welcome
-              back={() => setSetupStep('appearance')}
+              back={() => setSetupStep('artifacts')}
               config={config}
               presets={presets}
               addProvider={() => setAddingProvider(true)}

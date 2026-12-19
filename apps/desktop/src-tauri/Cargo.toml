@@ -26,7 +26,6 @@ chrono = "0.4"
 fs-err = "3"
 indicatif = "0.18.6"
 parking_lot = "0.12"
-portable-pty = "0.9"
 river-pilot-core = { path = "../../../crates/core" }
 river-pilot-daemon = { path = "../../../crates/daemon" }
 river-pilot-harness = { path = "../../../crates/harness" }

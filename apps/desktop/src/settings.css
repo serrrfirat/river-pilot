@@ -1684,3 +1684,19 @@ dialog.modal.phone-pairing .phone-pairing-actions button {
   color: var(--warning);
   font-weight: 550;
 }
+
+/* Settings › Artifacts' claude.ai block: the group's own rhythm, under a heading of its own. */
+.claude-artifacts {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
+}
+.claude-artifacts > p {
+  margin: 0;
+}
+.claude-artifacts > .settings-heading {
+  margin: 0;
+}
+.claude-artifacts-status {
+  font-size: 13px;
+}

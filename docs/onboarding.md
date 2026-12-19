@@ -61,7 +61,9 @@ river-pilot-daemon onboard doctor
 
 ## Desktop first launch
 
-On first launch, River Pilot asks for a working folder, then model access. Adding an
+On first launch, River Pilot asks for a working folder, a theme, whether to
+share artifacts on claude.ai (optional: [Artifacts on
+claude.ai](settings.md#artifacts-on-claudeai)), then model access. Adding an
 API-key provider in **Settings → Providers** checks the provider by listing its
 models before saving. When a provider answers, the wizard's last step offers
 **Start first thread**, which opens an empty thread in the folder you chose, and,

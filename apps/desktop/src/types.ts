@@ -1513,6 +1513,8 @@ export interface Config {
    * threads author Markdown briefs and Settings does not offer the toggle.
    */
   briefs?: { richHtml: boolean };
+  /** Claude Code publishes artifacts to claude.ai (`claude-artifacts.toml`); signing in with Claude turns it on. */
+  claudeArtifacts?: { publish: boolean };
   /** Absent on older daemons: use the built-in status bar widgets and order. */
   statusBar?: StatusBarConfig;
   worktrees: {
@@ -1875,6 +1877,7 @@ export const defaultConfig: Config = {
   webLinks: { defaultBrowser: false },
   prLinks: { defaultBrowser: false },
   briefs: { richHtml: true },
+  claudeArtifacts: { publish: false },
   statusBar: {},
   webSearch: { dailyLimit: 10_000, threadDailyLimit: 50, baseUrl: 'https://google.serper.dev' },
   worktrees: { branchPrefix: 'river-pilot/', location: 'adjacent', directory: '' },

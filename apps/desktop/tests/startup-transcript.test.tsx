@@ -427,6 +427,9 @@ it('hides empty sidebar sections only on the folder step and restores them when 
     expect(visibility('.sidebar-focus')).toBe(state);
   };
   shown('visible');
+  // Connect, back to Artifacts, Appearance, then the folder.
+  await act(back);
+  shown('visible');
   await act(back);
   shown('visible');
   await act(back);
@@ -452,6 +455,8 @@ it('goes back through setup’s steps from the window’s own Back', async () =>
   expect(container.querySelector('.setup-nav button')).toBeNull();
   expect(titleButton('Back').disabled).toBe(false);
   expect(titleButton('Forward').disabled).toBe(true);
+  await act(async () => titleButton('Back').click());
+  expect(step()).toBe('Artifacts');
   await act(async () => titleButton('Back').click());
   expect(step()).toBe('Appearance');
   await act(async () => titleButton('Back').click());

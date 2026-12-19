@@ -1389,6 +1389,7 @@ pub const EVENTS: &[&str] = &[
     "river-pilot-notices",
     crate::provider_billing::VERSION_EVENT,
     "river-pilot-chatgpt",
+    crate::claude_account::EVENT,
     crate::peers::HOST_MODELS_CHANGED,
     "river-pilot-open-document",
     "river-pilot-peer-synced",
@@ -2947,6 +2948,10 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "check_provider"
                     | "web_search_set_key"
                     | "web_search_remove_key"
+                    | "claude_account_begin"
+                    | "claude_account_code"
+                    | "claude_account_cancel"
+                    | "claude_account_sign_out"
                     | "provider_sharing_set"
                     | "provider_billing"
                     | "provider_billing_checkout_subscription"
@@ -5659,6 +5664,12 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("chatgpt_relay_fail", Replay::Unsafe),
     ("web_search", Replay::Unsafe),
     ("web_search_set_key", Replay::Unsafe),
+    // Asks Claude Code whether it is signed in; changes nothing.
+    ("claude_account_status", Replay::Safe),
+    ("claude_account_begin", Replay::Unsafe),
+    ("claude_account_code", Replay::Unsafe),
+    ("claude_account_cancel", Replay::Unsafe),
+    ("claude_account_sign_out", Replay::Unsafe),
     ("web_search_remove_key", Replay::Unsafe),
     #[cfg(river_pilot_chatgpt_sign_in)]
     ("chatgpt_cancel", Replay::Unsafe),
@@ -5823,6 +5834,11 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("chatgpt_retry", &[]),
     ("web_search", &[]),
     ("web_search_set_key", &["key"]),
+    ("claude_account_status", &[]),
+    ("claude_account_begin", &[]),
+    ("claude_account_code", &["code"]),
+    ("claude_account_cancel", &[]),
+    ("claude_account_sign_out", &[]),
     ("web_search_remove_key", &[]),
     ("open_external", &["path", "cwd", "host"]),
     ("open_image", &["path", "cwd", "host"]),
@@ -6595,6 +6611,29 @@ async fn backend_method(
         "web_search" => {
             let settings = state.config.lock().web_search.clone();
             Ok(state.web_search.status(&settings))
+        }
+        "claude_account_status" => Ok(serde_json::to_value(
+            crate::claude_account::account().status().await,
+        )?),
+        "claude_account_begin" => {
+            let account = crate::claude_account::account();
+            account.begin(core).await?;
+            Ok(serde_json::to_value(account.status().await)?)
+        }
+        "claude_account_code" => {
+            let code = params["code"]
+                .as_str()
+                .context("claude_account_code takes the code")?;
+            crate::claude_account::account().code(code).await?;
+            Ok(json!({}))
+        }
+        "claude_account_cancel" => {
+            crate::claude_account::account().cancel(core);
+            Ok(json!({}))
+        }
+        "claude_account_sign_out" => {
+            crate::claude_account::account().sign_out(core).await?;
+            Ok(json!({}))
         }
         "web_search_set_key" => {
             let key = params["key"]

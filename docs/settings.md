@@ -27,6 +27,7 @@ after a rollback.
 | `worktree.toml`, `worktree-cleanup.toml` | Worktree setup timeout and merged-worktree cleanup ([Folders and worktrees](workspaces.md)) |
 | `web-search-mode.toml`, `web-search.toml` | Web search mode and Serper limits ([Web search](web-search.md)) |
 | `share-providers.toml` | Bring-your-own HTTP share destinations ([Custom HTTP share destinations](byo-http-sharing.md)) |
+| `claude-artifacts.toml` | Whether Claude Code publishes artifacts to claude.ai ([Artifacts on claude.ai](#artifacts-on-claudeai)) |
 | `phones.toml` | Whether phones may connect, and where ([Phones](phones.md)) |
 | `updates.toml` | Automatic update checks ([Privacy](privacy.md)) |
 | `send-after-turn.toml` | Send after the turn ([Using River Pilot](using-river-pilot.md#send-after-the-turn)) |
@@ -70,6 +71,34 @@ graphical session the window runs in, not to a daemon under `systemd --user`.
 A lock that systemd refuses is reported once in the log and not retried. The
 window holds one only for a daemon that sends it its state as it attaches
 (the `keep_awake_state` capability); against an older daemon it holds none.
+
+## Artifacts on claude.ai
+
+**Settings → Agent → Artifacts → Sign in with Claude** (also an optional step of
+first-run setup) lets Claude Code publish the artifacts agents make to
+claude.ai. Signing in with Claude is only for this: threads keep the models
+they run on.
+
+River Pilot runs Claude Code's own `claude auth login`, which opens your
+browser; if the page shows a code instead of finishing by itself, paste it
+into the field River Pilot shows. Claude Code keeps the sign-in, as it does at
+a terminal, and River Pilot never reads it. Where Claude Code is not
+installed, the sign-in installs it first with its official installer.
+
+Signing in turns publishing on (`publish = true` in `claude-artifacts.toml`).
+Then each HTML artifact an agent makes is published to claude.ai by a
+background `claude` run that may use only its Artifact tool, and every new
+revision of it is published as a new version of the same page. A page is
+private to you until you share it on claude.ai. claude.ai is also the first
+place offered when you share an artifact yourself, and threads that run on
+Claude Code get its Artifact tool. Unsharing asks Claude Code to delete the
+page, and says so when it could not. Artifacts on
+claude.ai need a Pro, Max, Team or Enterprise plan.
+
+**Publish artifacts to claude.ai** turns publishing off and on again without
+signing out. **Sign out of Claude** stops publishing and signs Claude Code
+out on this computer, for the `claude` command too. If Claude Code is signed
+out when it publishes, a Needs-you card asks you to sign in again.
 
 ## Web links
 

@@ -2480,6 +2480,7 @@ async fn execute_inner(
             })?;
             if agent {
                 core.emit("river-pilot-open-document", id)?;
+                crate::share_claude::publish_new(core, id, &brief);
             }
             plan_result(brief, agent)
         }
