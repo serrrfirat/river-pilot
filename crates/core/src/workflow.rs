@@ -2553,10 +2553,18 @@ async fn execute_inner(
             plan_result(plan, agent)
         }
         "create_brief" => {
+            let mut input = input.clone();
+            let from_files = crate::artifact_bundle::from_path(
+                core,
+                id,
+                &mut input,
+                agent && peer_policy.is_none(),
+            )
+            .await?;
             // An agent's new brief opens in its thread's pane beside the chat, as a new plan
             // does; one the user saves from a reply is opened by the window that saved it.
             let brief = state.store.lock().with_journal_actor(actor, |store| {
-                let brief = store.create_brief(id, input.clone())?;
+                let brief = store.create_brief(id, input)?;
                 if agent && let Some(artifact) = brief["id"].as_str() {
                     store.patch(json!({"id": id, "document": format!("artifact:{artifact}")}))?;
                 }
@@ -2566,13 +2574,21 @@ async fn execute_inner(
                 core.emit("river-pilot-open-document", id)?;
                 crate::share_claude::publish_new(core, id, &brief);
             }
-            plan_result(brief, agent)
+            with_files(plan_result(brief, agent), from_files)
         }
         "update_brief" => {
-            let (brief, edit_image_refs) =
-                state.store.lock().with_journal_actor(actor, |store| {
-                    store.update_brief_with_image_refs(id, input.clone())
-                })?;
+            let mut input = input.clone();
+            let from_files = crate::artifact_bundle::from_path(
+                core,
+                id,
+                &mut input,
+                agent && peer_policy.is_none(),
+            )
+            .await?;
+            let (brief, edit_image_refs) = state
+                .store
+                .lock()
+                .with_journal_actor(actor, |store| store.update_brief_with_image_refs(id, input))?;
             if peer_policy.is_none() && (agent || !shared_client) && !edit_image_refs.is_empty() {
                 crate::markdown_images::capture_refs(core, id, edit_image_refs).await;
             }
@@ -2584,7 +2600,7 @@ async fn execute_inner(
                     artifact_id,
                 );
             }
-            plan_result(brief, agent)
+            with_files(plan_result(brief, agent), from_files)
         }
         "set_brief_state" => state.store.lock().set_brief_state(id, input)?,
         "set_brief_states" => crate::briefs::set_states(core, input).await?,
@@ -4082,6 +4098,14 @@ fn workflow_markdown_texts(operation: &str, input: &Value) -> Vec<String> {
         _ => {}
     }
     texts
+}
+
+/// `result` with what publishing a page from files read, for the agent.
+fn with_files(mut result: Value, from_files: Option<Value>) -> Value {
+    if let (Some(fields), Some(from_files)) = (result.as_object_mut(), from_files) {
+        fields.insert("fromFiles".into(), from_files);
+    }
+    result
 }
 
 fn plan_result(mut plan: Value, agent: bool) -> Value {

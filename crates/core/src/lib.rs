@@ -35,6 +35,9 @@ pub mod api_keys;
 pub mod app;
 #[cfg(test)]
 mod approval_grant_tests;
+pub mod artifact_bundle;
+#[cfg(test)]
+mod artifact_bundle_tests;
 pub mod artifact_comments;
 #[cfg(test)]
 mod artifact_comments_tests;

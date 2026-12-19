@@ -364,6 +364,14 @@ agent saves new versions, and its pages work as they do beside the chat. Click t
 thread's name in the window's bar to go back to it. Comments and versions stay in River
 Pilot's main window.
 
+## Big pages built from files
+
+An agent can build a large artifact, such as a clickable prototype or a design board, as
+ordinary files in its workspace: a page with its stylesheets, scripts, images and fonts
+beside it. Each time it publishes them, River Pilot puts them together into one page and
+saves it as the artifact's next version, so versions, comments and sharing work as for any
+other artifact. Pages have no network, so fonts and libraries must be among those files.
+
 ## Slides, sheets and whiteboards
 
 Ask an agent for a deck, a sheet you can edit, a whiteboard or a long write-up and it makes

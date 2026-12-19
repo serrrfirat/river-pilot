@@ -273,6 +273,34 @@ window (the menu bar's other actions bring the main window forward); on Linux
 and Windows the system draws the title bar and Ctrl+W closes it. A download
 from the page asks where to save over the window that asked.
 
+### A page from files
+
+A page too large for one tool call, such as an app prototype or a design board,
+stays as files in the agent's workspace: an HTML page with the stylesheets,
+scripts, images and fonts it links in its folder. The agent edits them with
+its file tools and passes `path` (the page, or a folder holding `index.html`)
+to `create_brief` instead of `text`, then to `update_brief` after each round of
+changes, with no need to read the page back for its revision
+(`crates/core/src/artifact_bundle.rs`). River Pilot inlines what the page links
+by a relative address into one self-contained page and saves it as the
+artifact's next version:
+
+| Linked as | Becomes |
+| --- | --- |
+| `<link rel="stylesheet">`, CSS `@import` | `<style>` (an import's media list becomes `@media`) |
+| `<script src>` | An inline script; a classic `defer` script moves to where the body ends |
+| `<img src>`, `srcset`, `<video poster>`, media `src`, icons, CSS `url()` | `data:` addresses |
+
+Only files in the page's folder or below it are read, never through a
+symbolic link out of it, never a `.git` folder or River Pilot's own folders,
+and only for an agent's own call on a thread of this computer. A missing file,
+a link out of the folder, a stylesheet that imports itself, or a module
+script that imports other files (which one page can't hold) fails the call
+and names the file; network addresses are left as they are, load nothing,
+and are listed back to the agent under `fromFiles.offline`. The bundled page
+counts against the 2 MiB an artifact holds, and a page over it names its
+largest files.
+
 ## Templates
 
 An artifact's page can be a deck, a sheet, a whiteboard or a long document

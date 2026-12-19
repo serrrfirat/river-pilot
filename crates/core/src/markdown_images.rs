@@ -511,7 +511,7 @@ fn has_uri_scheme(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
 }
 
-fn percent_decode_or_raw(s: &str) -> String {
+pub(crate) fn percent_decode_or_raw(s: &str) -> String {
     if !s.contains('%') {
         return s.to_owned();
     }
@@ -565,7 +565,7 @@ fn is_single_normal_component(name: &str) -> bool {
 
 /// Expands `$TMPDIR/...` / `${TMPDIR}/...` against `thread_tmpdir`, then
 /// resolves `~/` and relative paths against `cwd`.
-fn resolve_ref_path(ref_path: &str, cwd: &str, thread_tmpdir: Option<&Path>) -> PathBuf {
+pub(crate) fn resolve_ref_path(ref_path: &str, cwd: &str, thread_tmpdir: Option<&Path>) -> PathBuf {
     if let Some(tmpdir) = thread_tmpdir {
         if let Some(rest) = ref_path
             .strip_prefix("$TMPDIR/")
@@ -583,7 +583,7 @@ fn resolve_ref_path(ref_path: &str, cwd: &str, thread_tmpdir: Option<&Path>) -> 
     join_document_path(ref_path, cwd)
 }
 
-enum ProtectedClass {
+pub(crate) enum ProtectedClass {
     /// Allowed to capture from disk.
     Allowed,
     /// Already stored inside this daemon's own verified `captures/` or
@@ -596,7 +596,7 @@ enum ProtectedClass {
 
 /// Mirrors `check_peer_image_path_confinement` (`session.rs`) for protected
 /// River Pilot directories and verified `captures/` / `attachments/` subtrees.
-fn classify_protected(
+pub(crate) fn classify_protected(
     resolved: &Path,
     canon_root: Option<&Path>,
     strict_denied: &[PathBuf],
