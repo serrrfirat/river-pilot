@@ -236,6 +236,31 @@ runs only those two tools, refuses agents and any thread whose agent may not
 use them (a shared or restricted thread, the memory agent), holds each
 artifact to 30 reads a minute with a 60 second wait, and stores nothing.
 
+## Templates
+
+An artifact's page can be a deck, a sheet, a whiteboard or a long document
+without writing any script: the agent marks plain HTML (the
+`artifact-templates` skill) and River Pilot adds the look and the behavior
+(`apps/desktop/src/briefTemplates.ts`). The look applies wherever the page is
+shown, including gallery thumbnails, printing and a downloaded copy, where
+nothing runs; the behavior runs only in the reader, before the page's own
+scripts.
+
+| Marker | In the reader |
+| --- | --- |
+| `data-rp-deck` with `data-rp-slide` children | One 16:9 slide at a time, fitted to the pane, with a bar (previous, count, next, Notes, All slides). Arrows, Page Up/Down, space, Home, End, N for speaker notes (`data-rp-notes`), Esc for every slide at once. Layouts: `title`, `section`, `split`, `big-number`. |
+| `table[data-rp-sheet]` | Cells edit in place (Enter, F2 or typing; Tab, arrows, Esc). Sort by a column, add and delete rows, Download CSV. `data-type="number"` columns sort by value, and `data-rp-totals` sums them. |
+| `data-rp-board` with `data-rp-note` children | Sticky notes to drag, write on, recolor, add (or double-click the board) and delete. Arrow keys move a focused note. `data-rp-frame` draws a labelled area. |
+| `data-rp-doc`, `data-rp-toc` | A readable column and a table of contents built from the `h2` and `h3` headings. |
+
+What people change in a sheet or a board goes to the artifact's shared data
+(collections `sheets` and `boards`, keyed by the marker's name), where the
+agent reads it with `read_data`; the HTML keeps only the starting rows and
+notes. Where the page has no tools to call (an earlier version on view, an
+unsaved draft), it keeps the change in its own `localStorage` and says
+**Saved on this computer**. A deck remembers its slide and view in
+`localStorage`.
+
 ## Persistent `localStorage`
 
 Interactive HTML previews can use standard `window.localStorage` (`getItem`,

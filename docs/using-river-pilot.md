@@ -350,6 +350,16 @@ in a folder, a Folder column and a folder filter appear beside **Archived**. A f
 while it holds an artifact. Pins and folders are kept by the host that owns the artifact,
 so a new version keeps them and every window that lists it shows them.
 
+## Slides, sheets and whiteboards
+
+Ask an agent for a deck, a sheet you can edit, a whiteboard or a long write-up and it makes
+an artifact that works like one. A deck shows one slide at a time: use the arrow keys, **N**
+for speaker notes and **Esc** to see every slide. In a sheet, type into a cell, press Enter
+or Tab to move on, sort by a column and download it as CSV. On a whiteboard, drag notes,
+double-click to add one and pick a color from the bar. What you change in a sheet or a
+whiteboard is saved with the artifact, and the agent reads it when you ask about it. See
+[Interactive pages](interactive-pages.md#templates) for the details.
+
 ## Answering questions
 
 Questions focus their choices, or the answer box when there are no choices. A

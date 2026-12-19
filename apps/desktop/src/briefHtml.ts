@@ -5,6 +5,12 @@
  * the authoring setting is currently toggled on.
  */
 
+import {
+  needsTemplateRuntime,
+  TEMPLATE_RUNTIME,
+  TEMPLATE_STYLES,
+  usesTemplates,
+} from './briefTemplates';
 import type { Artifact } from './types';
 
 export type BriefTheme = 'light' | 'dark';
@@ -3465,6 +3471,22 @@ export function prepareBriefHtml(
     baseStyle.after(runtimeScript);
   }
 
+  // The starters' look follows the base styles and precedes the brief's own,
+  // so an author can still restyle a slide; their runtime precedes author
+  // scripts, which may then read `window.RiverPilotTemplates`.
+  if (usesTemplates(doc)) {
+    const templateStyle = doc.createElement('style');
+    templateStyle.setAttribute('data-river-pilot-templates', 'true');
+    templateStyle.textContent = TEMPLATE_STYLES;
+    baseStyle.after(templateStyle);
+    if (needsTemplateRuntime(doc)) {
+      const templateScript = doc.createElement('script');
+      templateScript.setAttribute('data-river-pilot-templates', 'true');
+      templateScript.textContent = TEMPLATE_RUNTIME;
+      templateStyle.after(templateScript);
+    }
+  }
+
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }
 
@@ -3552,7 +3574,9 @@ export async function briefFileHtml(
   // As a parser reads it back: line breaks as `\n`, NUL as U+FFFD.
   heading.textContent = title.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
   const base = doc.createElement('style');
-  base.textContent = BRIEF_BASE_STYLES;
+  base.textContent = usesTemplates(doc)
+    ? `${BRIEF_BASE_STYLES}\n${TEMPLATE_STYLES}`
+    : BRIEF_BASE_STYLES;
   doc.head.prepend(charset, policy, heading, base);
   const page = `${DOCTYPE}${root.outerHTML}`;
 

@@ -30,6 +30,10 @@ const BUILTIN: &[(&str, &str)] = &[
     ),
     ("brief", include_str!("../../../skills/brief/SKILL.md")),
     (
+        "artifact-templates",
+        include_str!("../../../skills/artifact-templates/SKILL.md"),
+    ),
+    (
         "chief-of-staff",
         include_str!("../../../skills/chief-of-staff/SKILL.md"),
     ),
