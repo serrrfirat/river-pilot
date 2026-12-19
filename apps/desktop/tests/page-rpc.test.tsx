@@ -8,7 +8,14 @@ import { DaemonCapabilities, FileHost, FileThread } from '../src/hooks';
 import { HtmlPreview } from '../src/HtmlPreview';
 import { workflow } from '../src/api';
 import { briefPagePath } from '../src/pageBridge';
-import { clearPageGrants, decidePage, GESTURE_REPORT_WAIT_MS } from '../src/pageBridge';
+import {
+  clearPageGrants,
+  clearPageModelGrants,
+  decidePage,
+  GESTURE_REPORT_WAIT_MS,
+  pageModelDecision,
+} from '../src/pageBridge';
+import { questionFromRpc, samplingResult } from '../src/pageModel';
 import { deliverPagePreview } from '../src/pagePreview';
 import {
   downloadName,
@@ -71,6 +78,7 @@ beforeEach(() => {
   vi.mocked(workflow).mockReset();
   localStorage.clear();
   clearPageGrants();
+  clearPageModelGrants();
   vi.mocked(openUrl).mockClear();
   container = document.createElement('div');
   toolbar = document.createElement('div');
@@ -382,6 +390,146 @@ it('lets an artifact’s page read and write its shared data as tools, and only 
   expect(workflow).toHaveBeenCalledWith('thread-1', 'artifact_files', { id: 'poll-1' });
   await request(frame, 5, 'tools/call', { name: 'run_shell', arguments: {} });
   expect(answer(heard, 5)?.error).toMatchObject({ code: -32602 });
+});
+
+it('lets an artifact’s page ask its thread’s model once the user allows it', async () => {
+  vi.mocked(workflow).mockImplementation(async (_thread, operation, input) => {
+    if (operation !== 'ask_artifact_model') throw new Error(`unexpected ${operation}`);
+    const asked = input as { messages: { text: string }[] };
+    return { text: `Paris (${asked.messages.length})`, model: 'test/model', truncated: false };
+  });
+  const { frame, heard } = await mount({ brief: 'quiz-1' });
+  await request(frame, 1, 'ui/initialize', {
+    appInfo: { name: 'Quiz', version: '1' },
+    appCapabilities: {},
+    protocolVersion: MCP_APPS_PROTOCOL,
+  });
+  expect(answer(heard, 1)?.result).toMatchObject({ hostCapabilities: { sampling: {} } });
+
+  // The first question waits for the user, with no toggle until they answer.
+  await request(frame, 2, 'sampling/createMessage', {
+    messages: [text('Capital of France?')],
+    systemPrompt: 'One word.',
+    maxTokens: 50,
+  });
+  expect(answer(heard, 2)).toBeUndefined();
+  expect(workflow).not.toHaveBeenCalled();
+  const stripe = container.querySelector('[aria-label="Model access"]')!;
+  expect(stripe.textContent).toContain('Allow this artifact to ask this thread’s model?');
+  expect(toolbar.querySelector('.html-preview-model-toggle')).toBeNull();
+
+  const always = [...stripe.querySelectorAll('button')].find((b) => b.textContent === 'Always')!;
+  await act(async () => always.click());
+  await settle();
+  expect(workflow).toHaveBeenCalledWith('thread-1', 'ask_artifact_model', {
+    id: 'quiz-1',
+    messages: [{ role: 'user', text: 'Capital of France?' }],
+    system: 'One word.',
+  });
+  expect(answer(heard, 2)?.result).toEqual({
+    role: 'assistant',
+    content: { type: 'text', text: 'Paris (1)' },
+    model: 'test/model',
+    stopReason: 'endTurn',
+  });
+  expect(container.querySelector('[aria-label="Model access"]')).toBeNull();
+
+  // Allowed, the next question goes straight to the model.
+  await request(frame, 3, 'sampling/createMessage', {
+    messages: [
+      text('Capital of Italy?'),
+      { role: 'assistant', content: { type: 'text', text: 'Rome' } },
+      text('And Spain?'),
+    ],
+    maxTokens: 50,
+  });
+  await settle();
+  expect(answer(heard, 3)?.result).toMatchObject({ content: { text: 'Paris (3)' } });
+
+  // The toolbar's model icon blocks it again, and the page hears why.
+  const toggle = toolbar.querySelector<HTMLButtonElement>('.html-preview-model-toggle')!;
+  expect(toggle.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => toggle.click());
+  expect(
+    pageModelDecision({ threadId: 'thread-1', host: null, path: briefPagePath('quiz-1') }),
+  ).toBe('never');
+  await request(frame, 4, 'sampling/createMessage', { messages: [text('Hi')], maxTokens: 5 });
+  expect(answer(heard, 4)?.error).toMatchObject({ code: -32000 });
+  expect(workflow).toHaveBeenCalledTimes(2);
+});
+
+it('refuses held questions when the user says Never, and a model failure reaches the page', async () => {
+  vi.mocked(workflow).mockRejectedValue(new Error('This page asked the model 10 times'));
+  const { frame, heard } = await mount({ brief: 'quiz-2' });
+  for (const id of [1, 2, 3, 4, 5])
+    await request(frame, id, 'sampling/createMessage', { messages: [text(`Q${id}`)] });
+  // Four questions wait for the user; the fifth is refused at once.
+  expect(answer(heard, 5)?.error).toMatchObject({ code: -32000 });
+  const stripe = container.querySelector('[aria-label="Model access"]')!;
+  const never = [...stripe.querySelectorAll('button')].find((b) => b.textContent === 'Never')!;
+  await act(async () => never.click());
+  for (const id of [1, 2, 3, 4]) expect(answer(heard, id)?.error).toMatchObject({ code: -32000 });
+  expect(workflow).not.toHaveBeenCalled();
+
+  const toggle = toolbar.querySelector<HTMLButtonElement>('.html-preview-model-toggle')!;
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  await act(async () => toggle.click());
+  await request(frame, 6, 'sampling/createMessage', { messages: [text('Q6')] });
+  await settle();
+  expect(answer(heard, 6)?.error).toEqual({
+    code: -32603,
+    message: 'This page asked the model 10 times',
+  });
+});
+
+it('asks no model for a workspace file’s page', async () => {
+  const { frame, heard } = await mount();
+  await request(frame, 1, 'ui/initialize', {
+    appInfo: { name: 'Page', version: '1' },
+    appCapabilities: {},
+    protocolVersion: MCP_APPS_PROTOCOL,
+  });
+  expect(answer(heard, 1)?.result).not.toMatchObject({ hostCapabilities: { sampling: {} } });
+  await request(frame, 2, 'sampling/createMessage', { messages: [text('Hi')] });
+  expect(answer(heard, 2)?.error).toMatchObject({ code: -32000 });
+  expect(container.querySelector('[aria-label="Model access"]')).toBeNull();
+});
+
+it('reads a page’s question as text messages only', () => {
+  expect(
+    questionFromRpc({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'a' },
+            { type: 'text', text: 'b' },
+          ],
+        },
+      ],
+      systemPrompt: '  ',
+      maxTokens: 9,
+      temperature: 0.2,
+    }),
+  ).toEqual({ messages: [{ role: 'user', text: 'a\nb' }] });
+  expect(questionFromRpc({})).toBe('sampling/createMessage needs messages');
+  expect(questionFromRpc({ messages: [] })).toBe('A question has 1 to 50 messages');
+  expect(
+    questionFromRpc({ messages: [{ role: 'user', content: { type: 'image', data: 'x' } }] }),
+  ).toBe('River Pilot passes only text to the model');
+  expect(questionFromRpc({ messages: [text('a')], tools: [{ name: 'x' }] })).toBe(
+    'River Pilot asks the model for a page without tools',
+  );
+  expect(
+    questionFromRpc({ messages: [{ role: 'assistant', content: { type: 'text', text: 'a' } }] }),
+  ).toBe('A question ends with a user message');
+  expect(
+    questionFromRpc({ messages: [{ role: 'system', content: { type: 'text', text: 'a' } }] }),
+  ).toBe('A message’s role is user or assistant');
+  expect(questionFromRpc({ messages: [text('x'.repeat(64 * 1024 + 1))] })).toBe(
+    'A question’s messages hold at most 64 KiB of text',
+  );
+  expect(samplingResult({ text: 'cut', model: 'm', truncated: true }).stopReason).toBe('maxTokens');
 });
 
 it('offers no tools to a workspace file’s page', async () => {

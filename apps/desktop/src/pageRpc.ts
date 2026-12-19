@@ -20,6 +20,7 @@ export const MCP_APPS_PROTOCOL = '2026-01-26';
 export const RPC_INVALID_REQUEST = -32600;
 export const RPC_METHOD_NOT_FOUND = -32601;
 export const RPC_INVALID_PARAMS = -32602;
+export const RPC_INTERNAL_ERROR = -32603;
 /** MCP Apps' code for a request the host or user declined. */
 export const RPC_DENIED = -32000;
 
@@ -187,11 +188,13 @@ export function initializeResult(options: {
   replies: boolean;
   /** Whether the page has tools to call (`pageTools.ts`): an artifact's page does. */
   tools?: boolean;
+  /** Whether the page may ask its thread's model (`pageModel.ts`): an artifact's page may. */
+  sampling?: boolean;
   width?: number;
   height?: number;
   styles?: Record<string, string>;
 }) {
-  const { theme, replies, tools, width, height, styles } = options;
+  const { theme, replies, tools, sampling, width, height, styles } = options;
   return {
     protocolVersion: MCP_APPS_PROTOCOL,
     hostInfo: { name: 'River Pilot', version: '1' },
@@ -200,6 +203,7 @@ export function initializeResult(options: {
       downloadFile: {},
       ...(replies ? { message: { text: {} }, openLinks: {} } : {}),
       ...(tools ? { serverTools: {} } : {}),
+      ...(sampling ? { sampling: {} } : {}),
     },
     hostContext: {
       theme,

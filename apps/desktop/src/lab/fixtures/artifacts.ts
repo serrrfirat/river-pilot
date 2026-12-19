@@ -30,6 +30,9 @@ const dashboard = `<!DOCTYPE html>
 .fill { height: 100%; background: var(--accent); border-radius: 5px; }
 .row.hot .fill { background: var(--warn); }
 .row output { text-align: right; font-variant-numeric: tabular-nums; }
+.ask { margin-top: 20px; }
+.ask button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+.ask p { color: var(--muted); margin: 10px 0 0; max-width: 65ch; }
 </style></head><body><main>
 <h1>Deploy failures by service</h1>
 <p class="lede">Last 7 days across 142 deploys. Checkout is the outlier.</p>
@@ -45,6 +48,33 @@ const dashboard = `<!DOCTYPE html>
 <div class="row"><span>billing</span><div class="track"><div class="fill" style="width:22%"></div></div><output>2</output></div>
 <div class="row"><span>edge</span><div class="track"><div class="fill" style="width:11%"></div></div><output>1</output></div>
 </div>
+<section class="ask"><button type="button" id="why">Ask what to look at first</button><p id="said" aria-live="polite"></p></section>
+<script>
+// Asks the thread's model through the MCP Apps bridge (sampling/createMessage).
+let next = 1;
+const waiting = new Map();
+addEventListener('message', (event) => {
+  const reply = event.data;
+  if (reply && reply.jsonrpc === '2.0' && waiting.has(reply.id)) {
+    waiting.get(reply.id)(reply);
+    waiting.delete(reply.id);
+  }
+});
+const call = (method, params) => new Promise((resolve) => {
+  const id = next++;
+  waiting.set(id, resolve);
+  parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+});
+document.getElementById('why').addEventListener('click', async () => {
+  const said = document.getElementById('said');
+  said.textContent = 'Asking…';
+  const answer = await call('sampling/createMessage', {
+    messages: [{ role: 'user', content: { type: 'text', text: 'Checkout caused 9 of the 17 failed deploys this week. In one sentence, what should the team look at first?' } }],
+    maxTokens: 200,
+  });
+  said.textContent = answer.result ? answer.result.content.text : answer.error.message;
+});
+</script>
 </main></body></html>`;
 
 const options = `<!DOCTYPE html>
@@ -322,6 +352,15 @@ function labComments(artifacts: Artifact[]): Map<string, ArtifactComment[]> {
     ],
   ]);
 }
+
+/** `ask_artifact_model` for the threads owning artifacts: the dashboard's question, answered. */
+export const artifactModelAnswers = {
+  ask_artifact_model: () => ({
+    text: 'Start with checkout’s payment health check: 7 of its 9 failures timed out there after Tuesday’s retry change.',
+    model: 'anthropic/claude-sonnet-4-6',
+    truncated: false,
+  }),
+};
 
 /** `artifact_comments` and the comment operations for the threads owning `artifacts`. */
 export function artifactCommentReads(artifacts: Artifact[]): Record<string, unknown> {

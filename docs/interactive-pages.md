@@ -149,10 +149,11 @@ do. River Pilot is the host; `src/pageRpc.ts` reads the messages.
 
 | Method | River Pilot's answer |
 | --- | --- |
-| `ui/initialize` | `protocolVersion`, `hostInfo`, `hostCapabilities` (`logging`, plus `message` and `openLinks` while page replies are on) and `hostContext` (`theme`, `displayMode: "inline"`, `platform: "desktop"`, `locale`, `timeZone`, the frame's size, and River Pilot's colours and fonts as MCP Apps style variables) |
+| `ui/initialize` | `protocolVersion`, `hostInfo`, `hostCapabilities` (`logging`, plus `message` and `openLinks` while page replies are on, and `serverTools` and `sampling` for an artifact's page) and `hostContext` (`theme`, `displayMode: "inline"`, `platform: "desktop"`, `locale`, `timeZone`, the frame's size, and River Pilot's colours and fonts as MCP Apps style variables) |
 | `ui/message` | Sent to the thread as a page reply, text blocks only; `{}` once saved |
 | `ui/open-link` | Opened as `river-pilot.open` opens a link; `{}` once opened |
 | `tools/list`, `tools/call` | An artifact's page: `read_data` and `write_data`, its shared data, and `list_files`, `read_file` and `write_file`, its files (below). Other pages: no tools |
+| `sampling/createMessage` | An artifact's page, once the user allows it: the answer of its thread's model, `{ role: "assistant", content: { type: "text", text }, model, stopReason }` (below). Other pages: error `-32000` |
 | `ui/download-file` | Each embedded file (`text`, or base64 `blob`; no links to fetch) saved where the user picks in the save dialog; `{}`, or `{ isError: true }` when cancelled |
 | `ui/request-display-mode` | `{ mode: "inline" }` |
 | `ping` | `{}` |
@@ -196,6 +197,27 @@ artifact, in `artifact_files` on the host owning the artifact
 (`crates/core/src/artifact_files.rs`). Agents list them and read text files
 with `read_artifact_file`. They go with the artifact, and travel in the
 thread's archive.
+
+### Asking the model
+
+An artifact's page asks the model of the thread that owns it with MCP's
+`sampling/createMessage`: text messages (`user` and `assistant`, ending with
+`user`), an optional `systemPrompt`, and no tools. River Pilot sends them to
+that thread's model on the user's own provider, after a fixed preamble that
+says a page wrote them, with nothing else from the thread: no chat, files,
+records or tools. `maxTokens`, `temperature` and `modelPreferences` are
+ignored. A thread running in Claude Code cannot be asked this way.
+
+The page's first question waits on a stripe above it, **Allow this artifact to
+ask this thread's model?**, until the user picks **Always** or **Never**,
+remembered for that artifact in that thread (`localStorage`, apart from page
+replies) and changed with the spark icon in the artifact's toolbar, which
+breathes while a question is with the model. At most 4 questions wait for that
+answer, and 3 are with the model at once; a refused one is answered `-32000`.
+The engine (`ask_artifact_model`, `crates/core/src/artifact_model.rs`) holds
+each artifact to 10 questions a minute, 50 messages and 64 KiB of text per
+question, an 8 KiB system prompt and a 2 minute wait, refuses agents, and
+stores nothing; a failure is answered `-32603` with its reason.
 
 ## Persistent `localStorage`
 

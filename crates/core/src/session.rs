@@ -564,6 +564,10 @@ impl Request {
             Self::Workflow { operation, .. } if operation == "share_create" => {
                 SHARE_UPLOAD_PEER_DEADLINE_SECS
             }
+            // A page's question waits for the model, and a little more.
+            Self::Workflow { operation, .. } if operation == "ask_artifact_model" => {
+                crate::artifact_model::TIMEOUT.as_secs() + 15
+            }
             Self::HostRun { timeout_secs, .. } => {
                 return std::time::Duration::from_secs(*timeout_secs)
                     + crate::host_exec::ANSWER_SLACK;

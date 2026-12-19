@@ -134,6 +134,7 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("artifact_files", Replay::Safe),
     ("write_artifact_file", Replay::Unsafe),
     ("read_artifact_file", Replay::Safe),
+    ("ask_artifact_model", Replay::Unsafe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -2768,6 +2769,8 @@ async fn execute_inner(
         "artifact_files" => state.store.lock().artifact_files(id, &input)?,
         "write_artifact_file" => state.store.lock().write_artifact_file(id, &input)?,
         "read_artifact_file" => state.store.lock().read_artifact_file(&input)?,
+        "ask_artifact_model" if agent => bail!("Only an artifact's page asks the model this way"),
+        "ask_artifact_model" => crate::artifact_model::ask_artifact_model(core, id, &input).await?,
         "artifact_comments" => json!(state.store.lock().artifact_comments(
             id,
             required(&input, "id")?,
@@ -3720,6 +3723,8 @@ async fn execute_inner(
         "artifact_files",
         "write_artifact_file",
         "read_artifact_file",
+        // A page's question to the model changes nothing.
+        "ask_artifact_model",
         "export",
         "activity",
         "analytics",

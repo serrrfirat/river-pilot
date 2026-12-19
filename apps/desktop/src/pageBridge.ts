@@ -442,6 +442,8 @@ export type GrantStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 const RECENCY_FLUSH_MS = 1_000;
 
 export interface PageGrantStoreOptions {
+  /** The `localStorage` key holding the answers; defaults to `PAGE_GRANTS_KEY`. */
+  key?: string;
   /** Backing storage; defaults to `window.localStorage` when available, or `null` for memory-only. */
   storage?: GrantStorage | null;
   /** Maximum entries retained before LRU eviction; defaults to `MAX_PAGE_GRANTS`. */
@@ -634,6 +636,7 @@ export function createPageGrantStore(options: PageGrantStoreOptions = {}) {
   const maxEntries = Math.max(0, options.maxEntries ?? MAX_PAGE_GRANTS);
   const now = options.now ?? Date.now;
   const recencyFlushMs = Math.max(0, options.recencyFlushMs ?? RECENCY_FLUSH_MS);
+  const storageKey = options.key ?? PAGE_GRANTS_KEY;
   const resolveStorage = (): GrantStorage | null =>
     options.storage === undefined ? defaultStorage() : options.storage;
 
@@ -795,7 +798,7 @@ export function createPageGrantStore(options: PageGrantStoreOptions = {}) {
     }
     let raw: string | null;
     try {
-      raw = storage.getItem(PAGE_GRANTS_KEY);
+      raw = storage.getItem(storageKey);
     } catch {
       applyUnsavedRestrictions();
       return;
@@ -812,14 +815,14 @@ export function createPageGrantStore(options: PageGrantStoreOptions = {}) {
   const tryWriteEntries = (storage: GrantStorage, entries: PersistedPageGrant[]): boolean => {
     try {
       if (entries.length === 0) {
-        storage.removeItem(PAGE_GRANTS_KEY);
+        storage.removeItem(storageKey);
         return true;
       }
       const payload: PersistedPageGrantsPayload = {
         version: PAGE_GRANTS_SCHEMA_VERSION,
         grants: entries,
       };
-      storage.setItem(PAGE_GRANTS_KEY, JSON.stringify(payload));
+      storage.setItem(storageKey, JSON.stringify(payload));
       return true;
     } catch {
       return false;
@@ -851,7 +854,7 @@ export function createPageGrantStore(options: PageGrantStoreOptions = {}) {
       return 'saved';
     }
     try {
-      storage.removeItem(PAGE_GRANTS_KEY);
+      storage.removeItem(storageKey);
       // Stale persisted permissions are gone; keep any in-memory `never` entries
       // tracked so a reload during this session preserves them, and mark remaining
       // in-memory `always` entries as session-only.
@@ -1082,12 +1085,24 @@ export type PageGrantStore = ReturnType<typeof createPageGrantStore>;
 
 const defaultGrants = createPageGrantStore();
 
+/** `localStorage` key storing what the user answered artifacts asking the model. */
+export const PAGE_MODEL_GRANTS_KEY = 'river-pilot-page-model-grants';
+
+/**
+ * What the user answered an artifact asking its thread's model (Always or
+ * Never), for one thread and one artifact, kept apart from page replies: a
+ * page may talk to chat and not spend the user's model, or the other way.
+ */
+const modelGrants = createPageGrantStore({ key: PAGE_MODEL_GRANTS_KEY });
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (event) => {
     if (event.key === PAGE_GRANTS_KEY || event.key === null) defaultGrants.reload();
+    if (event.key === PAGE_MODEL_GRANTS_KEY || event.key === null) modelGrants.reload();
   });
   const flushOnLeave = () => {
     defaultGrants.flush();
+    modelGrants.flush();
   };
   window.addEventListener('pagehide', flushOnLeave);
   window.addEventListener('beforeunload', flushOnLeave);
@@ -1123,7 +1138,8 @@ export function revokePage(grant: PageGrant): boolean {
 
 /** Prunes every persisted answer for a permanently deleted thread. */
 export function revokeThreadPageGrants(threadId: string): boolean {
-  return defaultGrants.revokeThread(threadId);
+  const replies = defaultGrants.revokeThread(threadId);
+  return modelGrants.revokeThread(threadId) && replies;
 }
 
 /**
@@ -1158,6 +1174,36 @@ export function subscribePageGrants(listener: () => void): () => void {
 /** Changes with every change to the grants or epochs. */
 export function pageGrantsVersion(): number {
   return defaultGrants.version();
+}
+
+/** The user's answer to `grant`'s artifact asking its thread's model; none yet if unasked. */
+export function pageModelDecision(grant: PageGrant): PageDecision | undefined {
+  return modelGrants.decision(grant);
+}
+
+/** Records and persists the user's answer to `grant`'s artifact asking the model. */
+export function decidePageModel(grant: PageGrant, decision: PageDecision): boolean {
+  return modelGrants.decide(grant, decision);
+}
+
+/** Whether `grant`'s model answer is durably persisted in storage (vs session-only). */
+export function pageModelDecisionPersisted(grant: PageGrant): boolean {
+  return modelGrants.isPersisted(grant);
+}
+
+/** Clears every answer about the model in memory and `localStorage` (for tests). */
+export function clearPageModelGrants(): boolean {
+  return modelGrants.clear();
+}
+
+/** Follows changes to the answers about the model, for `useSyncExternalStore`. */
+export function subscribePageModelGrants(listener: () => void): () => void {
+  return modelGrants.subscribe(listener);
+}
+
+/** Changes with every change to the answers about the model. */
+export function pageModelGrantsVersion(): number {
+  return modelGrants.version();
 }
 
 /** The path a preview names its document by, and keys its grants by: `path`, under `dir` unless absolute. */

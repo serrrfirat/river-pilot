@@ -44,6 +44,9 @@ mod artifact_data_tests;
 pub mod artifact_files;
 #[cfg(test)]
 mod artifact_files_tests;
+pub mod artifact_model;
+#[cfg(test)]
+mod artifact_model_tests;
 pub mod artifact_shares;
 #[cfg(test)]
 mod artifact_shares_tests;

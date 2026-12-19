@@ -35,10 +35,15 @@ import {
   isPlainObject,
   lapsePageReplies,
   MAX_PAGE_REPLY_DATA_BYTES,
+  decidePageModel,
   pageDecision,
   pageDecisionPersisted,
   pageEpoch,
   pageGrantsVersion,
+  pageModelDecision,
+  pageModelDecisionPersisted,
+  pageModelGrantsVersion,
+  subscribePageModelGrants,
   PageRateLimiter,
   parsePageMessage,
   previewDocumentPath,
@@ -59,6 +64,7 @@ import {
   messageFromRpc,
   parsePageRpc,
   RPC_DENIED,
+  RPC_INTERNAL_ERROR,
   RPC_INVALID_PARAMS,
   RPC_INVALID_REQUEST,
   RPC_METHOD_NOT_FOUND,
@@ -70,6 +76,14 @@ import {
 } from './pageRpc';
 import { currentDocumentTheme } from './briefHtml';
 import { ARTIFACT_TOOLS, callPageTool, MAX_PAGE_CALLS, toolCall, toolError } from './pageTools';
+import {
+  askPageModel,
+  MAX_ASKING,
+  MAX_WAITING_QUESTIONS,
+  questionFromRpc,
+  samplingResult,
+  type PageQuestion,
+} from './pageModel';
 import {
   buildDecisionSyncEntries,
   describeDecisionResolution,
@@ -878,6 +892,13 @@ const grantOf = (shown: ShownPreview, threadId: string): PageGrant => ({
 
 const replies = (count: number) => `${count} ${count === 1 ? 'reply' : 'replies'}`;
 
+/** A page's question to the model, held until the user allows or blocks the page. */
+interface WaitingQuestion {
+  session: string;
+  id: RpcId;
+  question: PageQuestion;
+}
+
 /**
  * Renders an HTML file interactively in an opaque-origin `river-pilot-page:` frame
  * (`sandbox="allow-scripts"`, never `allow-same-origin`). The file's bytes are
@@ -1042,6 +1063,9 @@ export function HtmlPreview({
   const lapsed = useRef(new WeakSet<PageReplyDraft>());
   /** `sending` for the session shown, to draw from. */
   const [sendingShown, setSendingShown] = useState(0);
+  /** Questions of the session shown waiting for the user's answer, and with the model. */
+  const [waitingShown, setWaitingShown] = useState(0);
+  const [askingShown, setAskingShown] = useState(0);
   const bumpSending = (session: string, by: number) => {
     const count = (sending.current.get(session) ?? 0) + by;
     if (count > 0) sending.current.set(session, count);
@@ -1085,6 +1109,16 @@ export function HtmlPreview({
   const briefId = syntheticBrief ? briefIdFromPagePath(canonicalStatePath) : undefined;
   /** The artifact whose tools its page calls, on its own thread's host. */
   const pageToolsFor = briefId && thread ? { thread, artifact: briefId } : undefined;
+  /** The answer key for this artifact asking its thread's model. */
+  const modelGrant =
+    pageToolsFor && shown
+      ? { threadId: pageToolsFor.thread, host: shown.host, path: shown.path }
+      : null;
+  useSyncExternalStore(subscribePageModelGrants, pageModelGrantsVersion, pageModelGrantsVersion);
+  const modelDecision = modelGrant ? pageModelDecision(modelGrant) : undefined;
+  const modelDecisionPersisted =
+    modelGrant && modelDecision ? pageModelDecisionPersisted(modelGrant) : true;
+  const modelAllowed = modelDecision === 'always';
   const [programmaticBindings, setProgrammaticBindings] = useState<{
     session: string;
     ids: string[];
@@ -1492,6 +1526,12 @@ export function HtmlPreview({
         setLimited(null);
         setUnsupported(null);
         setSendingShown(sending.current.get(opened.session) ?? 0);
+        // Questions of a page that is gone go with it, unanswered.
+        waitingQuestions.current = waitingQuestions.current.filter(
+          (waiting) => waiting.session === opened.session,
+        );
+        setWaitingShown(waitingQuestions.current.length);
+        setAskingShown(modelCalls.current.get(opened.session) ?? 0);
         setShown({
           ...opened,
           name,
@@ -1545,11 +1585,70 @@ export function HtmlPreview({
   /** Whether a page's save dialog is open, and how often each page session's was cancelled. */
   const savingFile = useRef(false);
   const cancelledSaves = useRef(new Map<string, number>());
+  /** Questions to the model waiting for the user's Always or Never, oldest first. */
+  const waitingQuestions = useRef<WaitingQuestion[]>([]);
+  /** Questions each page session has with the model. */
+  const modelCalls = useRef(new Map<string, number>());
   /** Answers request `id` of the page in `session`, if that page still shows. */
   const answerRpc = (session: string, message: object) => {
     if (activeSession.current !== session) return;
     frame.current?.contentWindow?.postMessage(message, '*');
   };
+  const holdQuestions = (waiting: WaitingQuestion[]) => {
+    waitingQuestions.current.splice(0, Infinity, ...waiting);
+    setWaitingShown(waiting.filter((held) => held.session === activeSession.current).length);
+  };
+  const bumpAsking = (session: string, by: number) => {
+    const count = (modelCalls.current.get(session) ?? 0) + by;
+    if (count > 0) modelCalls.current.set(session, count);
+    else modelCalls.current.delete(session);
+    if (session === activeSession.current) setAskingShown(count);
+  };
+
+  /** Asks the model the page's question and answers the page with what it said. */
+  const askModel = useEffectEvent((session: string, id: RpcId, question: PageQuestion) => {
+    if (!pageToolsFor) return;
+    if ((modelCalls.current.get(session) ?? 0) >= MAX_ASKING) {
+      answerRpc(
+        session,
+        rpcError(id, RPC_DENIED, `This page has ${MAX_ASKING} questions with the model already`),
+      );
+      return;
+    }
+    bumpAsking(session, 1);
+    void askPageModel(pageToolsFor.thread, pageToolsFor.artifact, question)
+      .then((answer) => rpcResult(id, samplingResult(answer)))
+      .catch((error: unknown) => {
+        console.debug('a page asking the model', error);
+        return rpcError(
+          id,
+          RPC_INTERNAL_ERROR,
+          error instanceof Error ? error.message : String(error),
+        );
+      })
+      .then((answer) => answerRpc(session, answer))
+      .finally(() => bumpAsking(session, -1));
+  });
+
+  /** Sends the questions `session` holds to the model, or refuses them, as the user answered. */
+  const releaseQuestions = useEffectEvent((session: string, answer: 'always' | 'never') => {
+    const held = waitingQuestions.current.filter((waiting) => waiting.session === session);
+    if (!held.length) return;
+    holdQuestions(waitingQuestions.current.filter((waiting) => waiting.session !== session));
+    for (const { id, question } of held) {
+      if (answer === 'always') askModel(session, id, question);
+      else
+        answerRpc(
+          session,
+          rpcError(id, RPC_DENIED, 'The user blocked this artifact from asking the model'),
+        );
+    }
+  });
+  // Once the user answers, here or in another window, the held questions go.
+  const shownForModel = shown?.session;
+  useEffect(() => {
+    if (modelDecision && shownForModel) releaseQuestions(shownForModel, modelDecision);
+  }, [modelDecision, shownForModel]);
 
   const acknowledge = (
     session: string,
@@ -2602,6 +2701,7 @@ export function HtmlPreview({
                 theme: currentDocumentTheme(),
                 replies: pageReplies,
                 tools: !!pageToolsFor,
+                sampling: !!pageToolsFor,
                 width: Math.round(box.width),
                 height: Math.round(box.height),
                 styles: hostStyles(),
@@ -2641,6 +2741,43 @@ export function HtmlPreview({
         case 'ui/request-display-mode':
           answerRpc(session, rpcResult(id, { mode: 'inline' }));
           return;
+        case 'sampling/createMessage': {
+          if (!pageToolsFor || !shown) {
+            answerRpc(session, rpcError(id, RPC_DENIED, 'Only an artifact’s page asks the model'));
+            return;
+          }
+          const question = questionFromRpc(params);
+          if (typeof question === 'string') {
+            answerRpc(session, rpcError(id, RPC_INVALID_PARAMS, question));
+            return;
+          }
+          const answer = pageModelDecision({
+            threadId: pageToolsFor.thread,
+            host: shown.host,
+            path: shown.path,
+          });
+          if (answer === 'always') {
+            askModel(session, id, question);
+            return;
+          }
+          if (answer === 'never') {
+            answerRpc(
+              session,
+              rpcError(id, RPC_DENIED, 'The user blocked this artifact from asking the model'),
+            );
+            return;
+          }
+          const held = waitingQuestions.current.filter((waiting) => waiting.session === session);
+          if (held.length >= MAX_WAITING_QUESTIONS) {
+            answerRpc(
+              session,
+              rpcError(id, RPC_DENIED, 'Questions already wait for the user to allow this page'),
+            );
+            return;
+          }
+          holdQuestions([...waitingQuestions.current, { session, id, question }]);
+          return;
+        }
         case 'ui/download-file': {
           const files = downloadsFromRpc(params);
           if (typeof files === 'string') {
@@ -3014,6 +3151,22 @@ export function HtmlPreview({
     }
   };
 
+  const reportModelPersistFailure = (threadId: string, action: 'allow' | 'block') => {
+    void report(
+      new Error(
+        `Could not save the model permission (${action}) for ${shown?.name ?? name} to local storage; this choice applies for this session only.`,
+      ),
+      threadId,
+    );
+  };
+
+  /** Answers this artifact asking its thread's model: the held questions follow. */
+  const answerModel = (answer: 'always' | 'never') => {
+    if (!modelGrant) return;
+    if (!decidePageModel(modelGrant, answer))
+      reportModelPersistFailure(modelGrant.threadId, answer === 'always' ? 'allow' : 'block');
+  };
+
   const confirmLinked = () => {
     if (!shown || !pendingConfirm || !target || target.locked) return;
     const resolutions =
@@ -3107,13 +3260,43 @@ export function HtmlPreview({
       </button>
     ) : null;
 
+  const modelToggle =
+    shown && modelDecision ? (
+      <button
+        type="button"
+        className="html-preview-replies-toggle html-preview-model-toggle"
+        aria-pressed={modelAllowed}
+        aria-busy={askingShown > 0}
+        aria-label={modelAllowed ? 'Model access allowed' : 'Model access blocked'}
+        data-tooltip={
+          modelAllowed
+            ? modelDecisionPersisted
+              ? `Model access allowed: ${shown.name} can ask this thread’s model, on your provider. Remembered across edits and restarts; click to block.`
+              : `Model access allowed for this session only: ${shown.name} can ask this thread’s model, but this choice could not be saved to local storage. Click to block.`
+            : modelDecisionPersisted
+              ? `Model access blocked: River Pilot refuses the questions ${shown.name} writes for the model. Remembered across edits and restarts; click to allow.`
+              : `Model access blocked for this session only: River Pilot refuses the questions ${shown.name} writes for the model, but this choice could not be saved to local storage. Click to allow.`
+        }
+        onClick={() => answerModel(modelAllowed ? 'never' : 'always')}
+      >
+        <ModelIcon blocked={!modelAllowed} />
+      </button>
+    ) : null;
+  const toggles =
+    repliesToggle || modelToggle ? (
+      <>
+        {modelToggle}
+        {repliesToggle}
+      </>
+    ) : null;
+
   return (
     <>
-      {repliesToggle &&
+      {toggles &&
         (toolbar ? (
-          createPortal(repliesToggle, toolbar)
+          createPortal(toggles, toolbar)
         ) : (
-          <div className="html-preview-toolbar">{repliesToggle}</div>
+          <div className="html-preview-toolbar">{toggles}</div>
         ))}
       {pendingConfirm && here && (
         <div
@@ -3196,6 +3379,31 @@ export function HtmlPreview({
           </span>
         </div>
       )}
+      {shown && modelGrant && !modelDecision && waitingShown > 0 && (
+        <div className="html-preview-permission" role="region" aria-label="Model access">
+          <ModelIcon className="html-preview-permission-icon" />
+          <span className="html-preview-permission-question">
+            Allow this artifact to ask this thread’s model?
+          </span>
+          <span
+            className="html-preview-permission-info"
+            role="img"
+            tabIndex={0}
+            aria-label="About model access"
+            data-tooltip={`${shown.name} wrote a question for the model this thread runs on. It goes through your own provider and counts toward your usage. The page sends only what it wrote and gets only the answer back: no tools, files, or chat. At most 10 questions a minute. Your choice is remembered for this artifact until you change it with the model icon in its toolbar.`}
+          >
+            i
+          </span>
+          <span className="html-preview-permission-actions">
+            <button type="button" className="primary" onClick={() => answerModel('always')}>
+              Always
+            </button>
+            <button type="button" onClick={() => answerModel('never')}>
+              Never
+            </button>
+          </span>
+        </div>
+      )}
       {here && limitedHere && (
         <p className="html-preview-notice" role="status">
           This page sent 5 replies in the last minute. Its next reply can go shortly.
@@ -3264,6 +3472,17 @@ export function HtmlPreview({
 }
 
 /** A speech bubble: a page talking to the chat; struck through while it may not. */
+/** A spark: the model the page asks; struck through while it may not. */
+function ModelIcon({ blocked = false, className }: { blocked?: boolean; className?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" className={className} aria-hidden="true">
+      <path d="M7 1.5C7.6 4.6 9.4 6.4 12.5 7 9.4 7.6 7.6 9.4 7 12.5 6.4 9.4 4.6 7.6 1.5 7 4.6 6.4 6.4 4.6 7 1.5Z" />
+      <path d="M12.75 10.75v3.5M11 12.5h3.5" />
+      {blocked && <path d="M2 1.5 14.5 14" />}
+    </svg>
+  );
+}
+
 function RepliesIcon({ blocked = false, className }: { blocked?: boolean; className?: string }) {
   return (
     <svg viewBox="0 0 16 16" className={className} aria-hidden="true">

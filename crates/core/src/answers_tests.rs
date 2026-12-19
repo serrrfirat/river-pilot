@@ -73,7 +73,7 @@ pub(crate) fn tool_model(command: &str) -> Result<(ModelServer, Arc<Mutex<Vec<Va
     Ok((server, requests))
 }
 
-async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<Value> {
+pub(crate) async fn read_request(stream: &mut tokio::net::TcpStream) -> Option<Value> {
     let mut request = Vec::new();
     let mut buffer = [0u8; 8192];
     let head = loop {

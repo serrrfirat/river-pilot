@@ -143,5 +143,11 @@ per click, the rate limit), and every request gets a JSON-RPC answer:
   `call('ui/download-file', { contents: [{ type: 'resource', resource: { uri: 'votes.csv', mimeType: 'text/csv', text } }] })`
   (or base64 `blob` for bytes) in a click handler: River Pilot asks the user
   where to save it. `{ isError: true }` means they cancelled.
+- An artifact's page can ask the thread's model with
+  `call('sampling/createMessage', { messages: [{ role: 'user', content: { type: 'text', text } }], systemPrompt, maxTokens: 400 })`;
+  the answer's `content.text` is the reply. The user allows each artifact
+  once, so the first question can wait; show that it is asking, and handle a
+  refusal (`-32000`) or failure without breaking the page. Text only, no
+  tools, 10 questions a minute: ask on a click, not on every keystroke.
 - `ping` and `notifications/message` (logging) work; methods River Pilot does
   not offer answer `-32601`.

@@ -31,6 +31,7 @@ import { imagesReply } from './fixtures/images';
 import { connectorsBackend, connectorTurn } from './fixtures/connectors';
 import {
   artifactCommentReads,
+  artifactModelAnswers,
   artifactReads,
   artifactVersionReads,
   labArtifacts,
@@ -781,7 +782,10 @@ function artifactsScene(): Scene {
       ...base.threads,
       '': { ...base.threads[''], ...reads },
       ...Object.fromEntries(
-        owners.map((id) => [id, { ...base.threads[id], ...versions, ...comments }]),
+        owners.map((id) => [
+          id,
+          { ...base.threads[id], ...versions, ...comments, ...artifactModelAnswers },
+        ]),
       ),
     },
   };
