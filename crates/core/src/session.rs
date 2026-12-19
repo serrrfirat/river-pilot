@@ -776,6 +776,12 @@ impl Request {
             }
             Request::Act {
                 action:
+                    crate::action::Action::MoveThread {
+                        raise_only: true, ..
+                    },
+            } => Some(crate::link::SIDEBAR_RAISE_ONLY),
+            Request::Act {
+                action:
                     crate::action::Action::MoveThread { .. } | crate::action::Action::MoveWarp { .. },
             } => Some(crate::link::SIDEBAR_ORDER),
             Request::Act {
@@ -846,6 +852,16 @@ impl Request {
             }
             Request::Backend { method, .. } if method == "check_provider" => {
                 Some(crate::link::CHECK_PROVIDER)
+            }
+            Request::Backend { method, .. }
+                if crate::team_sharing::rpcs::METHODS.contains(&method.as_str()) =>
+            {
+                Some(crate::link::TEAM_SHARING_MANAGEMENT)
+            }
+            Request::Backend { method, .. }
+                if crate::team_sharing::rpcs::PEER_METHODS.contains(&method.as_str()) =>
+            {
+                Some(crate::link::TEAM_SHARING_PEERS)
             }
             // A daemon from before would ignore `host` and answer with its
             // own models, which the window would take for the host's.
@@ -920,6 +936,12 @@ impl Request {
                     .is_some_and(|flags| !flags.is_empty()) =>
             {
                 Some(crate::link::THREAD_FLAGS)
+            }
+            Request::Warp { input, .. }
+                if input["raiseOnly"] == true
+                    || (input["op"] == "act" && input["action"]["action"] == "move_thread") =>
+            {
+                Some(crate::link::TEAM_SHARING_HUMAN_APPROVAL)
             }
             Request::Warp { input, .. }
                 if input["inheritedFlags"]
@@ -1398,6 +1420,7 @@ pub const EVENTS: &[&str] = &[
     "river-pilot-file-action",
     "file-changed",
     crate::artifact_shares::EVENT,
+    crate::team_sharing::EVENT,
 ];
 
 pub async fn handle(core: &Core, actor: Actor, request: Request) -> Result<Value> {
@@ -1833,7 +1856,7 @@ fn is_mutating_workflow_op(operation: &str, input: &Value) -> bool {
         "board" | "watch" => input["op"].as_str() != Some("list"),
         "warp" => !matches!(input["op"].as_str(), Some("list" | "wait")),
         "answer_question" => input["action"].as_str() != Some("read"),
-        crate::tools::SHARE_ARTIFACT => input["op"].as_str() != Some("list"),
+        crate::tools::SHARE_ARTIFACT | crate::tools::TEAM_SHARE => input["op"] != "list",
         "merge_pr"
         | "share_create"
         | "share_update"
@@ -2968,6 +2991,7 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "ensure_wallet_preset"
                     | "ensure_sign_in"
             ) || crate::iroh_hosts::METHODS.contains(&method.as_str())
+                || crate::team_sharing::rpcs::is_rpc_method(method.as_str())
                 || crate::modules::backend_module(method).is_some()
                 || method.starts_with("phone_")
                 || method.starts_with("linked_sign_in");
@@ -3581,6 +3605,9 @@ pub(crate) async fn handle_in_with_session_policy(
                     &operation,
                     shared_client,
                 )?;
+            }
+            if operation == crate::tools::TEAM_SHARE && (actor != Actor::User || shared_client) {
+                bail!("Only the local user may invoke team_share");
             }
             if !matches!(actor, Actor::Peer(_)) {
                 return Box::pin(crate::workflow::execute_for_session(
@@ -5743,6 +5770,19 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     // fail a send that never started.
     ("thread_host", Replay::Safe),
     ("history", Replay::Unsafe),
+    ("team.shares.list", Replay::Safe),
+    ("team.share.upsert", Replay::Unsafe),
+    ("team.share.revoke", Replay::Unsafe),
+    ("team.share.pause_writes", Replay::Unsafe),
+    ("team.thread.set_local_only", Replay::Unsafe),
+    ("team.peers.list", Replay::Safe),
+    ("team.peers.remove", Replay::Unsafe),
+    ("team.pair.start", Replay::Unsafe),
+    ("team.pair.pending", Replay::Safe),
+    ("team.pair.confirm", Replay::Unsafe),
+    ("team.pair.cancel", Replay::Unsafe),
+    ("team.pair.join", Replay::Unsafe),
+    ("team.metrics", Replay::Safe),
 ];
 
 /// Backend method `method`'s `Replay`; `None` for a name that is no method.
@@ -5988,6 +6028,9 @@ fn authorize_backend(actor: &Actor, method: &str) -> Result<()> {
             }
             if crate::iroh_hosts::METHODS.contains(&method) {
                 bail!("Only this computer's user may manage Iroh host links");
+            }
+            if crate::team_sharing::rpcs::is_rpc_method(method) {
+                bail!("Only this computer's user may manage team sharing");
             }
             if method == "provider_limits" {
                 bail!("Only this computer's user may see its providers' usage limits");
@@ -6278,10 +6321,7 @@ async fn backend_method(
     let state = &core.state;
     match method {
         "dismiss_welcome" => {
-            // First run is over. The default model stays as the file has
-            // it: only a model the user picks is saved, and a default no
-            // provider serves yet gives way to one that is, thread by thread
-            // (`Catalog::served_default`), until a provider serves it.
+            // First run never writes a recommendation over the user's model.
             state.store.lock().dismiss_welcome()?;
             Ok(json!({}))
         }
@@ -6760,6 +6800,9 @@ async fn backend_method(
         "host_iroh_status" | "host_iroh_allow" | "host_iroh_disallow" | "host_iroh_enable"
         | "host_iroh_disable" | "host_iroh_probe" | "host_iroh_reach" => {
             crate::iroh_hosts::backend(core, method, &params).await
+        }
+        method if crate::team_sharing::rpcs::is_rpc_method(method) => {
+            crate::team_sharing::rpcs::handle(core, actor, shared_client, method, params).await
         }
         "ssh_hosts" => Ok(json!({"hosts": crate::ssh_config::hosts().unwrap_or_default()})),
         "hosts" => {

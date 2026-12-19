@@ -54,6 +54,9 @@ pub struct Config {
     #[serde(skip_deserializing)]
     pub keybindings: Keybindings,
     pub default_model: String,
+    /// A saved choice, not the automatic default older installers wrote.
+    #[serde(skip)]
+    pub default_model_explicit: bool,
     pub default_effort: String,
     pub default_workspace: String,
     pub policy: Policy,
@@ -1472,9 +1475,13 @@ pub(crate) fn migrate_connections(
     core: &Core,
     make: impl FnOnce(&Phones) -> Result<Option<Value>>,
 ) -> Result<Option<Phones>> {
-    let path = file();
-    let phones = {
+    let (path, phones) = {
         let _save = lock_saves();
+        #[cfg(test)]
+        if !crate::phones::phone_test_owns(core) {
+            return Ok(None);
+        }
+        let path = file_for(core);
         if connections_path(&path).exists() {
             return Ok(None);
         }
@@ -1493,7 +1500,7 @@ pub(crate) fn migrate_connections(
             "connections.toml was moved here from phones.toml by a River Pilot update.\n",
         )?;
         patch_connections(&path, connections)?;
-        phones
+        (path, phones)
     };
     reload_at(core, &path);
     Ok(Some(phones))
@@ -1523,8 +1530,12 @@ pub(crate) fn save_phones_fallback(
     if is_closed(core) {
         return Ok(None);
     }
-    let path = file();
+    let path = file_for(core);
     let save = lock_saves();
+    #[cfg(test)]
+    if !crate::phones::phone_test_owns(core) {
+        return Ok(None);
+    }
     if phones_moved(&path) {
         return Ok(None);
     }
@@ -1692,6 +1703,7 @@ impl Default for Config {
             keys: Keybindings::default().legacy_keys(),
             keybindings: Keybindings::default(),
             default_model: "claude-opus-5-5".to_owned(),
+            default_model_explicit: false,
             default_effort: "high".to_owned(),
             default_workspace: String::new(),
             policy: Policy {
@@ -2208,6 +2220,19 @@ pub fn file() -> PathBuf {
     directory().join("config.toml")
 }
 
+/// Config file path for `core`. In production this is always [`file`]; under
+/// `cfg(test)`, phone tests scope their own `Core`s to a per-test temporary
+/// directory so tests cannot collide on `phones.toml` / `connections.toml` in
+/// the process-wide test config folder.
+#[cfg_attr(not(test), allow(unused_variables))]
+pub(crate) fn file_for(core: &Core) -> PathBuf {
+    #[cfg(test)]
+    if let Some(path) = crate::phones::config_file_for_test(core) {
+        return path;
+    }
+    file()
+}
+
 /// Settings the warp board left behind when Daily replaced it: `boards`
 /// is dropped and an `open_board` shortcut becomes `open_daily`, so a
 /// config written for the board still loads, and the next save from
@@ -2402,7 +2427,14 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     } else {
         crate::provider::Source::Defaults
     };
+    // Older installers wrote one of these two bare IDs even when nobody
+    // chose a model. Settings saves a provider-qualified ID for either one.
+    // Check the file before merging in the current build's default.
+    let explicit = settings["defaultModel"].as_str().is_some_and(|model| {
+        !model.trim().is_empty() && !matches!(model, "gpt-5.5" | "claude-opus-5-5")
+    });
     let mut config: Config = from_config(merge(base, settings))?;
+    config.default_model_explicit = explicit;
     config.provider_source = source;
     config.validate_models()?;
     crate::provider::validate(&config.providers)?;
@@ -2659,7 +2691,7 @@ pub fn env_key(key: &str) -> String {
 /// or folder on the way reconciles the watcher with where the settings lead
 /// now (`Follower`), from scratch.
 pub fn watch(core: &Core) -> Result<()> {
-    let path = file();
+    let path = file_for(core);
     let directory = path.parent().context("config directory")?.to_path_buf();
     fs_err::create_dir_all(&directory)?;
     let settings = WatchedSettings::beside(&path);
@@ -4708,7 +4740,7 @@ fn resolved_folder(path: &Path) -> Option<PathBuf> {
 /// never older than a write made before it is applied, so an off taken from
 /// the file is never taken again over a later on.
 pub fn reload(core: &Core) {
-    reload_at(core, &file());
+    reload_at(core, &file_for(core));
 }
 
 /// `reload` of the config file at `path`.
@@ -4762,7 +4794,7 @@ pub fn ensure_file() -> Result<PathBuf> {
 }
 
 pub async fn patch(core: &Core, patch: Value) -> Result<()> {
-    patch_at(core, &file(), patch)
+    patch_at(core, &file_for(core), patch)
 }
 
 /// `patch`'s save, of the config file at `path`: read, written and applied
@@ -4851,7 +4883,7 @@ pub(crate) fn patch_where_sync(
 ) -> Result<bool> {
     // Read, written and applied under the lock every apply takes.
     let _publish = lock_publish();
-    let path = file();
+    let path = file_for(core);
     let save = lock_saves();
     if !holds(&load_locked(&path)?) {
         return Ok(false);
@@ -4888,7 +4920,7 @@ pub async fn patch_with(
     {
         // Read, written and applied under the lock every apply takes.
         let _publish = lock_publish();
-        let path = file();
+        let path = file_for(core);
         let save = lock_saves();
         let Some(patch) = make(&load_locked(&path)?)? else {
             return Ok(false);
@@ -4926,7 +4958,7 @@ pub(crate) fn apply_for_test(core: &Core, config: Config) -> Result<()> {
 
 /// Applies `config` under `PUBLISH` and tells every client.
 fn apply_published(core: &Core, config: Config) -> Result<()> {
-    apply_published_with(core, &file(), config, &[])
+    apply_published_with(core, &file_for(core), config, &[])
 }
 
 fn apply_published_with(
@@ -5559,6 +5591,15 @@ fn lock_publish() -> Held {
 /// being applied (`crate::peers::dial_all`).
 pub(crate) fn with_apply_lock<R>(f: impl FnOnce() -> R) -> R {
     let _publish = lock_publish();
+    f()
+}
+
+/// Runs `f` under both `PUBLISH` and `SAVES` (in their required lock order) so
+/// test teardown never removes phone config files mid-`patch_locked`.
+#[cfg(test)]
+pub(crate) fn with_saves_lock<R>(f: impl FnOnce() -> R) -> R {
+    let _publish = lock_publish();
+    let _save = lock_saves();
     f()
 }
 

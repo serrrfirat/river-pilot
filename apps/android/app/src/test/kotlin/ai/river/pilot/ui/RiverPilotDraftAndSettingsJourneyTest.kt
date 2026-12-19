@@ -9,6 +9,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -361,7 +362,8 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         compose.onNodeWithText("Saved conversations").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Done").performClick()
-        compose.onNodeWithTag("settings").assertTextContains("Mac mini").performClick()
+        compose.onNodeWithTag("sidebar-host").assertIsDisplayed().assertTextContains("Mac mini")
+        compose.onNodeWithTag("settings").assertContentDescriptionEquals("Mac mini").performClick()
         second.assertIsSelected()
         compose.onNodeWithText("Dark").assertHasClickAction()
         host.publishMacs(includeSecond = false)
@@ -670,6 +672,31 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         compose.runOnIdle { model.showSettings = false }
         settled { model.messageDraft(key).ready }
         compose.onNodeWithTag("composer").assertTextContains(composerText)
+        assertTrue(host.sends.isEmpty())
+    }
+
+    @Test
+    fun deletingAnOpenThreadLeavesItsUnsentDraftInPlaceAndReachableFromThreads() {
+        connect()
+        val key = open(host.runningThread)
+        val prompt = "Copy this before leaving the conversation"
+        compose.onNodeWithTag("composer").performTextReplacement(prompt)
+        host.removeThread(key.thread)
+        val recovered = "recovered-thread-${key.thread}"
+        waitFor(recovered)
+        compose.onNodeWithTag("composer").assertDoesNotExist()
+        compose.onNodeWithTag(recovered).assertIsDisplayed().performClick()
+        compose.onNodeWithText(prompt).assertIsDisplayed()
+        compose.onNodeWithTag("copy-recovered-thread-${key.thread}").performClick()
+        compose.onNodeWithTag("back").performClick()
+        waitFor("open-saved-drafts")
+        compose.onNodeWithTag("open-saved-drafts").performClick()
+        compose.onNodeWithTag(recovered).performScrollTo().performClick()
+        settled { compose.onAllNodesWithText(prompt).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("discard-recovered-thread-${key.thread}").performClick()
+        waitFor(recovered, present = false)
+        compose.runOnIdle { model.showSettings = false }
+        compose.onNodeWithTag("open-saved-drafts").assertDoesNotExist()
         assertTrue(host.sends.isEmpty())
     }
 

@@ -28,8 +28,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -102,7 +104,7 @@ class UnifiedThreadListTest {
         val hostId: String,
         val hostName: String,
         val snapshot: Snapshot? = null,
-        val snapshotGate: CompletableDeferred<Snapshot?>? = null,
+        @Volatile var snapshotGate: CompletableDeferred<Snapshot?>? = null,
         val stopError: String? = null,
         val stopGate: CompletableDeferred<Unit>? = null,
         @Volatile var stopCount: Int = 1,
@@ -314,8 +316,8 @@ class UnifiedThreadListTest {
                 items = emptyList(),
                 queued = emptyList(),
                 alerts = emptyMap(),
-                warps = listOf(warp),
-                capabilities = Capabilities(sidebarOrder = true),
+                warps = emptyList(),
+                capabilities = Capabilities(sidebarOrder = true, newThreads = true),
                 sidebarThreads =
                     listOf(
                         SidebarThread(
@@ -384,10 +386,13 @@ class UnifiedThreadListTest {
         compose.waitForIdle()
 
         // Filter to Studio Mac only, then back to All computers.
-        compose.onNodeWithTag("sidebar-options").performClick()
+        compose.onNodeWithTag("sidebar-host").performClick()
         compose.onNodeWithTag("sidebar-host-$macId").performClick()
         compose.waitForIdle()
         assertEquals(macId, model.orderingHost)
+        // Only the VM owns this warp. The Mac can display it but cannot start a thread in it.
+        compose.onNodeWithTag("collapse-w-ship").assertIsDisplayed()
+        compose.onNodeWithTag("new-in-w-ship").assertDoesNotExist()
         assertEquals(
             "Studio Mac",
             compose
@@ -397,7 +402,7 @@ class UnifiedThreadListTest {
                 .single(),
         )
 
-        compose.onNodeWithTag("sidebar-options").performClick()
+        compose.onNodeWithTag("sidebar-host").performClick()
         compose.onNodeWithTag("sidebar-host-all").performClick()
         compose.waitForIdle()
         assertEquals("all", model.orderingHost)
@@ -409,6 +414,40 @@ class UnifiedThreadListTest {
                 .config[SemanticsProperties.ContentDescription]
                 .single(),
         )
+
+        // During resync the VM still reports online, but its cached work is not live.
+        val header = compose.onNodeWithTag("collapse-w-ship")
+        val refreshing = CompletableDeferred<Snapshot?>()
+        header.performClick()
+        vmSocket.snapshotGate = refreshing
+        compose.runOnIdle { model.store.resync(vmId) }
+        settled { model.store.host(vmId)?.let { it.online && it.syncing } == true }
+        compose
+            .onNodeWithContentDescription("1 Working", useUnmergedTree = true)
+            .assertIsDisplayed()
+        header.performClick()
+        compose.onNodeWithTag("thread-t-vm").assertTextContains("Syncing · Build VM")
+        refreshing.complete(vmSnap)
+        settled { model.store.host(vmId)?.hasCurrentSnapshot == true }
+        compose
+            .onNodeWithContentDescription("2 Working", useUnmergedTree = true)
+            .assertIsDisplayed()
+
+        // A connected Mac must not make the VM's cached running row look live.
+        vmSocket.incoming.trySend("""{"type":"hosts","hosts":[]}""").getOrThrow()
+        settled { model.store.host(vmId)?.online == false }
+        compose.onNodeWithTag("thread-t-vm").assertTextContains("Offline · Build VM")
+        fun state(tag: String) =
+            compose
+                .onNodeWithTag(tag)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.StateDescription]
+        assertEquals("Offline", state("thread-t-vm"))
+        assertEquals("Working", state("thread-t-mac"))
+        compose
+            .onNodeWithContentDescription("1 Working", useUnmergedTree = true)
+            .assertIsDisplayed()
+        assertEquals("Connected", state("settings"))
     }
 
     @Test
@@ -1137,7 +1176,7 @@ class UnifiedThreadListTest {
         assertEquals(listOf(vmId), stopCalls.toList())
 
         // 2. Single-host StopAllDialog when filtered to proxied Build VM also omits "linked".
-        compose.onNodeWithTag("sidebar-options").performClick()
+        compose.onNodeWithTag("sidebar-host").performClick()
         compose.onNodeWithTag("sidebar-host-$vmId").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("sidebar-options").performClick()

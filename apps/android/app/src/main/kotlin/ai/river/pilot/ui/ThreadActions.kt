@@ -1,10 +1,13 @@
 package ai.river.pilot.ui
 
+import ai.river.pilot.R
 import ai.river.pilot.kit.Attachment
 import ai.river.pilot.kit.Item
 import ai.river.pilot.kit.StoreError
 import ai.river.pilot.kit.ThreadStore
+import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,11 +32,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -39,6 +46,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal enum class HostActionStyle {
+    Text,
+    Outlined,
+    Filled,
+}
 
 /**
  * A button for one call to the host. It reads `pending` while the call is on its way, and
@@ -50,33 +63,37 @@ internal fun HostActionButton(
     label: String,
     pending: String,
     tag: String,
-    enabled: Boolean = true,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    style: HostActionStyle = HostActionStyle.Text,
     action: suspend () -> Boolean,
 ) {
     val scope = rememberCoroutineScope()
     var running by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
-    TextButton(
-        enabled = enabled && !running,
-        modifier = Modifier.testTag(tag),
-        onClick = {
-            running = true
-            scope.launch {
-                try {
-                    failed = !action()
-                } finally {
-                    running = false
-                }
+    fun submit() {
+        if (running) return
+        running = true
+        scope.launch {
+            try {
+                failed = !action()
+            } finally {
+                running = false
             }
-        },
-    ) {
-        Text(
-            when {
-                running -> pending
-                failed -> "Retry ${label.lowercase()}"
-                else -> label
-            },
-        )
+        }
+    }
+    val title =
+        when {
+            running -> pending
+            failed -> "Retry ${label.lowercase()}"
+            else -> label
+        }
+    val tagged = modifier.testTag(tag)
+    val available = enabled && !running
+    when (style) {
+        HostActionStyle.Text -> TextButton(::submit, tagged, available) { Text(title) }
+        HostActionStyle.Outlined -> OutlinedButton(::submit, tagged, available) { Text(title) }
+        HostActionStyle.Filled -> Button(::submit, tagged, available) { Text(title) }
     }
 }
 
@@ -98,7 +115,13 @@ internal fun AlertCard(
                 Text("Alert", style = MaterialTheme.typography.labelMedium)
                 SelectionContainer { MarkdownView(alert.shownText) }
             }
-            HostActionButton("Dismiss", "Dismissing…", "dismiss-alert-${alert.id}", enabled, dismiss)
+            HostActionButton(
+                "Dismiss",
+                "Dismissing…",
+                "dismiss-alert-${alert.id}",
+                enabled,
+                action = dismiss,
+            )
         }
     }
 }
@@ -173,7 +196,32 @@ internal class PickedFile(
     }
 }
 
-/** The attach button's state: `attach` opens the system's file picker. */
+/** Check the provider and the bytes, not just the clipboard's advertised type. */
+internal fun readPastedImage(resolver: ContentResolver, uri: Uri): PickedFile? {
+    if (uri.scheme != ContentResolver.SCHEME_CONTENT || resolver.getType(uri)?.startsWith("image/") != true) return null
+    val file = PickedFile.read(resolver, uri)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(file.bytes, 0, file.bytes.size, bounds)
+    return file.takeIf { it.mediaType.startsWith("image/") && bounds.outWidth > 0 && bounds.outHeight > 0 }
+}
+
+@Composable
+internal fun AttachmentDialog(onDismiss: () -> Unit, chooseFiles: () -> Unit, paste: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.conversation_attach_files)) },
+        confirmButton = {
+            TextButton(onClick = paste, modifier = Modifier.testTag("paste-image")) {
+                Text(stringResource(R.string.attach_paste_image))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = chooseFiles) { Text(stringResource(R.string.conversation_attach_files)) }
+        },
+    )
+}
+
+/** The attach button's state: `attach` offers available sources. */
 internal class Attacher(
     val busy: Boolean,
     val error: String?,
@@ -188,40 +236,80 @@ internal class Attacher(
 internal fun rememberAttacher(
     store: ThreadStore,
     host: String,
+    enabled: Boolean,
+    room: Int = Int.MAX_VALUE,
     onAttached: (Attachment) -> Unit,
 ): Attacher {
-    val resolver = LocalContext.current.contentResolver
+    val context = LocalContext.current
+    val resolver = context.contentResolver
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    val unavailable = stringResource(R.string.attach_paste_unavailable)
+    var choosing by remember(host, enabled) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var uploading by remember(host) { mutableIntStateOf(0) }
     var error by remember(host) { mutableStateOf<String?>(null) }
     val attached by rememberUpdatedState(onAttached)
-    val picker =
-        rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
-            if (uris.isNotEmpty()) error = null
-            uploading += uris.size
-            // In turn, in the order picked: one file in memory and on the wire at a time
-            // (`ThreadStore.saveAttachment`). A file that fails does not stop the rest.
-            scope.launch {
-                var left = uris.size
-                try {
-                    for (uri in uris) {
-                        try {
-                            val file = withContext(Dispatchers.IO) { PickedFile.read(resolver, uri) }
-                            val saved = store.saveAttachment(host, file.name, file.mediaType, file.bytes)
-                            withContext(Dispatchers.Default) { primePickedAttachment(host, saved, file.bytes) }
-                            attached(saved)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (failure: Exception) {
-                            error = failure.message ?: "Couldn’t attach the file."
+    var pickerHost by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun upload(uris: List<Uri>, paste: Boolean = false) {
+        if (uris.size > room) {
+            error = "Choose at most $room more files."
+            return
+        }
+        if (uris.isEmpty()) return
+        error = null
+        uploading++
+        // Keep one file in memory and on the wire at a time. A failure does not stop the rest.
+        scope.launch {
+            try {
+                for (uri in uris) {
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            if (paste) readPastedImage(resolver, uri) ?: throw IOException(unavailable)
+                            else PickedFile.read(resolver, uri)
                         }
-                        left -= 1
-                        uploading -= 1
+                        val saved = store.saveAttachment(host, file.name, file.mediaType, file.bytes)
+                        withContext(Dispatchers.Default) { primePickedAttachment(host, saved, file.bytes) }
+                        attached(saved)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        error = if (paste && failure !is StoreError.AttachmentTooLarge) unavailable
+                            else failure.message ?: "Couldn’t attach the file."
                     }
-                } finally {
-                    uploading -= left
                 }
+            } finally {
+                uploading--
             }
         }
-    return Attacher(uploading > 0, error) { picker.launch("*/*") }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        // An activity recreation while the picker is open must not upload to a new default.
+        if (pickerHost != host) error = "The selected computer changed. Choose the files again."
+        else upload(uris)
+    }
+    fun chooseFiles() {
+        choosing = false
+        pickerHost = host
+        picker.launch("*/*")
+    }
+    if (choosing) {
+        AttachmentDialog(onDismiss = { choosing = false }, chooseFiles = ::chooseFiles) {
+            choosing = false
+            // The clipboard may have changed while the chooser was open. Never coerce text to a URI.
+            val uri = runCatching {
+                clipboard.primaryClip?.takeIf { it.itemCount == 1 && it.description.hasMimeType("image/*") }
+                    ?.getItemAt(0)?.uri
+            }.getOrNull()
+            if (uri == null) error = unavailable else upload(listOf(uri), paste = true)
+        }
+    }
+    return Attacher(uploading > 0, error) {
+        // Only inspect metadata on Attach. Reading the clip itself requires a separate Paste tap.
+        if (enabled && uploading == 0 && room > 0) {
+            if (runCatching { clipboard.primaryClipDescription?.hasMimeType("image/*") == true }.getOrDefault(false)) choosing = true
+            else chooseFiles()
+        }
+    }
 }

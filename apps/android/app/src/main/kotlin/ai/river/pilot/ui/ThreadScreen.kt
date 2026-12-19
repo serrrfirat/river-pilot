@@ -4,6 +4,7 @@ import ai.river.pilot.R
 import ai.river.pilot.AppModel
 import ai.river.pilot.MessageDraft
 import ai.river.pilot.kit.Action
+import ai.river.pilot.kit.Attachment
 import ai.river.pilot.kit.Answer
 import ai.river.pilot.kit.AnswerLinks
 import ai.river.pilot.kit.Delivery
@@ -25,6 +26,7 @@ import ai.river.pilot.kit.Sought
 import ai.river.pilot.kit.ThreadKey
 import ai.river.pilot.kit.ThreadMark
 import ai.river.pilot.kit.ThreadStatus
+import ai.river.pilot.kit.cleanHostDisplayName
 import ai.river.pilot.kit.isUnpairedHost
 import ai.river.pilot.kit.mark
 import ai.river.pilot.kit.owner
@@ -58,6 +60,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.focus.FocusRequester
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -121,9 +127,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val BOTTOM = "bottom"
@@ -192,6 +200,7 @@ fun ThreadScreen(
     onBack: () -> Unit,
     onSettings: () -> Unit,
     onPairHost: (hostId: String, hostName: String?) -> Unit = model::pairHost,
+    onPlacementMove: () -> Unit = onBack,
 ) {
     val store = model.store
     val hostState by remember(store, key.host) { store.observeHost(key.host) }.collectAsStateWithLifecycle(store.host(key.host))
@@ -219,8 +228,11 @@ fun ThreadScreen(
     var work by workState
     var changingReadState by remember(key) { mutableStateOf(false) }
     var showTimes by rememberSaveable(key.host, key.thread) { mutableStateOf(false) }
+    val navigation = rememberSaveable(key.host, key.thread, saver = ThreadHistory.saver) { ThreadHistory() }
+    var finding by rememberSaveable(key.host, key.thread) { mutableStateOf(false) }
     val list = rememberLazyListState()
     val draft = rememberMessageDraft(model, key, key)
+    val transientInput = remember(key) { mutableStateOf(false) }
     val choosingModelState = rememberSaveable(key.host, key.thread) { mutableStateOf(false) }
     var choosingModel by choosingModelState
     val onWork = remember(workState) { { opened: TranscriptEntry.Work -> workState.value = opened } }
@@ -268,14 +280,9 @@ fun ThreadScreen(
     }
     LaunchedEffect(thread?.status?.isBusy) { if (thread?.status?.isBusy != true) stop = stop.reconcile(effectConfirmed = true) }
 
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        containerColor = ConversationColors.page, contentColor = MaterialTheme.colorScheme.onSurface,
-        topBar = {
-            CenterAlignedTopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ConversationColors.page),
-                expandedHeight = RiverPilotMetrics.topBarHeight,
-                title = {
+    ConversationScaffold(
+        onBack,
+        title = {
                     if (thread == null) {
                         Text(
                             fallbackTitle ?: stringResource(R.string.conversation_title),
@@ -284,69 +291,50 @@ fun ThreadScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     } else {
-                        ThreadHeading(thread, host)
+                        val multipleHosts by
+                            remember(store) {
+                                    store.hosts.map { it.size > 1 }.distinctUntilChanged()
+                                }
+                                .collectAsStateWithLifecycle(initialValue = false)
+                        val computer =
+                            if (multipleHosts || pairedHostIds.any { it != key.host }) {
+                                cleanHostDisplayName(host.name) ?: cleanHostDisplayName(pairedName)
+                            } else null
+                        ThreadHeading(thread, host, computer)
                     }
                 },
-                navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.inbox_back), modifier = Modifier.size(28.dp))
-                    }
-                },
-                actions = {
+        actions = {
                     if (host?.error != null) {
                         IconButton(onClick = { store.resync(key.host) }, enabled = host.online, modifier = Modifier.testTag("retry-thread")) {
                             Icon(Icons.Filled.Refresh, contentDescription = stringResource(R.string.inbox_retry))
                         }
                     }
                     if (thread != null) {
-                        var menu by remember(key) { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { menu = true }, enabled = !changingReadState) {
-                                if (changingReadState) {
-                                    val label = stringResource(R.string.conversation_updating_read_status)
-                                    CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
-                                } else Icon(Icons.Filled.MoreVert, stringResource(R.string.conversation_options), Modifier.rotate(90f))
-                            }
-                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(if (thread.unread) R.string.conversation_mark_read else R.string.conversation_mark_unread)) }, onClick = {
-                                    menu = false
-                                    setUnread(!thread.unread)
-                                }, enabled = host.online && connection == ConnectionState.Open && !changingReadState)
-                                DropdownMenuItem(text = { Text(stringResource(if (showTimes) R.string.conversation_hide_times else R.string.conversation_show_times)) }, onClick = { menu = false; showTimes = !showTimes })
-                                if (openPrUrl != null) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.conversation_open_pr)) },
-                                        onClick = {
-                                            menu = false
-                                            runCatching { uris.openUri(openPrUrl) }
-                                        },
-                                        modifier = Modifier.testTag("menu-open-pr"),
-                                    )
-                                }
-                                DropdownMenuItem(text = { Text(stringResource(R.string.nav_settings)) }, onClick = { menu = false; onSettings() })
-                                // Only where the computer sent the thread's settings: the picker sends all three back.
-                                if (host.snapshot?.capabilities?.modelSettings == true && host.hasRow(key.thread)) DropdownMenuItem(text = { Text(stringResource(R.string.conversation_model)) }, onClick = {
-                                    menu = false
-                                    choosingModel = true
-                                }, enabled = host.online && connection == ConnectionState.Open, modifier = Modifier.testTag("thread-model"))
-                                if (thread.isRunning) DropdownMenuItem(text = { Text(stringResource(R.string.conversation_force_stop)) }, onClick = {
-                                    menu = false
-                                    forceStopping = true
-                                }, enabled = host.online && connection == ConnectionState.Open, modifier = Modifier.testTag("force-stop"))
-                            }
+                        var choosingAlerts by rememberSaveable(key.host, key.thread) { mutableStateOf(false) }
+                        if (choosingAlerts) ThreadNotificationDialog(model.alerts, key) { choosingAlerts = false }
+                        var renaming by remember(key) { mutableStateOf(false) }
+                        if (renaming) RenameThreadDialog(store, key) { renaming = false }
+                        ConversationMenu(
+                            key, host, thread, navigation, connection == ConnectionState.Open, changingReadState,
+                            showTimes, onToggleTimes = { showTimes = !showTimes }, onFind = { finding = !finding },
+                            setUnread = ::setUnread, openPr = openPrUrl?.let { url -> { runCatching { uris.openUri(url) }; Unit } },
+                            onAlerts = if (key.host in pairedHostIds) ({ choosingAlerts = true }) else null,
+                            onRename = { renaming = true }, onSettings = onSettings, onChooseModel = onChooseModel,
+                        ) { dismiss ->
+                            ConversationActions(
+                                model, host, thread, connection, dismiss = dismiss, transientInput = transientInput.value,
+                                onPlacementMove = onPlacementMove, onForceStop = { forceStopping = true },
+                            )
                         }
                     }
                     if (thread == null || changingReadState || !host.online || host.error != null || connection != ConnectionState.Open) {
                         ConnectionStatus(model, hostId = key.host, onSettings = onSettings)
                     }
-                },
-            )
         },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+    ) {
             if (host?.snapshot != null && thread != null) {
                 ThreadLinks(model, key) {
-                    Conversation(model, key, host, thread, list, draft, scroll, stop.feedback, changingReadState, showTimes, readingWork = work != null, choosingModel = choosingModel, onWork = onWork, onChooseModel = onChooseModel, onStop = stopTurn@{
+                    Conversation(model, key, host, thread, list, draft, transientInput, scroll, stop.feedback, changingReadState, showTimes, navigation, finding, onCloseFind = { finding = false }, readingWork = work != null, choosingModel = choosingModel, onWork = onWork, onChooseModel = onChooseModel, onStop = stopTurn@{
                         val begun = stop.begin() ?: return@stopTurn
                         val request = begun.request ?: return@stopTurn
                         stop = begun
@@ -388,10 +376,13 @@ fun ThreadScreen(
                         else -> Unavailable(stringResource(R.string.conversation_gone))
                     }
                 }
+                Column(Modifier.heightIn(max = 200.dp).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                    DraftRecovery(model, key)
+                }
                 if (!unpairedHost) SyncStrip(model, key)
             }
-        }
     }
+    if (navigation.documents) ThreadDocuments(model, key.host) { navigation.documents = false }
     work?.let { opened ->
         ThreadLinks(model, key) { WorkSheet(model, key, opened, onDismiss = { work = null }) }
     }
@@ -404,8 +395,98 @@ fun ThreadScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ThreadHeading(thread: RiverPilotThread, host: HostState) {
+internal fun ConversationScaffold(
+    onBack: () -> Unit,
+    title: @Composable () -> Unit,
+    actions: @Composable () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        containerColor = ConversationColors.page, contentColor = MaterialTheme.colorScheme.onSurface,
+        topBar = {
+            CenterAlignedTopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = ConversationColors.page),
+                expandedHeight = RiverPilotMetrics.topBarHeight,
+                title = title,
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("back")) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.inbox_back), modifier = Modifier.size(28.dp))
+                    }
+                },
+                actions = { actions() },
+            )
+        },
+    ) { padding -> Column(Modifier.padding(padding).fillMaxSize(), content = content) }
+}
+
+@Composable
+internal fun ConversationMenu(
+    key: ThreadKey,
+    host: HostState,
+    thread: RiverPilotThread,
+    navigation: ThreadHistory,
+    connected: Boolean,
+    changingReadState: Boolean,
+    showTimes: Boolean,
+    onToggleTimes: () -> Unit,
+    onFind: () -> Unit,
+    setUnread: (Boolean) -> Unit,
+    openPr: (() -> Unit)?,
+    onAlerts: (() -> Unit)?,
+    onRename: () -> Unit,
+    onSettings: () -> Unit,
+    onChooseModel: () -> Unit,
+    initiallyOpen: Boolean = false,
+    extraActions: @Composable (dismiss: () -> Unit) -> Unit,
+) {
+    IconButton(onClick = onFind, modifier = Modifier.testTag("find-in-thread")) {
+        Icon(Icons.Filled.Search, stringResource(R.string.find_in_thread))
+    }
+    var menu by remember(key) { mutableStateOf(initiallyOpen) }
+    Box {
+        IconButton(onClick = { menu = true }, enabled = !changingReadState, modifier = Modifier.testTag("thread-menu")) {
+            if (changingReadState) {
+                val label = stringResource(R.string.conversation_updating_read_status)
+                CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
+            } else Icon(Icons.Filled.MoreVert, stringResource(R.string.conversation_options), Modifier.rotate(90f))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            HistoryMenu(navigation, host.snapshot?.capabilities?.documents == true) { menu = false }
+            DropdownMenuItem(text = { Text(stringResource(if (thread.unread) R.string.conversation_mark_read else R.string.conversation_mark_unread)) }, onClick = {
+                menu = false
+                setUnread(!thread.unread)
+            }, enabled = host.online && connected && !changingReadState)
+            DropdownMenuItem(text = { Text(stringResource(if (showTimes) R.string.conversation_hide_times else R.string.conversation_show_times)) }, onClick = { menu = false; onToggleTimes() })
+            if (openPr != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.conversation_open_pr)) },
+                onClick = { menu = false; openPr() },
+                modifier = Modifier.testTag("menu-open-pr"),
+            )
+            if (onAlerts != null) DropdownMenuItem(
+                text = { Text(stringResource(R.string.thread_alerts)) },
+                onClick = { menu = false; onAlerts() },
+                modifier = Modifier.testTag("menu-thread-alerts"),
+            )
+            if (host.id == key.host && host.canRenameThread(key.thread) && connected) {
+                RenameThreadMenuItem { menu = false; onRename() }
+            }
+            DropdownMenuItem(text = { Text(stringResource(R.string.nav_settings)) }, onClick = { menu = false; onSettings() })
+            // Only where the computer sent the thread's settings: the picker sends all three back.
+            if (host.snapshot?.capabilities?.modelSettings == true && host.hasRow(key.thread)) DropdownMenuItem(
+                text = { Text(stringResource(R.string.conversation_model)) },
+                onClick = { menu = false; onChooseModel() },
+                enabled = host.online && connected, modifier = Modifier.testTag("thread-model"),
+            )
+            extraActions { menu = false }
+        }
+    }
+}
+
+@Composable
+internal fun ThreadHeading(thread: RiverPilotThread, host: HostState, computer: String?) {
     val items = host.snapshot?.items
     val hasRequest = remember(thread.id, items) { items.orEmpty().any { it.threadId == thread.id && it.isPendingRequest } }
     val needsYou = thread.status == ThreadStatus.Waiting || hasRequest || (host.snapshot?.alerts?.get(thread.id) ?: 0) > 0
@@ -424,9 +505,19 @@ private fun ThreadHeading(thread: RiverPilotThread, host: HostState) {
         Text(thread.title.ifEmpty { stringResource(R.string.search_untitled) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             StateMark(mark, dimension = 12.sp)
-            Text(listOfNotNull(status, warp).joinToString(stringResource(R.string.conversation_detail_separator)), style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                listOfNotNull(
+                        status,
+                        computer?.let { BidiFormatter.getInstance().unicodeWrap(it) },
+                        warp,
+                    )
+                    .joinToString(stringResource(R.string.conversation_detail_separator)),
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -458,14 +549,20 @@ private fun SyncStrip(
         }
     }
     if (status == ThreadSyncStatus.Gone || (status == ThreadSyncStatus.UpToDate && settled)) return
+    ThreadSyncStrip(status)
+}
+
+@Composable
+internal fun ThreadSyncStrip(status: ThreadSyncStatus) {
     val text =
         when (status) {
             is ThreadSyncStatus.Reconnecting -> stringResource(if (status.reason == null) R.string.conversation_relay_connecting else R.string.conversation_relay_reconnecting)
             is ThreadSyncStatus.HostAway -> {
                 val name = status.name ?: stringResource(R.string.conversation_default_desktop)
                 val seen = status.lastSeenMillis
-                if (seen == null) stringResource(R.string.conversation_host_connect, name)
-                else stringResource(R.string.conversation_host_connect_last_seen, name, timeAgo(seen, System.currentTimeMillis()))
+                if (status.hubCopy) "Showing a hub copy from $name. Messages may be out of date."
+                else if (seen == null) stringResource(R.string.conversation_host_connect, name)
+                else stringResource(R.string.conversation_host_connect_last_seen, name, timeAgo(seen, LocalDisplayTime.current ?: System.currentTimeMillis()))
             }
             ThreadSyncStatus.Checking -> stringResource(R.string.conversation_sync_checking)
             ThreadSyncStatus.UpToDate, ThreadSyncStatus.Gone -> stringResource(R.string.conversation_sync_current)
@@ -617,17 +714,17 @@ internal class TranscriptDerivedCache {
     private var initialized = false
     private var lastItems: List<Item> = emptyList()
     private var lastSnapshotItems: List<Item> = emptyList()
-    private var lastTranscriptEntries: List<TranscriptEntry> = emptyList()
     private var lastEntries: List<TranscriptEntry> = emptyList()
-    private var lastDockedId: String? = null
+    private var lastDockedIds: Set<String> = emptySet()
     private var lastQueuedIds: Set<String> = emptySet()
     private var lastTurnUnfinished: Boolean = false
 
-    var docked: Item? = null
-        private set
+    private var requests: List<Item> = emptyList()
     var conclusions: Set<String> = emptySet()
         private set
     var links: AnswerLinks = AnswerLinks(emptyMap(), emptyMap())
+        private set
+    var navigationRevision = 0
         private set
     var latestError: Item? = null
         private set
@@ -640,25 +737,20 @@ internal class TranscriptDerivedCache {
         threadId: String,
         snapshotItems: List<Item>,
         transcriptItems: List<Item>,
-        transcriptEntries: List<TranscriptEntry>,
-    ): Item? {
+    ): List<Item> {
         val sameItems = initialized && transcriptItems === lastItems
         val tailOnly = initialized && isTailAssistantTextOnlyUpdate(lastItems, transcriptItems)
-        if (!initialized ||
-            snapshotItems !== lastSnapshotItems ||
-            (!sameItems && !tailOnly && transcriptEntries !== lastTranscriptEntries)
-        ) {
-            docked = ThreadTriage.docked(threadId, snapshotItems, transcriptEntries)
+        if (!initialized || snapshotItems !== lastSnapshotItems || (!sameItems && !tailOnly)) {
+            requests = ThreadTriage.docked(threadId, snapshotItems, transcriptItems)
         }
         lastSnapshotItems = snapshotItems
-        lastTranscriptEntries = transcriptEntries
-        return docked
+        return requests
     }
 
     fun updateDerived(
         transcriptItems: List<Item>,
         entries: List<TranscriptEntry>,
-        dockedId: String?,
+        dockedIds: Set<String>,
         queuedIds: Set<String>,
         turnUnfinished: Boolean,
     ) {
@@ -667,13 +759,14 @@ internal class TranscriptDerivedCache {
         val sameWindow =
             initialized &&
                 entries.size == lastEntries.size &&
-                dockedId == lastDockedId &&
+                dockedIds == lastDockedIds &&
                 queuedIds == lastQueuedIds &&
                 (entries.isEmpty() || entries[0].id == lastEntries[0].id)
         if (!initialized || (!sameItems && !tailOnly) || turnUnfinished != lastTurnUnfinished) {
             conclusions = TurnReading.conclusions(transcriptItems, turnUnfinished)
         }
         if (!initialized || (!sameItems && !tailOnly)) {
+            navigationRevision++
             latestError = transcriptItems.lastOrNull { it.kind == ItemKind.Error }
         }
         val tailAnswersQuestion = tailOnly && transcriptItems.last().answers != null
@@ -687,7 +780,7 @@ internal class TranscriptDerivedCache {
         }
         lastItems = transcriptItems
         lastEntries = entries
-        lastDockedId = dockedId
+        lastDockedIds = dockedIds
         lastQueuedIds = queuedIds
         lastTurnUnfinished = turnUnfinished
         initialized = true
@@ -702,10 +795,14 @@ private fun ColumnScope.Conversation(
     thread: RiverPilotThread,
     list: LazyListState,
     draftState: MessageDraft,
+    transientInput: MutableState<Boolean>,
     scroll: ScrollFollow,
     stop: ActionFeedback,
     changingReadState: Boolean,
     showTimes: Boolean,
+    navigation: ThreadHistory,
+    finding: Boolean,
+    onCloseFind: () -> Unit,
     readingWork: Boolean,
     choosingModel: Boolean,
     onWork: (TranscriptEntry.Work) -> Unit,
@@ -725,12 +822,20 @@ private fun ColumnScope.Conversation(
     val titles = remember(snapshot.threads, snapshot.retiredTitles) { snapshot.titles }
     val queuedIds = remember(queued) { queued.mapTo(HashSet()) { it.id } }
     val derived = remember(key) { TranscriptDerivedCache() }
-    // Reconcile docked requests against full loaded entries so older resolutions still suppress stale snapshot copies.
-    val docked = derived.updateDocked(key.thread, snapshot.items, transcript.items, transcript.entries)
-    val entries = remember(transcript.shown, docked?.id, queuedIds) {
-        transcript.shown.filter { it.id != docked?.id && (it !is TranscriptEntry.Message || it.item.kind != ItemKind.User || it.item.id !in queuedIds) }
+    val requests = derived.updateDocked(key.thread, snapshot.items, transcript.items)
+    val dockedIds = remember(requests) { requests.mapTo(linkedSetOf()) { it.id } }
+    var selectedId by rememberSaveable(key.host, key.thread) { mutableStateOf<String?>(null) }
+    var minimized by rememberSaveable(key.host, key.thread) { mutableStateOf(false) }
+    val selected = requests.indexOfFirst { it.id == selectedId }.coerceAtLeast(0)
+    val request = requests.getOrNull(selected)
+    val docked = request?.takeUnless { minimized }
+    LaunchedEffect(request?.id) {
+        selectedId = request?.id
+        if (request == null) minimized = false
     }
-    derived.updateDerived(transcript.items, entries, docked?.id, queuedIds, thread.status.turnUnfinished)
+    val source = NavigationSource(transcript.entries, dockedIds, queuedIds)
+    val entries = remember(transcript.shown, dockedIds, queuedIds) { transcript.shown.filter(source::visible) }
+    derived.updateDerived(transcript.items, entries, dockedIds, queuedIds, thread.status.turnUnfinished)
     val remoteFromIds = remember(entries, titles) {
         entries.mapNotNullTo(HashSet()) { entry ->
             val from = (entry as? TranscriptEntry.Message)?.item?.from ?: return@mapNotNullTo null
@@ -742,7 +847,7 @@ private fun ColumnScope.Conversation(
     val connection by store.connection.collectAsStateWithLifecycle()
     val online = host.online && connection == ConnectionState.Open && !host.syncing && host.error == null
     val working =
-        thread.isRunning && docked == null &&
+        thread.isRunning && request == null &&
             entries.none { (it is TranscriptEntry.Work && it.running) || (it is TranscriptEntry.Message && it.item.isPendingRequest) }
     val recovery = when (thread.status) {
         ThreadStatus.Failed -> stringResource(R.string.conversation_turn_stopped)
@@ -780,12 +885,13 @@ private fun ColumnScope.Conversation(
         if (follow) list.scrollToEnd()
     }
     LaunchedEffect(key) { snapshotFlow { list.layoutInfo.viewportSize.height }.collect { if (follow) list.scrollToEnd() } }
+    var pendingRow by remember(key) { mutableStateOf<LoadedRow?>(null) }
     // The row the user reads is the anchor a refresh keeps in view; at the bottom there is none.
     // Ignore non-entry header keys like "load-earlier" so scrolling to the top anchors the first real row.
     LaunchedEffect(key, readingWork) {
         if (readingWork) return@LaunchedEffect
         snapshotFlow {
-            if (follow) {
+            pendingRow?.id ?: if (follow) {
                 null
             } else {
                 list.layoutInfo.visibleItemsInfo.firstOrNull { item ->
@@ -795,9 +901,10 @@ private fun ColumnScope.Conversation(
             }
         }.collect { visible -> store.setTranscriptAnchor(key, visible) }
     }
-    LaunchedEffect(transcript.loaded, thread.unread, latestNotification, changingReadState) {
+    val canMarkRead = online && !host.hubCopy && !transcript.hubCopy
+    LaunchedEffect(transcript.loaded, thread.unread, latestNotification, changingReadState, canMarkRead) {
         // The host can echo an explicit unread mark before it confirms the action and we close the thread.
-        if (transcript.loaded && thread.unread && !changingReadState) store.act(key.host, Action.SetUnread(key.thread, unread = false))
+        if (canMarkRead && transcript.loaded && thread.unread && !changingReadState) store.act(key.host, Action.SetUnread(key.thread, unread = false))
     }
 
     // Dragging up with nothing below to show is a request to look again.
@@ -864,6 +971,25 @@ private fun ColumnScope.Conversation(
             prependAnchors = null
         }
     }
+    SideEffect {
+        navigation.earlier = when {
+            !hasEarlier -> EarlierHistory.None
+            transcript.loading && !transcript.hidesEarlier -> EarlierHistory.Loading
+            else -> EarlierHistory.Available
+        }
+        navigation.loadEarlier = {
+            val visible = list.layoutInfo.visibleItemsInfo.mapNotNull { item ->
+                val index = item.index - lead
+                val entry = entries.getOrNull(index)?.takeIf { it.id == item.key } ?: return@mapNotNull null
+                Triple(entry.id, index, item.offset)
+            }
+            if (transcript.hidesEarlier || store.loadEarlier(key)) {
+                prependAnchors = visible.takeIf { it.isNotEmpty() }
+                follow = false
+                if (transcript.hidesEarlier) store.revealEarlier(key)
+            }
+        }
+    }
     val latestEntries = rememberUpdatedState(entries)
     val latestLead = rememberUpdatedState(lead)
     val jump: (String) -> Unit =
@@ -920,32 +1046,72 @@ private fun ColumnScope.Conversation(
     val dictation = rememberDictation(model.dictationSupport) { words -> dictationCallback.onWords(words) }
     val onFollow: () -> Unit = remember(scroll) { { scroll.follow.value = true } }
 
+    val composerFocus = remember(key) { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    var focusQuote by remember(key) { mutableStateOf(false) }
+    val quote: ((String, String) -> Unit)? = if (!draftState.ready || dictation?.session != null) null else {
+        { text, header ->
+            if (draftState.ready && dictation?.session == null) {
+                draftState.text = appendQuote(draftState.text, text, header)
+                if (finding) onCloseFind()
+                if (docked != null) minimized = true
+                focusQuote = true
+            }
+        }
+    }
+    LaunchedEffect(focusQuote, singleQuestion, finding) {
+        if (focusQuote && !singleQuestion && !finding) {
+            focusQuote = false
+            composerFocus.requestFocus()
+            keyboard?.show()
+        }
+    }
+    var highlight by remember(key, finding) { mutableStateOf<FindHighlight?>(null) }
+    val navigate: (LoadedRow) -> Unit = { row ->
+        follow = false
+        prependAnchors = null
+        pendingRow = row
+    }
+    // Both tools address loaded rows, never fetch more history. The store can widen its
+    // window; wait for that window before translating to a LazyColumn index with headers.
+    val start = transcript.entries.size - transcript.shown.size
+    LaunchedEffect(key, start, entries.firstOrNull()?.id, entries.size, lead) {
+        // Coalesce drag samples without recomposing the whole conversation for each one.
+        snapshotFlow { pendingRow }.collectLatest { row ->
+            if (row == null) return@collectLatest
+            val current = store.transcript(key)
+            if (row.index < start && current.entries.getOrNull(row.index)?.id == row.id) {
+                store.seekEarlier(key, row.id)
+                return@collectLatest
+            }
+            val visible = latestEntries.value
+            val candidate = row.index - start
+            val index = if (visible.getOrNull(candidate)?.id == row.id) candidate else withContext(Dispatchers.Default) {
+                visible.indexOfFirst { it.id == row.id }
+            }
+            if (pendingRow == row) {
+                if (index >= 0) list.scrollToItem(lead + index)
+                pendingRow = null
+            }
+        }
+    }
     val dismissOnScroll = rememberDismissKeyboardOnScroll()
     Column(Modifier.weight(1f).fillMaxWidth()) {
-        ThreadPullRequest(model, key)
+        if (finding) {
+            FindBar(source, derived.navigationRevision, onTarget = { target ->
+                if (target == null && pendingRow == highlight?.target?.row) pendingRow = null
+                highlight = target?.let { FindHighlight(it, list) }
+                if (target != null) navigate(target.row)
+            }, onDone = onCloseFind)
+        } else ThreadPullRequest(model, key)
         TranscriptViewport(Modifier.weight(1f).fillMaxWidth(), Modifier.nestedScroll(dismissOnScroll).nestedScroll(pullUp), list,
-            showJump = !follow && list.canScrollForward, jump = { follow = true; prependAnchors = null; scope.launch { list.scrollToEnd() } }) {
+            showJump = !follow && list.canScrollForward, jump = { pendingRow = null; follow = true; prependAnchors = null; scope.launch { list.scrollToEnd() } },
+            scrubber = { TurnScrubber(source, derived.navigationRevision, navigate) }) {
             if (hasEarlier) {
                 val fetching = transcript.loading && !transcript.hidesEarlier
                 item(key = "load-earlier") {
                     TextButton(
-                        onClick = {
-                            val indexById = entries.withIndex().associate { it.value.id to it.index }
-                            val visible =
-                                list.layoutInfo.visibleItemsInfo.mapNotNull { item ->
-                                    val id = item.key as? String ?: return@mapNotNull null
-                                    val index = indexById[id] ?: return@mapNotNull null
-                                    Triple(id, index, item.offset)
-                                }
-                            if (transcript.hidesEarlier) {
-                                prependAnchors = visible.takeIf { it.isNotEmpty() }
-                                follow = false
-                                store.revealEarlier(key)
-                            } else if (store.loadEarlier(key)) {
-                                prependAnchors = visible.takeIf { it.isNotEmpty() }
-                                follow = false
-                            }
-                        },
+                        onClick = { navigation.loadEarlier() },
                         enabled = !fetching,
                         modifier = Modifier.fillMaxWidth().testTag("load-earlier"),
                     ) { Text(stringResource(if (fetching) R.string.work_loading else R.string.conversation_load_earlier)) }
@@ -985,7 +1151,10 @@ private fun ColumnScope.Conversation(
                                 unfound = entry.item.answers in unfound,
                             )
                         val fromTitle = entry.item.from?.let { id -> titles[id] ?: remoteFromTitles[id] }
-                        TranscriptMessageRow(entry.item, key.host, store, model.drafts, fromTitle, place, showTimes = showTimes, onOpenThread = onOpenThread)
+                        val mark = highlight?.takeIf { it.target.row.id == entry.id && pendingRow == null }
+                        FoundMessage(mark) {
+                            TranscriptMessageRow(entry.item, key.host, store, model.drafts, fromTitle, place, showTimes = showTimes, onQuote = quote, onOpenThread = onOpenThread)
+                        }
                     }
                     is TranscriptEntry.Work -> {
                         val activity = workActivities[entry.id] ?: remember(entry.id) { TurnReading.WorkActivity(emptyList()) }
@@ -996,7 +1165,7 @@ private fun ColumnScope.Conversation(
                                     onWork(entry)
                                 }
                             }
-                        TranscriptWorkRow(entry.id, activity, entry.running && thread.isRunning, openWork)
+                        TranscriptWorkRow(entry.id, activity, entry.running && thread.isRunning, store, key, scroll, list, openWork)
                     }
                 }
             }
@@ -1020,7 +1189,7 @@ private fun ColumnScope.Conversation(
                 }
             }
             items(pendingSteers, key = { "pending-${it.id}" }) { send ->
-                PendingSendRow(send, key, online, draftState, store)
+                PendingSendRow(send, key, online, draftState, store, snapshot.capabilities)
             }
             items(afterTurn, key = { "queued-${it.id}" }) { message ->
                 QueuedBubble(
@@ -1037,7 +1206,7 @@ private fun ColumnScope.Conversation(
             }
             item(key = "recovered-queue") { DraftRecovery(model, key, queuedIds) }
             items(pendingQueued, key = { "pending-${it.id}" }) { send ->
-                PendingSendRow(send, key, online, draftState, store)
+                PendingSendRow(send, key, online, draftState, store, snapshot.capabilities)
             }
             items(alerts, key = { "alert-${it.id}" }) { alert ->
                 AlertCard(alert, enabled = online) { store.act(key.host, Action.DismissAlert(key.thread, alert.id)) }
@@ -1088,25 +1257,13 @@ private fun ColumnScope.Conversation(
             item(key = BOTTOM) {}
         }
         SyncStrip(model, key)
-        if (docked != null) {
-            key(docked.id) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val hasHistory = entries.isNotEmpty() || pending.isNotEmpty() || queued.isNotEmpty()
-                    val preferredHeight = if (docked.kind == ItemKind.Question) 440.dp else 340.dp
-                    val dockHeight = minOf(preferredHeight, if (hasHistory) maxHeight * 0.7f else maxHeight)
-                    Column(Modifier.padding(horizontal = 12.dp).heightIn(max = dockHeight).verticalScroll(rememberScrollState())) {
-                        if (docked.kind == ItemKind.Question) {
-                            // Keep the actions below the scrolling options. In a shorter window the whole card can scroll too.
-                            val minCardHeight = with(LocalDensity.current) { 200.sp.toDp() }
-                            Box(Modifier.heightIn(max = maxOf(dockHeight, minCardHeight))) {
-                                DockedQuestionCard(
-                                    docked, key.host, store, model.drafts, singleQuestion, dictation,
-                                )
-                            }
-                        } else ApprovalCard(docked, key.host, store, docked = true)
-                    }
-                }
-            }
+        if (request != null) RequestDock(
+            request, selected, requests.size, minimized,
+            hasHistory = entries.isNotEmpty() || pending.isNotEmpty() || queued.isNotEmpty(),
+            onStep = { selectedId = requests[it].id }, onToggle = { minimized = !minimized },
+        ) { shown ->
+            if (shown.kind == ItemKind.Question) DockedQuestionCard(shown, key.host, store, model.drafts, singleQuestion, dictation)
+            else ApprovalCard(shown, key.host, store, docked = true)
         }
         stop.helpResource?.let { message ->
             Text(
@@ -1124,6 +1281,7 @@ private fun ColumnScope.Conversation(
         thread = thread,
         snapshot = snapshot,
         draftState = draftState,
+        transientInput = transientInput,
         docked = docked,
         online = online,
         stop = stop,
@@ -1131,10 +1289,48 @@ private fun ColumnScope.Conversation(
         choosingModel = choosingModel,
         dictation = dictation,
         dictationCallback = dictationCallback,
+        composerFocus = composerFocus,
         onFollow = onFollow,
         onChooseModel = onChooseModel,
         onStop = onStop,
     )
+}
+
+@Composable
+internal fun RequestDock(
+    request: Item,
+    selected: Int,
+    count: Int,
+    minimized: Boolean,
+    hasHistory: Boolean,
+    onStep: (Int) -> Unit,
+    onToggle: () -> Unit,
+    content: @Composable (Item) -> Unit,
+) {
+    val focus = LocalFocusManager.current
+    val question = request.kind == ItemKind.Question
+    RequestPanel(!minimized && question) {
+        RequestToggle(request, selected, count, minimized, onStep = { next ->
+            focus.clearFocus(force = true)
+            onStep(next)
+        }) {
+            focus.clearFocus(force = true)
+            onToggle()
+        }
+        if (!minimized) key(request.id) {
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val preferredHeight = if (question) 440.dp else 340.dp
+                val dockHeight = minOf(preferredHeight, if (hasHistory) maxHeight * 0.7f else maxHeight)
+                Column(Modifier.heightIn(max = dockHeight).verticalScroll(rememberScrollState())) {
+                    if (question) {
+                        // Keep the actions below the scrolling options. In a shorter window the whole card can scroll too.
+                        val minCardHeight = with(LocalDensity.current) { 200.sp.toDp() }
+                        Box(Modifier.heightIn(max = maxOf(dockHeight, minCardHeight))) { content(request) }
+                    } else content(request)
+                }
+            }
+        }
+    }
 }
 
 @Stable
@@ -1165,6 +1361,7 @@ private fun ConversationComposerBar(
     thread: RiverPilotThread,
     snapshot: Snapshot,
     draftState: MessageDraft,
+    transientInput: MutableState<Boolean>,
     docked: Item?,
     online: Boolean,
     stop: ActionFeedback,
@@ -1172,6 +1369,7 @@ private fun ConversationComposerBar(
     choosingModel: Boolean,
     dictation: Dictation?,
     dictationCallback: DictationCallbackHolder,
+    composerFocus: FocusRequester,
     onFollow: () -> Unit,
     onChooseModel: () -> Unit,
     onStop: () -> Unit,
@@ -1200,8 +1398,17 @@ private fun ConversationComposerBar(
     val keyboard = LocalSoftwareKeyboardController.current
     if (single == null && queueFailed) Text(stringResource(R.string.send_storage_failed), Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall)
     if (single == null) MessageDraftProblem(draftState)
-    val attacher = rememberAttacher(store, key.host) { draftState.attachments = draftState.attachments + it }
     val canAttach = single == null && snapshot.capabilities?.attachments == true
+    val attacher = rememberAttacher(store, key.host, enabled = canAttach && draftState.ready && online) {
+        draftState.attachments = draftState.attachments + it
+    }
+    // A move closes the composer. Uploads and unaccepted dictation aren't in the saved draft yet.
+    if (attacher.busy || dictation?.session != null) {
+        DisposableEffect(transientInput) {
+            transientInput.value = true
+            onDispose { transientInput.value = false }
+        }
+    }
     val sendable = draftState.canSubmit && (draft.isNotBlank() || attached.isNotEmpty()) && !attacher.busy && (online || store.queuesSends(key))
 
     fun sendMessage(delivery: Delivery) {
@@ -1218,16 +1425,7 @@ private fun ConversationComposerBar(
         keyboard?.hide()
     }
     if (single == null) {
-        AttachmentsRow(attached, Modifier.padding(horizontal = 12.dp).padding(top = 6.dp), onRemove = { draftState.attachments = draftState.attachments - it })
-        val attaching = attacher.error ?: stringResource(R.string.conversation_attaching).takeIf { attacher.busy }
-        if (attaching != null) {
-            Text(
-                attaching,
-                Modifier.padding(horizontal = 12.dp).testTag("attach-status").semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (attacher.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        ComposerAttachments(attached, attacher) { draftState.attachments = draftState.attachments - it }
     }
     val canShowModel = single == null && snapshot.capabilities?.modelSettings == true && host.hasRow(key.thread)
     val defaultModelLabel = stringResource(R.string.conversation_model_default)
@@ -1243,31 +1441,52 @@ private fun ConversationComposerBar(
             dictation?.problem = null
         }
     }
-    ConversationComposer(
-        text = composing, writtenAnswer = single != null, editable = editable, dictation = dictation,
-        onChange = ::change,
-        stop = stop.takeIf { thread.isRunning }, canStop = online, onStop = onStop,
-        canSend = if (single != null) online && questionDraft?.sending != true && answer.text.isNotBlank() else sendable,
-        onSend = {
-            if (single != null) {
-                model.drafts.answer(key.host, docked)
-                onFollow()
-                focus.clearFocus()
+    // A text field's input connection belongs to exactly one draft, even across rapid switches.
+    key(answerId, single?.id) {
+        ConversationComposer(
+            text = composing, writtenAnswer = single != null, editable = editable, dictation = dictation,
+            onChange = ::change,
+            stop = stop.takeIf { thread.isRunning }, canStop = online, onStop = onStop,
+            canSend = if (single != null) online && questionDraft?.sending != true && answer.text.isNotBlank() else sendable,
+            onSend = {
+                if (single != null) {
+                    model.drafts.answer(key.host, docked)
+                    onFollow()
+                    focus.clearFocus()
+                    keyboard?.hide()
+                } else {
+                    sendMessage(thread.sendDelivery)
+                }
+            },
+            onQueueAfterTurn = if (single == null && thread.isRunning && snapshot.capabilities?.queueAfterTurn == true) {
+                { sendMessage(Delivery.QueueAfterTurn) }
+            } else null,
+            // The file goes to the computer when it is picked, so there must be one to take it.
+            onAttach = attacher.attach.takeIf { canAttach }, canAttach = draftState.ready && online && !attacher.busy,
+            modelLabel = modelLabel.takeIf { canShowModel },
+            canChooseModel = online,
+            onChooseModel = {
                 keyboard?.hide()
-            } else {
-                sendMessage(thread.sendDelivery)
-            }
-        },
-        // The file goes to the computer when it is picked, so there must be one to take it.
-        onAttach = attacher.attach.takeIf { canAttach }, canAttach = draftState.ready && online && !attacher.busy,
-        modelLabel = modelLabel.takeIf { canShowModel },
-        canChooseModel = online,
-        onChooseModel = {
-            keyboard?.hide()
-            onChooseModel()
-        }.takeIf { canShowModel },
-        keepExpanded = choosingModel,
-    )
+                onChooseModel()
+            }.takeIf { canShowModel },
+            keepExpanded = choosingModel,
+            composerFocus = composerFocus,
+        )
+    }
+}
+
+@Composable
+internal fun ComposerAttachments(attached: List<Attachment>, attacher: Attacher, onRemove: (Attachment) -> Unit) {
+    AttachmentsRow(attached, Modifier.padding(horizontal = 12.dp).padding(top = 6.dp), onRemove = onRemove)
+    val attaching = attacher.error ?: stringResource(R.string.conversation_attaching).takeIf { attacher.busy }
+    if (attaching != null) {
+        Text(
+            attaching,
+            Modifier.padding(horizontal = 12.dp).testTag("attach-status").semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (attacher.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 @Composable
@@ -1279,12 +1498,13 @@ private fun TranscriptMessageRow(
     fromTitle: String?,
     place: TurnPlace,
     showTimes: Boolean,
+    onQuote: ((String, String) -> Unit)?,
     onOpenThread: (String) -> Unit,
 ) {
     LocalChatRecompositionObserver.current?.let { observer ->
         SideEffect { observer.onMessageComposed(item.id) }
     }
-    MessageView(item, hostId, store, drafts, fromTitle, place, showTimes = showTimes, onOpenThread = onOpenThread)
+    MessageView(item, hostId, store, drafts, fromTitle, place, showTimes = showTimes, onQuote = onQuote, onOpenThread = onOpenThread)
 }
 
 @Composable
@@ -1292,12 +1512,32 @@ private fun TranscriptWorkRow(
     id: String,
     activity: TurnReading.WorkActivity,
     running: Boolean,
+    store: ai.river.pilot.kit.ThreadStore,
+    key: ThreadKey,
+    scroll: ScrollFollow,
+    list: LazyListState,
     open: () -> Unit,
 ) {
     LocalChatRecompositionObserver.current?.let { observer ->
         SideEffect { observer.onWorkComposed(id) }
     }
-    WorkLine(id, activity, running, open)
+    var expanded by rememberSaveable(key.host, key.thread, id) { mutableStateOf(false) }
+    var collapsed by remember { mutableStateOf(false) }
+    if (collapsed) LaunchedEffect(list) {
+        // Check the viewport after the work details have left the layout, not at tap time.
+        androidx.compose.runtime.withFrameNanos { }
+        if (!expanded && !list.canScrollForward && !list.isScrollInProgress) scroll.follow.value = true
+        collapsed = false
+    }
+    val toggle: () -> Unit = {
+        collapsed = expanded
+        expanded = !expanded
+        if (expanded) scroll.follow.value = false
+    }
+    Column {
+        WorkLine(id, activity, running, expanded, toggle = toggle, open = open)
+        if (expanded) InlineWork(store, key, activity.items, open, toggle)
+    }
 }
 
 @Composable
@@ -1307,11 +1547,18 @@ private fun PendingSendRow(
     online: Boolean,
     draftState: MessageDraft,
     store: ai.river.pilot.kit.ThreadStore,
+    capabilities: ai.river.pilot.kit.Capabilities?,
 ) {
+    val afterTurn = send.delivery == Delivery.QueueAfterTurn
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         UserBubble(
             send.item.text,
-            note = if (send.error != null) null else stringResource(if (!online && send.commandId != null) R.string.conversation_waiting_to_send else R.string.request_sending),
+            note = when {
+                send.error != null -> null
+                !online && send.commandId != null -> stringResource(R.string.conversation_waiting_to_send)
+                afterTurn -> stringResource(R.string.conversation_queueing_after_turn)
+                else -> stringResource(R.string.request_sending)
+            },
             attachments = send.item.attachments.orEmpty(),
         )
         if (send.error != null) {
@@ -1323,9 +1570,11 @@ private fun PendingSendRow(
                 }
             Text(errorLabel, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             Row {
-                if (send.commandId != null || send.delivery == Delivery.Steer) {
+                if (send.commandId != null || send.delivery != Delivery.Queue) {
                     TextButton(
-                        enabled = send.commandId != null || online || store.queuesSends(key),
+                        enabled = if (afterTurn) {
+                            capabilities?.queueAfterTurn == true && (store.queuesSends(key) || send.commandId == null && online)
+                        } else send.commandId != null || online || store.queuesSends(key),
                         onClick = { store.retryPending(key, send.id) },
                         modifier = Modifier.testTag("retry-send"),
                     ) { Text(stringResource(R.string.inbox_retry)) }
@@ -1355,26 +1604,22 @@ private fun PendingSendRow(
 private fun ThreadPullRequest(model: AppModel, key: ThreadKey) {
     val hosts by model.store.hosts.collectAsStateWithLifecycle()
     val snapshots by model.dashboard.snapshots.collectAsStateWithLifecycle()
-    val pr = remember(hosts, snapshots, key) {
-        model.dashboard.pullRequests(model.store).filter { it.threadKey == key }.maxByOrNull { it.pr.lastCheckedAt.orEmpty() }?.pr
-    } ?: return
-    val uris = LocalUriHandler.current
-    var linkFailed by remember(pr.url) { mutableStateOf(false) }
-    val open = if (pr.url.startsWith("https://github.com/")) {
-        {
-            try {
-                uris.openUri(pr.url)
-                linkFailed = false
-            } catch (failure: IllegalArgumentException) {
-                linkFailed = true
-            }
-        }
+    val row = remember(hosts, snapshots, key) {
+        model.dashboard.pullRequests(model.store).filter { it.threadKey == key }.maxByOrNull { it.pr.lastCheckedAt.orEmpty() }
+    }
+    val host = hosts.firstOrNull { it.id == key.host }
+    val supported = host?.snapshot?.capabilities?.documents == true
+    val ready = supported && host?.hasCurrentSnapshot == true
+    LaunchedEffect(key, ready, host?.syncGeneration, host?.thread(key.thread)?.isRunning) {
+        if (ready) model.docs.refresh(model.store, key.host)
+    }
+    val documents by model.docs.hosts.collectAsStateWithLifecycle()
+    val plans = if (supported) documents[key.host]?.plans.orEmpty() else emptyList()
+    val plan = remember(plans, key) { activePlan(key.thread, plans) }
+    val open = if (row != null && ai.river.pilot.kit.githubPullRequest(row.pr.url, row.pr.number)) {
+        { model.selectedPR = row }
     } else null
-    ThreadPullRequestStrip(pr, open)
-    if (linkFailed) Text(
-        stringResource(R.string.conversation_pr_browser_failed),
-        Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
-    )
+    ThreadChips(plan, row?.pr, openPlan = { model.openPlan(key.host, it) }, openPr = open)
 }
 
 /** What an open editor of a queued message asks of the store, which owes the host a release however the editor ends. */
@@ -1401,11 +1646,9 @@ private fun QueuedBubble(
     onChange: (QueuedChange) -> Unit,
     editor: QueuedEditor,
 ) {
-    val actionable = enabled && change == null && !message.isSending
     val draft = if (message.isQuestionReply) null else rememberMessageDraft(model, key, recipient = null, queuedMessage = message.id)
     var holdRefused by remember(message.id) { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().testTag("queued-${message.id}"), horizontalAlignment = Alignment.End) {
-        if (draft != null && draft.queuedEditOpen && !holdRefused) {
+    if (draft != null && draft.queuedEditOpen && !holdRefused) {
             val scope = rememberCoroutineScope()
             val text = if (draft.hasText) draft.text else message.prompt
             var saving by remember(message.id) { mutableStateOf(false) }
@@ -1418,7 +1661,7 @@ private fun QueuedBubble(
                 if (!editor.hold()) holdRefused = true
                 onDispose { if (!saved) editor.release() }
             }
-            val save = {
+            val save: () -> Unit = {
                 saving = true
                 val revision = draft.requestId
                 scope.launch {
@@ -1428,15 +1671,41 @@ private fun QueuedBubble(
                     if (saved) draft.discardIfCurrent(revision)
                 }
             }
+            QueuedEditorContent(
+                message, text, enabled, draft.ready, saving, unsaved,
+                onEdit = { draft.editQueuedText(it, message.prompt) }, onCancel = draft::discard,
+                onSave = save, problem = { MessageDraftProblem(draft) },
+            )
+    } else {
+        QueuedBubbleContent(message, enabled, change, onChange, onEdit = draft?.let {
+            { holdRefused = false; it.openQueuedEdit() }
+        })
+    }
+}
+
+@Composable
+internal fun QueuedEditorContent(
+    message: QueuedMessage,
+    text: String,
+    enabled: Boolean,
+    ready: Boolean,
+    saving: Boolean,
+    unsaved: Boolean,
+    onEdit: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+    problem: @Composable () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().testTag("queued-${message.id}"), horizontalAlignment = Alignment.End) {
             RiverPilotTextField(
                 value = text,
-                onValueChange = { draft.editQueuedText(it, message.prompt) },
+                onValueChange = onEdit,
                 placeholder = stringResource(R.string.conversation_edit_queued),
-                enabled = draft.ready && !saving,
+                enabled = ready && !saving,
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth().testTag("queued-editor"),
             )
-            MessageDraftProblem(draft)
+            problem()
             if (unsaved) {
                 Text(
                     stringResource(R.string.conversation_edit_refused),
@@ -1446,15 +1715,26 @@ private fun QueuedBubble(
                 )
             }
             Row {
-                TextButton(enabled = !saving, onClick = draft::discard, modifier = Modifier.testTag("cancel-queued")) { Text(stringResource(R.string.common_cancel)) }
+                TextButton(enabled = !saving, onClick = onCancel, modifier = Modifier.testTag("cancel-queued")) { Text(stringResource(R.string.common_cancel)) }
                 TextButton(
-                    enabled = enabled && draft.ready && !saving && text.isNotBlank(),
-                    onClick = { save() },
+                    enabled = enabled && ready && !saving && text.isNotBlank(),
+                    onClick = onSave,
                     modifier = Modifier.testTag("save-queued"),
                 ) { Text(stringResource(if (saving) R.string.conversation_saving else R.string.conversation_save)) }
             }
-            return@Column
-        }
+    }
+}
+
+@Composable
+internal fun QueuedBubbleContent(
+    message: QueuedMessage,
+    enabled: Boolean,
+    change: QueuedChange?,
+    onChange: (QueuedChange) -> Unit,
+    onEdit: (() -> Unit)?,
+) {
+    val actionable = enabled && change == null && !message.isSending
+    Column(Modifier.fillMaxWidth().testTag("queued-${message.id}"), horizontalAlignment = Alignment.End) {
         val status = stringResource(when (change) {
             QueuedChange.Sending -> R.string.request_sending
             QueuedChange.Deleting -> R.string.conversation_deleting
@@ -1473,11 +1753,11 @@ private fun QueuedBubble(
             UserBubble(message.prompt, note = status, attachments = message.attachments.orEmpty())
         }
         Row {
-            if (draft != null) {
+            if (onEdit != null) {
                 TextButton(
                     enabled = actionable,
                     modifier = Modifier.testTag("edit-queued-${message.id}"),
-                    onClick = { holdRefused = false; draft.openQueuedEdit() },
+                    onClick = onEdit,
                 ) { Text(stringResource(R.string.conversation_edit)) }
             }
             TextButton(

@@ -11,8 +11,6 @@ import ai.river.pilot.kit.Question
 import ai.river.pilot.kit.QuestionDrafts
 import ai.river.pilot.kit.ThreadKey
 import ai.river.pilot.kit.ThreadStore
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,12 +19,15 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -43,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,14 +60,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -81,6 +85,9 @@ internal fun Note(
 ) {
     Text(text, modifier, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
+
+/** When set, display relative ages at this instant and don't start refresh timers. */
+internal val LocalDisplayTime = staticCompositionLocalOf<Long?> { null }
 
 private val sidebarFormatters = ConcurrentHashMap<Pair<Locale, String>, DateTimeFormatter>()
 
@@ -118,6 +125,7 @@ internal fun messageAge(at: String?, sidebar: Boolean = false): String? {
         if (!sidebar) return MessageAge.label(at, now, zone, hour24, locale, labels)
         return MessageAge.sidebarLabel(at, now, zone, sidebarFormatter(locale, if (hour24) "Hm" else "hm"), sidebarFormatter(locale, "MMMd"), labels)
     }
+    LocalDisplayTime.current?.let { return label(it) }
     val initial = remember(at, context, sidebar, labels) { label(System.currentTimeMillis()) }
     val label by produceState(initial, at, context, lifecycle, sidebar, labels) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -143,14 +151,35 @@ fun UserBubble(
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(if (attachments.isNotEmpty()) 6.dp else 2.dp),
     ) {
-        // A message may be its files alone.
-        if (text.isNotBlank() || attachments.isEmpty()) {
-            Box(Modifier.clip(RoundedCornerShape(20.dp)).background(ConversationColors.bubble).padding(horizontal = 14.dp, vertical = 10.dp)) {
-                SelectionContainer { MarkdownView(text, bodyStyle = MaterialTheme.typography.bodyLarge) }
+        Column(
+            Modifier.clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)).background(ConversationColors.bubble)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        ) {
+            SelectionContainer {
+                MarkdownView(text, bodyStyle = MaterialTheme.typography.bodyLarge, attachments = attachments)
             }
         }
         AttachmentsRow(attachments)
         if (note != null) Note(note)
+    }
+}
+
+@Composable
+internal fun AttachmentTags(labels: List<String>) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (label in labels) {
+            val shape = RoundedCornerShape(6.dp)
+            Row(
+                Modifier.background(ConversationColors.card, shape).border(1.dp, ConversationColors.controlBorder, shape)
+                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .clearAndSetSemantics { contentDescription = label },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_tool_document), null, Modifier.size(14.dp))
+                Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 
@@ -182,11 +211,40 @@ fun MessageView(
     fromTitle: String?,
     place: TurnPlace = TurnPlace(),
     showTimes: Boolean = true,
+    onQuote: ((String, String) -> Unit)? = null,
     onOpenThread: (String) -> Unit,
 ) {
     when (item.kind) {
         ItemKind.User, ItemKind.Peer, ItemKind.Assistant ->
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextMessage(
+                item, fromTitle, place, showTimes, onQuote, onOpenThread,
+                recorded = {
+                    RecordedHistory(item, hostId, store) { shown, load ->
+                        RecordedReply(shown.id, shown.recordedQuestions, onExpand = load)
+                    }
+                },
+                onCut = { CutTextRetry(item, hostId, store) },
+            )
+        ItemKind.Question -> QuestionCard(item, hostId, store, drafts)
+        ItemKind.Approval -> ApprovalCard(item, hostId, store)
+        ItemKind.Error -> TranscriptError(item) { store.fullText(ThreadKey(hostId, item.threadId), item) }
+        ItemKind.Compaction -> Note(stringResource(R.string.message_compacted))
+        ItemKind.System, ItemKind.Reasoning, ItemKind.Tool -> Note(item.shownText)
+    }
+}
+
+@Composable
+internal fun TextMessage(
+    item: Item,
+    fromTitle: String?,
+    place: TurnPlace,
+    showTimes: Boolean,
+    onQuote: ((String, String) -> Unit)?,
+    onOpenThread: (String) -> Unit,
+    recorded: @Composable () -> Unit,
+    onCut: @Composable () -> Unit,
+) {
+            Column(Modifier.messageActions(item, fromTitle, onQuote), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 val from = item.from
                 val age = if (showTimes) messageAge(item.at) else null
                 if (from != null) {
@@ -196,15 +254,13 @@ fun MessageView(
                 }
                 val answer = place.answer
                 when {
-                    item.isQuestionReply -> RecordedHistory(item, hostId, store) { shown, load ->
-                        RecordedReply(shown.id, shown.recordedQuestions, onExpand = load)
-                    }
-                    item.kind == ItemKind.Assistant && answer != null -> AnswerCard(item, answer, place)
+                    item.isQuestionReply -> recorded()
+                    item.kind == ItemKind.Assistant && answer != null -> AnswerCard(item, answer, place, age)
                     item.kind == ItemKind.Assistant -> {
                         if (place.conclusion) HorizontalDivider(Modifier.padding(top = 4.dp, bottom = 10.dp).testTag("conclusion-${item.id}"))
                         SelectionContainer { MarkdownView(item.shownText, Modifier.fillMaxWidth().testTag("assistant-${item.id}"), MaterialTheme.typography.bodyLarge) }
                     }
-                    from != null ->
+                    from != null || item.kind == ItemKind.Peer ->
                         Surface(shape = RoundedCornerShape(20.dp), color = ConversationColors.card, contentColor = MaterialTheme.colorScheme.onSurface,
                             border = androidx.compose.foundation.BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)) {
                             SelectionContainer { MarkdownView(item.shownText, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), bodyStyle = MaterialTheme.typography.bodyLarge) }
@@ -223,29 +279,26 @@ fun MessageView(
                         }
                     }
                 }
-                // Directly above its answer, a question needs no pointer to it.
-                place.answered?.takeUnless { it.adjacent }?.let { link ->
+                place.answered?.let { link ->
                     val at = if (showTimes) messageAge(link.answer.at) else null
-                    Text(
-                        if (at == null) stringResource(R.string.message_answered) else stringResource(R.string.message_answered_at, at),
-                        Modifier
-                            .align(Alignment.End)
+                    Row(
+                        Modifier.align(Alignment.End)
                             .clickable(onClickLabel = stringResource(R.string.message_show_answer), role = Role.Button) { place.jump(link.answer.id) }
                             .testTag("answered-${item.id}"),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = RiverPilotPalette.muted)
+                        Text(
+                            if (at == null) stringResource(R.string.message_answered) else stringResource(R.string.message_answered_at, at),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = RiverPilotPalette.muted,
+                        )
+                    }
                 }
-                if (item.textBytes != null && !item.isQuestionReply) CutTextRetry(item, hostId, store)
-                if (age != null && (item.kind == ItemKind.Assistant || from != null)) Note(age, Modifier.testTag("age-${item.id}"))
+                if (item.textBytes != null && !item.isQuestionReply) onCut()
+                if (age != null && answer == null && (item.kind == ItemKind.Assistant || from != null)) Note(age, Modifier.testTag("age-${item.id}"))
             }
-        ItemKind.Question -> QuestionCard(item, hostId, store, drafts)
-        ItemKind.Approval -> ApprovalCard(item, hostId, store)
-        ItemKind.Error -> TranscriptError(item) { store.fullText(ThreadKey(hostId, item.threadId), item) }
-        ItemKind.Compaction -> Note(stringResource(R.string.message_compacted))
-        ItemKind.System, ItemKind.Reasoning, ItemKind.Tool -> Note(item.shownText)
-    }
 }
 
 /** Keep diagnostics available on request without inserting their raw contents into the conversation. */
@@ -254,6 +307,7 @@ internal fun TranscriptError(item: Item, readFullText: suspend () -> String) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val copyLabel = stringResource(R.string.transcript_copy_error)
+    val copyMessage = LocalCopyMessage.current
     val actionsLabel = stringResource(R.string.transcript_error_actions)
     var menu by remember(item.id) { mutableStateOf(false) }
     var copying by remember(item.id) { mutableStateOf(false) }
@@ -266,7 +320,7 @@ internal fun TranscriptError(item: Item, readFullText: suspend () -> String) {
         scope.launch {
             try {
                 val text = if (item.textBytes == null) item.text else readFullText()
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(copyLabel, text))
+                copyMessage(context, copyLabel, text)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -378,21 +432,21 @@ private fun AnswerCard(
     item: Item,
     link: AnswerLink,
     place: TurnPlace,
+    age: String?,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val accent = MaterialTheme.colorScheme.primary
+    val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(accent.copy(alpha = 0.07f))
-            .border(1.dp, accent.copy(alpha = 0.3f), shape)
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .background(ConversationColors.answer)
+            .border(1.dp, ConversationColors.answerBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .testTag("answer-card-${item.id}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.question_answer), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = accent)
+            Text(stringResource(R.string.message_answer_heading), style = MaterialTheme.typography.labelMedium, color = RiverPilotPalette.unread)
             if (!link.adjacent) {
                 val question = link.question
                 val asked = item.answers
@@ -413,15 +467,40 @@ private fun AnswerCard(
                             role = Role.Button,
                         ) { if (question != null) place.jump(question.id) else if (asked != null) place.seek(asked) }
                         .testTag("answer-quote-${item.id}"),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontStyle = FontStyle.Italic,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = RiverPilotPalette.muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        SelectionContainer { MarkdownView(item.shownText, Modifier.fillMaxWidth().testTag("assistant-${item.id}"), MaterialTheme.typography.bodyLarge) }
+        SelectionContainer {
+            MarkdownView(
+                item.shownText,
+                Modifier.fillMaxWidth().testTag("assistant-${item.id}"),
+                MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 21.sp),
+            )
+        }
+        val time = age ?: answerClock(item.at)
+        if (time != null) {
+            Text(
+                time,
+                Modifier.align(Alignment.End).testTag(if (age == null) "answer-time-${item.id}" else "age-${item.id}"),
+                style = MaterialTheme.typography.labelSmall,
+                color = RiverPilotPalette.muted,
+            )
+        }
+    }
+}
+
+@Composable
+private fun answerClock(at: String?): String? {
+    if (at == null) return null
+    val locale = LocalConfiguration.current.locales[0]
+    val hour24 = DateFormat.is24HourFormat(LocalContext.current)
+    return remember(at, locale, hour24) {
+        val instant = runCatching { OffsetDateTime.parse(at).toInstant() }.getOrNull() ?: return@remember null
+        sidebarFormatter(locale, if (hour24) "Hm" else "hm").format(instant.atZone(ZoneId.systemDefault()))
     }
 }
 

@@ -305,6 +305,7 @@ class MobileFixtureHost(
 
     private val frames = Channel<String>(Channel.UNLIMITED)
     val answers = LinkedBlockingQueue<JsonObject>()
+    @Volatile var rejectAnswer = false
     val sends = LinkedBlockingQueue<JsonObject>()
     val creations = LinkedBlockingQueue<JsonObject>()
     /**
@@ -321,6 +322,10 @@ class MobileFixtureHost(
     /** Optional per-host snapshot transform `(hostId, baseSnapshot) -> snapshot`. */
     @Volatile var snapshotOverride: ((String, JsonObject) -> JsonObject)? = null
     @Volatile var replyToCommand: ((String, JsonObject) -> JsonElement)? = null
+    /** Return null to use the fixture's normal reply. */
+    @Volatile
+    var replyToCall: (suspend (host: String, call: String, args: JsonObject) -> JsonElement?)? =
+        null
     val imageReads = LinkedBlockingQueue<JsonObject>()
     val bodyReads = LinkedBlockingQueue<JsonObject>()
 
@@ -333,6 +338,19 @@ class MobileFixtureHost(
             }
         )
 
+    fun publishApproval(thread: String) =
+        publishToolHeader(
+            ai.river.pilot.kit.Item(
+                id = "another",
+                threadId = thread,
+                kind = ai.river.pilot.kit.ItemKind.Approval,
+                seq = 110,
+                at = "2031-05-03T01:00:00Z",
+                state = ai.river.pilot.kit.ItemState.Pending,
+                text = "Inspect the build log",
+            )
+        )
+
     fun publishToolHeader(item: ai.river.pilot.kit.Item) =
         publish(
             buildJsonObject {
@@ -342,7 +360,7 @@ class MobileFixtureHost(
             }
         )
 
-    fun finishBody(text: String, next: Int?) = runBlocking {
+    fun finishBody(text: String, next: Int?, bytes: Int = 6) = runBlocking {
         val frame = bodyReads.last()
         val args = frame.getValue("args").jsonObject
         answer(
@@ -350,7 +368,7 @@ class MobileFixtureHost(
             buildJsonObject {
                 put("itemId", args.getValue("itemId"))
                 put("offset", args.getValue("offset"))
-                put("bytes", 6)
+                put("bytes", bytes)
                 put("hash", "same-body")
                 put("text", text)
                 if (next != null) put("next", next)
@@ -374,6 +392,7 @@ class MobileFixtureHost(
     val heldNeeds = LinkedBlockingQueue<JsonObject>()
     val heldTranscriptPages = LinkedBlockingQueue<Pair<JsonObject, JsonElement>>()
     @Volatile var holdNeeds = false
+    @Volatile var turns = false
     @Volatile var holdTranscriptPages = false
     @Volatile var transcriptPages: ((JsonObject) -> JsonElement)? = null
     @Volatile var holdSecondSnapshot = false
@@ -706,7 +725,10 @@ class MobileFixtureHost(
 
     private fun snapshotResult(): JsonObject {
         val supported =
-            snapshot.getValue("capabilities").jsonObject - "turns" - "items" - "placementUndo"
+            (snapshot.getValue("capabilities").jsonObject - "placementUndo").let {
+                if (turns) it + ("turns" to JsonPrimitive(true)) + ("items" to JsonPrimitive(true))
+                else it - "turns" - "items"
+            }
         val capabilities =
             (if (commands) supported else supported - "commands")
                 .let { if (steers) it else it - "steers" }
@@ -735,6 +757,8 @@ class MobileFixtureHost(
     fun finishApproval() = answer(approvals.element())
 
     fun finishMark(error: String? = null) = answer(heldMarks.remove(), error)
+
+    fun failTranscriptPage() = answer(heldTranscriptPages.remove().first, "page unavailable")
 
     fun releaseTranscriptPage() {
         val (frame, result) = heldTranscriptPages.remove()
@@ -799,8 +823,12 @@ class MobileFixtureHost(
     override suspend fun send(text: String) {
         val frame = RiverPilotJson.parseToJsonElement(text).jsonObject
         val args = frame.getValue("args").jsonObject
+        val call = frame.getValue("call").jsonPrimitive.content
+        replyToCall?.invoke(frame.getValue("host").jsonPrimitive.content, call, args)?.let {
+            return answer(frame, it)
+        }
         val result: JsonElement =
-            when (frame.getValue("call").jsonPrimitive.content) {
+            when (call) {
                 "snapshot" -> {
                     val targetHost = frame.getValue("host").jsonPrimitive.content
                     if (holdSecondSnapshot && targetHost != id) return
@@ -816,6 +844,21 @@ class MobileFixtureHost(
                     val base = snapshotResult()
                     snapshotOverride?.invoke(targetHost, base) ?: base
                 }
+                "plans" -> JsonArray(emptyList())
+                "read_brief" -> {
+                    val brief = buildJsonObject {
+                        put("id", "summary")
+                        put("title", "Review summary")
+                        put("revision", 1)
+                        put("threadId", runningThread)
+                        put("at", "2026-12-01T10:00:00Z")
+                        if (args.containsKey("id")) put("text", "Review notes")
+                    }
+                    if (args.containsKey("id")) brief
+                    else buildJsonObject { put("briefs", JsonArray(listOf(brief))) }
+                }
+                "turns" -> buildJsonObject { put("entries", JsonArray(emptyList())) }
+                "items",
                 "transcript_page" -> {
                     val page =
                         transcriptPages?.invoke(args)
@@ -1056,6 +1099,7 @@ class MobileFixtureHost(
                 }
                 "answer_question" -> {
                     answers.add(frame)
+                    if (rejectAnswer) return answer(frame, "answer not accepted")
                     JsonObject(emptyMap())
                 }
                 else -> JsonObject(emptyMap())

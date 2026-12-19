@@ -17,7 +17,6 @@ import ai.river.pilot.kit.owner
 import ai.river.pilot.kit.threadTitle
 import ai.river.pilot.kit.title
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -59,7 +57,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -70,7 +67,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -101,14 +97,17 @@ internal fun WorkLine(
     id: String,
     activity: TurnReading.WorkActivity,
     running: Boolean,
+    expanded: Boolean,
+    toggle: () -> Unit,
     open: () -> Unit,
 ) {
     // Scope the 1s elapsed timer here so running work does not recompose the surrounding
     // conversation.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val now by
-        produceState(System.currentTimeMillis(), running, lifecycle) {
-            if (!running) return@produceState
+    val fixed = LocalDisplayTime.current
+    val clock by
+        produceState(fixed ?: System.currentTimeMillis(), running, lifecycle, fixed) {
+            if (!running || fixed != null) return@produceState
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     value = System.currentTimeMillis()
@@ -116,51 +115,84 @@ internal fun WorkLine(
                 }
             }
         }
-    val shape = RoundedCornerShape(16.dp)
+    val now = fixed ?: clock
+    val events =
+        pluralStringResource(R.plurals.work_event_count, activity.eventCount, activity.eventCount)
+    val duration = if (running) activity.elapsed(now) else activity.duration
+    val status =
+        when {
+            duration == null ->
+                stringResource(if (running) R.string.work_title else R.string.work_done)
+            running -> stringResource(R.string.work_active_time, duration)
+            else -> stringResource(R.string.work_finished_time, duration)
+        }
     val muted = RiverPilotPalette.muted
+    val state = stringResource(if (expanded) R.string.work_expanded else R.string.work_collapsed)
+    val action =
+        stringResource(if (expanded) R.string.chat_collapse_work else R.string.chat_show_work)
     Row(
         Modifier.fillMaxWidth()
-            .then(
-                if (running) Modifier.clip(shape).border(1.dp, RiverPilotPalette.border, shape)
-                else Modifier
-            )
-            .clickable(role = Role.Button, onClick = open)
-            .heightIn(min = RiverPilotMetrics.touchTarget)
-            .testTag(id)
-            .padding(
-                horizontal = if (running) 13.dp else 0.dp,
-                vertical = if (running) 11.dp else 6.dp,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .background(ConversationColors.control, MaterialTheme.shapes.medium)
+            .padding(start = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (running) {
-            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-        } else Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = muted)
-        Column(
-            Modifier.weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+        Row(
+            Modifier.weight(1f)
+                .clickable(role = Role.Button, onClickLabel = action, onClick = toggle)
+                .heightIn(min = RiverPilotMetrics.touchTarget)
+                .testTag(id)
+                .semantics {
+                    val details = activity.label(running, now)
+                    stateDescription = "$state · $details"
+                },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (running)
+            Icon(
+                if (expanded) Icons.Filled.KeyboardArrowDown
+                else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                null,
+                Modifier.size(14.dp),
+                tint = RiverPilotPalette.subtle,
+            )
+            if (running) {
+                CircularProgressIndicator(Modifier.size(12.dp), color = muted, strokeWidth = 1.5.dp)
+            }
+            Column(Modifier.padding(vertical = 6.dp)) {
+                if (running) {
+                    Text(
+                        activity.current,
+                        Modifier.testTag("work-current-$id"),
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
-                    activity.current,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    "$status · $events",
+                    Modifier.testTag("work-summary-$id"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
                 )
+            }
+        }
+        TextButton(
+            onClick = open,
+            modifier = Modifier.testTag("work-sheet-$id"),
+            contentPadding = PaddingValues(horizontal = 10.dp),
+        ) {
+            Icon(
+                Icons.AutoMirrored.Filled.List,
+                stringResource(R.string.conversation_open_work),
+                Modifier.size(18.dp),
+                tint = muted,
+            )
             Text(
-                activity.label(running, now),
-                Modifier.testTag("work-summary-$id"),
-                style = MaterialTheme.typography.bodySmall,
-                color = muted,
+                stringResource(R.string.work_details_label),
+                Modifier.padding(start = 4.dp),
+                style = MaterialTheme.typography.labelMedium,
             )
         }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            stringResource(R.string.conversation_open_work),
-            Modifier.size(14.dp),
-            tint = muted,
-        )
     }
 }
 
@@ -173,7 +205,7 @@ private sealed interface RunDetails {
     data object Failed : RunDetails
 }
 
-private sealed interface WorkRow {
+internal sealed interface WorkRow {
     val id: String
 
     data class Step(val item: Item) : WorkRow {
@@ -196,6 +228,51 @@ private sealed interface WorkRow {
  * The tool calls and reasoning one "Working" row stands for. A run the host summed up is read here,
  * as headers: each call with its arguments, and its output only when the reader asks.
  */
+@Composable
+internal fun workRows(
+    store: ThreadStore,
+    key: ThreadKey,
+    members: List<Item>,
+    attempt: Int,
+): List<WorkRow> {
+    val held = members.filter { it.work == null }.mapTo(HashSet()) { it.id }
+    val rows = mutableListOf<WorkRow>()
+    for (run in members) {
+        val through = run.work?.through
+        if (through == null) {
+            rows += WorkRow.Step(run)
+            continue
+        }
+        // A growing range replaces the previous read, including its cached headers.
+        key(key, run.id, run.seq, through) {
+            val details by
+                produceState<RunDetails>(RunDetails.Loading, attempt) {
+                    if (value is RunDetails.Loaded) return@produceState
+                    value = RunDetails.Loading
+                    value =
+                        try {
+                            RunDetails.Loaded(store.workItems(key, run))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            store.error.value = failure.message
+                            RunDetails.Failed
+                        }
+                }
+            when (val read = details) {
+                is RunDetails.Loaded ->
+                    for (item in read.items) {
+                        // Prefer the live item to a compact header for that same step.
+                        if (item.id !in held) rows += WorkRow.Step(item)
+                    }
+                RunDetails.Failed -> rows += WorkRow.Failed(run)
+                RunDetails.Loading -> rows += WorkRow.Loading(run)
+            }
+        }
+    }
+    return rows.distinctBy { it.id }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun WorkSheet(
@@ -226,52 +303,83 @@ internal fun WorkSheet(
                 .filter { it.threadId == key.thread && it.isToolInFlight }
                 .mapTo(HashSet()) { it.id }
         }
-    val details = remember(key) { mutableStateMapOf<String, RunDetails>() }
     var attempt by remember(key) { mutableIntStateOf(0) }
-    for (run in members) {
-        val through = run.work?.through ?: continue
-        // A run that grew is another range, and is read again.
-        val tag = "${run.id}/$through"
-        key(tag) {
-            LaunchedEffect(tag, attempt) {
-                if (details[tag] is RunDetails.Loaded) return@LaunchedEffect
-                details[tag] = RunDetails.Loading
-                details[tag] =
-                    try {
-                        RunDetails.Loaded(store.workItems(key, run))
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        store.error.value = failure.message
-                        RunDetails.Failed
-                    }
-            }
-        }
-    }
-    // An item the transcript holds whole, as a live event delivered it, is shown once and from
-    // there.
-    val held = members.filter { it.work == null }.mapTo(HashSet()) { it.id }
-    val rows =
-        buildList {
-                for (member in members) {
-                    val through = member.work?.through
-                    if (through == null) {
-                        add(WorkRow.Step(member))
-                        continue
-                    }
-                    when (val read = details["${member.id}/$through"]) {
-                        is RunDetails.Loaded ->
-                            read.items.filter { it.id !in held }.forEach { add(WorkRow.Step(it)) }
-                        RunDetails.Failed -> add(WorkRow.Failed(member))
-                        RunDetails.Loading,
-                        null -> add(WorkRow.Loading(member))
-                    }
-                }
-            }
-            .distinctBy { it.id }
-
+    val rows = workRows(store, key, members, attempt)
     val running =
         (current ?: work).running && store.host(key.host)?.thread(key.thread)?.isRunning == true
+    val entry = current ?: work
+    WorkSheetContent(
+        members,
+        rows,
+        entry,
+        running,
+        onDismiss,
+        retry = { attempt++ },
+        savedAnchor =
+            store.workDetailAnchor(key, entry.id)
+                ?: transcript.scrollAnchor?.takeIf { it.entryId == entry.id }?.itemId,
+        onAnchor = { visibleId ->
+            store.setWorkDetailAnchor(key, entry.id, visibleId)
+            if (visibleId in entry.itemIds) store.setTranscriptAnchor(key, entry.id, visibleId)
+        },
+    ) { item ->
+        if (item.kind == ItemKind.Tool && item.tool != null) {
+            ToolDetail(store, key, item)
+            if (item.id in inFlight) {
+                HostActionButton(
+                    stringResource(R.string.conversation_cancel_tool),
+                    stringResource(R.string.conversation_cancelling),
+                    "cancel-tool-${item.id}",
+                    enabled = true,
+                ) {
+                    store.act(key.host, Action.CancelTool(key.thread, item.id))
+                }
+            }
+        } else {
+            val bytes = item.textBytes.takeUnless { item.isQuestionReply }
+            // Another length is another text: what was read of the old one goes with its read.
+            var whole by remember(item.id, bytes) { mutableStateOf<String?>(null) }
+            val shown = whole?.let { item.copy(text = it, textBytes = null) } ?: item
+            MessageView(
+                shown,
+                key.host,
+                store,
+                model.drafts,
+                item.from?.let { hosts.threadTitle(it) },
+            ) {
+                onDismiss()
+                model.open(ThreadKey(store.hosts.value.owner(it, key.host), it))
+            }
+            if (bytes != null)
+                key(item.id, bytes) {
+                    RestOfPart(
+                        store,
+                        key,
+                        item.id,
+                        BodyPart.Text,
+                        bytes,
+                        stringResource(R.string.work_show_all),
+                    ) {
+                        whole = it
+                    }
+                }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun WorkSheetContent(
+    members: List<Item>,
+    rows: List<WorkRow>,
+    entry: TranscriptEntry.Work,
+    running: Boolean,
+    onDismiss: () -> Unit,
+    retry: () -> Unit,
+    savedAnchor: String?,
+    onAnchor: (String) -> Unit,
+    step: @Composable (Item) -> Unit,
+) {
     val duration = remember(members) { TurnReading.WorkActivity(members).duration }
     val title =
         when {
@@ -305,18 +413,14 @@ internal fun WorkSheet(
             }
         }
         val workListState = rememberLazyListState()
-        val entry = current ?: work
         val entryId = entry.id
         val currentRows by rememberUpdatedState(rows)
-        val currentEntry by rememberUpdatedState(entry)
+        val saveAnchor by rememberUpdatedState(onAnchor)
         val rowIds = remember(rows) { rows.map { it.id } }
         val isReloading = remember(rows) { rows.any { it is WorkRow.Loading } }
         val currentReloading by rememberUpdatedState(isReloading)
         var needsRestore by remember(entryId) { mutableStateOf(true) }
         val currentNeedsRestore by rememberUpdatedState(needsRestore)
-        val savedAnchor =
-            store.workDetailAnchor(key, entryId)
-                ?: transcript.scrollAnchor?.takeIf { it.entryId == entryId }?.itemId
         val currentSavedAnchor by rememberUpdatedState(savedAnchor)
         LaunchedEffect(entryId, isReloading) {
             // Re-arm restoration whenever a run's range grows and its steps temporarily reload.
@@ -350,11 +454,7 @@ internal fun WorkSheet(
                     if (currentReloading || (currentNeedsRestore && currentSavedAnchor != null))
                         return@collect
                     val row = currentRows.getOrNull(index) as? WorkRow.Step ?: return@collect
-                    val visibleId = row.id
-                    store.setWorkDetailAnchor(key, entryId, visibleId)
-                    if (visibleId in currentEntry.itemIds) {
-                        store.setTranscriptAnchor(key, entryId, visibleId)
-                    }
+                    saveAnchor(row.id)
                 }
         }
         LazyColumn(
@@ -389,7 +489,7 @@ internal fun WorkSheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.error,
                             )
-                            TextButton(onClick = { attempt += 1 }) {
+                            TextButton(onClick = retry) {
                                 Text(stringResource(R.string.work_retry))
                             }
                         }
@@ -399,56 +499,15 @@ internal fun WorkSheet(
                             Modifier.fillMaxWidth().testTag("work-detail-${item.id}"),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            val tool = item.tool
-                            if (item.kind == ItemKind.Tool && tool != null) {
-                                ToolDetail(store, key, item)
-                                if (item.id in inFlight) {
-                                    HostActionButton(
-                                        stringResource(R.string.conversation_cancel_tool),
-                                        stringResource(R.string.conversation_cancelling),
-                                        "cancel-tool-${item.id}",
-                                    ) {
-                                        store.act(key.host, Action.CancelTool(key.thread, item.id))
-                                    }
-                                }
-                            } else {
+                            if (item.kind != ItemKind.Tool || item.tool == null) {
                                 Text(
                                     item.kind.name,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                val bytes = item.textBytes.takeUnless { item.isQuestionReply }
-                                // Another length is another text: what was read of the old one goes
-                                // with its read.
-                                var whole by
-                                    remember(item.id, bytes) { mutableStateOf<String?>(null) }
-                                val shown =
-                                    whole?.let { item.copy(text = it, textBytes = null) } ?: item
-                                MessageView(
-                                    shown,
-                                    key.host,
-                                    store,
-                                    model.drafts,
-                                    item.from?.let { hosts.threadTitle(it) },
-                                ) {
-                                    onDismiss()
-                                    model.open(ThreadKey(store.hosts.value.owner(it, key.host), it))
-                                }
-                                if (bytes != null)
-                                    key(item.id, bytes) {
-                                        RestOfPart(
-                                            store,
-                                            key,
-                                            item.id,
-                                            BodyPart.Text,
-                                            bytes,
-                                            stringResource(R.string.work_show_all),
-                                        ) {
-                                            whole = it
-                                        }
-                                    }
                             }
+                            step(item)
                         }
                     }
                 }
@@ -458,23 +517,64 @@ internal fun WorkSheet(
 }
 
 @Composable
-private fun ToolDetail(store: ThreadStore, key: ThreadKey, step: Item) {
+internal fun ToolDetail(store: ThreadStore, key: ThreadKey, step: Item, inline: Boolean = false) {
+    ToolDetailContent(key, step, inline) { bytes, expanded, onRead ->
+        RestOfPart(
+            store,
+            key,
+            step.id,
+            BodyPart.Output,
+            bytes,
+            stringResource(R.string.work_show_output),
+            visible = expanded,
+            onText = onRead,
+        )
+    }
+}
+
+@Composable
+internal fun ToolDetailContent(
+    key: ThreadKey,
+    step: Item,
+    inline: Boolean,
+    initiallyExpanded: Boolean = false,
+    readMore: @Composable (Long, Boolean, (String) -> Unit) -> Unit,
+) {
     val item = step.id
     val tool = checkNotNull(step.tool)
-    var expanded by rememberSaveable(key.host, key.thread, item) { mutableStateOf(false) }
-    val title = remember(tool.name, tool.arguments, step.state) { tool.title(step.isToolInFlight) }
+    var expanded by
+        rememberSaveable(key.host, key.thread, item) { mutableStateOf(initiallyExpanded) }
+    val kind = ToolKind.from(tool.name)
+    val command = kind == ToolKind.Command
+    val title =
+        remember(tool.name, tool.arguments, step.state) {
+            tool.title(step.isToolInFlight, preferCommand = true)
+        }
+    val exit = tool.exitCode?.takeIf { command && !step.isToolInFlight }
+    val failed = exit != null && exit != 0
     val state = stringResource(if (expanded) R.string.work_expanded else R.string.work_collapsed)
     Row(
         Modifier.fillMaxWidth()
-            .heightIn(min = RiverPilotMetrics.touchTarget)
-            .testTag("tool-disclosure-$item")
+            .then(
+                if (command)
+                    Modifier.background(
+                        if (failed) MaterialTheme.colorScheme.errorContainer
+                        else RiverPilotPalette.inset,
+                        MaterialTheme.shapes.small,
+                    )
+                else Modifier
+            )
+            .testTag(if (inline) "inline-tool-$item" else "tool-disclosure-$item")
             .clickable(role = Role.Button) { expanded = !expanded }
+            .heightIn(min = RiverPilotMetrics.touchTarget)
+            .then(if (command) Modifier.padding(horizontal = 8.dp, vertical = 6.dp) else Modifier)
             .semantics { stateDescription = state },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val kind = ToolKind.from(tool.name)
-        val tint = MaterialTheme.colorScheme.onSurfaceVariant
+        val tint =
+            if (failed) MaterialTheme.colorScheme.onErrorContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant
         val drawable =
             when (kind) {
                 ToolKind.PullRequest -> R.drawable.ic_pull_request
@@ -496,28 +596,46 @@ private fun ToolDetail(store: ThreadStore, key: ThreadKey, step: Item) {
                 }
             Icon(symbol, null, Modifier.size(20.dp), tint = tint)
         }
-        Text(
-            title,
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = if (command) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // Keep the full row width for arguments, even with a large font or a long status.
+            if (exit != null)
+                Text(
+                    stringResource(R.string.work_command_exit, exit),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace,
+                    color = tint,
+                )
+        }
         Icon(
             Icons.Filled.KeyboardArrowDown,
             null,
             Modifier.size(20.dp).rotate(if (expanded) 180f else 0f),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = tint,
         )
     }
     val bytes = tool.outputBytes ?: 0
     var read by remember(item, bytes) { mutableStateOf<String?>(null) }
     val output = tool.output ?: read
     if (expanded) {
-        for ((name, value) in remember(tool.arguments) { tool.fields() }) {
-            key(name) { ToolField(name, value) }
+        if (inline) InlineArguments(tool)
+        else {
+            for ((name, value) in remember(tool.arguments) { tool.fields() }) {
+                key(name) { ToolField(name, value) }
+            }
         }
-        output?.let { ToolField(stringResource(R.string.work_output), it) }
+        output?.let {
+            ToolField(
+                stringResource(R.string.work_output),
+                it,
+                Modifier.testTag("tool-output-$item"),
+            )
+        }
     }
     // A call read without its output is a header, and a header cuts each string of the arguments at
     // 1 KiB.
@@ -535,19 +653,7 @@ private fun ToolDetail(store: ThreadStore, key: ThreadKey, step: Item) {
     }
     // A header carries the call without its output, which is read when the reader asks for it.
     if (tool.output == null && bytes > 0)
-        key(item, bytes) {
-            RestOfPart(
-                store,
-                key,
-                item,
-                BodyPart.Output,
-                bytes,
-                stringResource(R.string.work_show_output),
-                visible = expanded,
-            ) {
-                read = it
-            }
-        }
+        key(item, bytes) { readMore(bytes, expanded) { read = it } }
 }
 
 /**
@@ -616,7 +722,7 @@ private fun RestOfPart(
 }
 
 @Composable
-private fun ToolField(label: String, value: String) {
+private fun ToolField(label: String, value: String, modifier: Modifier = Modifier) {
     var showAll by rememberSaveable(label) { mutableStateOf(false) }
     val preview =
         remember(value) {
@@ -624,7 +730,8 @@ private fun ToolField(label: String, value: String) {
             else value.take(1200).let { it.substringBeforeLast('\n', it).ifBlank { it } }
         }
     Column(
-        Modifier.fillMaxWidth()
+        modifier
+            .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(10.dp))
             .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),

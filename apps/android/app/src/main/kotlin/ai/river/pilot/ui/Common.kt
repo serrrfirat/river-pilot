@@ -1,7 +1,9 @@
 package ai.river.pilot.ui
 
 import ai.river.pilot.AppModel
+import ai.river.pilot.PaletteChoice
 import ai.river.pilot.R
+import ai.river.pilot.kit.Attachment
 import ai.river.pilot.kit.Attention
 import ai.river.pilot.kit.Inline
 import ai.river.pilot.kit.MarkdownBlock
@@ -11,6 +13,7 @@ import ai.river.pilot.kit.ThreadKey
 import ai.river.pilot.kit.owner
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +22,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +40,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
@@ -60,14 +71,19 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -78,6 +94,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -87,10 +104,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 
@@ -122,7 +144,13 @@ private val riverPilotTypography = Typography(
 )
 
 @Composable
-fun RiverPilotTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
+fun RiverPilotTheme(
+    dark: Boolean = isSystemInDarkTheme(),
+    palette: PaletteChoice = PaletteChoice.Default,
+    pureBlack: Boolean = false,
+    readingPercent: Int = 100,
+    content: @Composable () -> Unit,
+) {
     val context = LocalContext.current
     val colors = remember(context, dark, LocalConfiguration.current) {
         val base = when {
@@ -155,8 +183,18 @@ fun RiverPilotTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable 
             onErrorContainer = if (dark) Color(0xFFF7C9BD) else Color(0xFF4A1B12),
         )
     }
-    MaterialExpressiveTheme(colorScheme = colors, typography = riverPilotTypography) {
-        ProvideTextStyle(riverPilotTypography.bodyMedium, content)
+    val custom = remember(palette, dark, pureBlack) {
+        if (palette == PaletteChoice.Default && !(dark && pureBlack)) null else palette.colors(dark, pureBlack)
+    }
+    val scheme = remember(colors, custom) { custom?.material(colors) ?: colors }
+    val system = LocalDensity.current
+    val reading = remember(system, readingPercent) {
+        if (readingPercent == 100) system else Density(system.density, system.fontScale * readingPercent / 100f)
+    }
+    CompositionLocalProvider(LocalPilotColors provides custom, LocalDensity provides reading) {
+        MaterialExpressiveTheme(colorScheme = scheme, typography = riverPilotTypography) {
+            ProvideTextStyle(riverPilotTypography.bodyMedium, content)
+        }
     }
 }
 
@@ -249,11 +287,29 @@ object StatusColors {
             Attention.Idle -> MaterialTheme.colorScheme.outlineVariant
         }
 
-    // The ordering Mac supplies an index. Both mobile clients use the same hues for a project.
-    private val warps = listOf(250, 155, 65, 305, 20, 200, 350, 110, 300, 280, 325, 350, 27, 10)
-        .map { hue -> Color.hsv(hue.toFloat(), saturation = 0.42f, value = 0.62f) }
+    // Desktop --warp-N colors converted from OKLCH to sRGB, as in iOS Theme.swift.
+    private val warps = listOf(
+        Color(0xFF4675A4) to Color(0xFF8AB5E3),
+        Color(0xFF42815A) to Color(0xFF88C19B),
+        Color(0xFF966634) to Color(0xFFD5A77B),
+        Color(0xFF7E649C) to Color(0xFFBDA5DA),
+        Color(0xFF9F5B5C) to Color(0xFFE09D9C),
+        Color(0xFF118186) to Color(0xFF6FC1C5),
+        Color(0xFF995B79) to Color(0xFFD99CB8),
+        Color(0xFF757633) to Color(0xFFB4B67A),
+        Color(0xFF7233BB) to Color(0xFFB88DFF),
+        Color(0xFF5449D0) to Color(0xFF979CFF),
+        Color(0xFF9827A0) to Color(0xFFDF7BE5),
+        Color(0xFFB8217C) to Color(0xFFF780BC),
+        Color(0xFFBE1219) to Color(0xFFFF7266),
+        Color(0xFFA90042) to Color(0xFFF55A7D),
+    )
 
-    fun warp(index: Int): Color = warps[(kotlin.math.abs(index.toLong()) % warps.size).toInt()]
+    @Composable
+    fun warp(index: Int): Color {
+        val (light, dark) = warps[kotlin.math.abs(index % warps.size)]
+        return if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) dark else light
+    }
 
 }
 
@@ -326,15 +382,45 @@ fun MarkdownView(
     text: String,
     modifier: Modifier = Modifier,
     bodyStyle: TextStyle = MaterialTheme.typography.bodyMedium,
+    attachments: List<Attachment> = emptyList(),
 ) {
     val links = LocalMarkdownLinks.current
     val parser = remember(links.repository) { StreamingMarkdownParser(links.repository) }
     val blocks = remember(parser, text) { parser.parse(text) }
     ProvideTextStyle(bodyStyle) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (block in blocks) MarkdownBlockView(block)
+            WithFindMarks(blocks) {
+                if (attachments.isEmpty()) {
+                    for (block in blocks) MarkdownBlockView(block)
+                } else {
+                    // Desktop inserts Markdown links for pasted files. Replace only file-only paragraphs;
+                    // keep references embedded in prose in their original reading order.
+                    val files = remember(attachments) { attachments.associateBy { it.path.replace('\\', '/') } }
+                    for (block in blocks) {
+                        val labels = remember(block, files) { attachmentLabels(block, files) }
+                        if (labels == null) MarkdownBlockView(block) else AttachmentTags(labels)
+                    }
+                    val missing = remember(files, blocks) {
+                        val referenced = blocks.filterIsInstance<MarkdownBlock.Paragraph>()
+                            .flatMap { it.inline.filterIsInstance<Inline.Linked>() }.map { it.destination }.toSet()
+                        files.filterKeys { it !in referenced }.values.map { it.name }
+                    }
+                    if (missing.isNotEmpty()) AttachmentTags(missing)
+                }
+            }
         }
     }
+}
+
+private fun attachmentLabels(block: MarkdownBlock, files: Map<String, Attachment>): List<String>? {
+    if (block !is MarkdownBlock.Paragraph) return null
+    return block.inline.mapNotNull { part ->
+        when {
+            part is Inline.Plain && part.text.isBlank() -> null
+            part is Inline.Linked && part.destination in files -> MarkdownParser.plain(part.children)
+            else -> return null
+        }
+    }.ifEmpty { null }
 }
 
 @Composable
@@ -370,60 +456,7 @@ private fun MarkdownBlockView(block: MarkdownBlock) {
                     else -> MaterialTheme.typography.titleSmall
                 }.copy(fontWeight = FontWeight.Bold),
             )
-        is MarkdownBlock.Code -> {
-            val context = LocalContext.current
-            var copied by remember(block.text) { mutableStateOf(false) }
-            LaunchedEffect(copied) {
-                if (copied) {
-                    delay(1_500)
-                    copied = false
-                }
-            }
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-            ) {
-                DisableSelection {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            block.language.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        TextButton(
-                            onClick = {
-                                runCatching {
-                                    context.getSystemService(ClipboardManager::class.java)
-                                        .setPrimaryClip(ClipData.newPlainText(block.language ?: "code", block.text))
-                                    copied = true
-                                }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                            modifier = Modifier.heightIn(min = 32.dp),
-                        ) {
-                            Text(
-                                stringResource(if (copied) R.string.message_code_copied else R.string.message_code_copy),
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                    }
-                }
-                Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    Text(
-                        block.text,
-                        Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            }
-        }
+        is MarkdownBlock.Code -> CodeBlock(block)
         is MarkdownBlock.Quote ->
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.width(3.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
@@ -443,18 +476,132 @@ private fun MarkdownBlockView(block: MarkdownBlock) {
                     }
                 }
             }
-        is MarkdownBlock.Table ->
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                // One column of cells per table column keeps the cells of a column the same width.
-                block.header.forEachIndexed { column, heading ->
-                    Column(Modifier.width(IntrinsicSize.Max), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        InlineText(heading, MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold))
-                        HorizontalDivider()
-                        for (row in block.rows) InlineText(row.getOrNull(column).orEmpty(), MaterialTheme.typography.bodySmall)
+        is MarkdownBlock.Table -> MarkdownTable(block)
+        MarkdownBlock.Rule -> HorizontalDivider(Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+private fun MarkdownTable(block: MarkdownBlock.Table) {
+    val body = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    val heading = body.copy(fontWeight = FontWeight.SemiBold)
+    Row(
+        Modifier.clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .horizontalScroll(rememberScrollState()),
+    ) {
+        block.header.forEachIndexed { column, header ->
+            val numeric = remember(block, column) {
+                block.rows.all { row ->
+                    val value = MarkdownParser.plain(row.getOrNull(column).orEmpty())
+                    value.isBlank() || (value.any(Char::isDigit) && value.none(Char::isLetter))
+                }
+            }
+            val alignment = if (numeric) Alignment.CenterEnd else Alignment.CenterStart
+            val cell = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+            Column(Modifier.widthIn(min = 96.dp).width(IntrinsicSize.Max)) {
+                Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).then(cell), contentAlignment = alignment) {
+                    InlineText(header, heading)
+                }
+                for (row in block.rows) {
+                    HorizontalDivider(thickness = 0.5.dp)
+                    Box(cell, contentAlignment = alignment) {
+                        InlineText(row.getOrNull(column).orEmpty(), body)
                     }
                 }
             }
-        MarkdownBlock.Rule -> HorizontalDivider(Modifier.fillMaxWidth())
+        }
+    }
+}
+
+internal val LocalCopyMessage = staticCompositionLocalOf<(Context, String, String) -> Unit> {
+    { context, label, text ->
+        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, text))
+    }
+}
+
+internal data class CodeDisplay(val wrapped: Boolean = false, val expanded: Boolean = false)
+internal val LocalCodeDisplay = staticCompositionLocalOf { CodeDisplay() }
+
+@Composable
+private fun CodeBlock(block: MarkdownBlock.Code) {
+    val display = LocalCodeDisplay.current
+    var wrapped by remember { mutableStateOf(display.wrapped) }
+    var expanded by remember { mutableStateOf(display.expanded) }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+        CodeHeader(block, wrapped, onWrap = { wrapped = !wrapped }, expanded = false) { expanded = true }
+        CodeText(block, wrapped)
+    }
+    if (expanded) {
+        Dialog(onDismissRequest = { expanded = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).testTag("expanded-code")) {
+                CodeHeader(block, wrapped, onWrap = { wrapped = !wrapped }, expanded = true) { expanded = false }
+                SelectionContainer(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                    CodeText(block, wrapped)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CodeText(block: MarkdownBlock.Code, wrapped: Boolean) {
+    val horizontal = rememberScrollState()
+    Box(if (wrapped) Modifier.fillMaxWidth().testTag("wrapped-code") else Modifier.fillMaxWidth().horizontalScroll(horizontal)) {
+        MarkableText(
+            block, AnnotatedString(block.text), MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+            Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CodeHeader(
+    block: MarkdownBlock.Code,
+    wrapped: Boolean,
+    onWrap: () -> Unit,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val context = LocalContext.current
+    val copy = LocalCopyMessage.current
+    var copied by remember(block.text) { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1_500)
+            copied = false
+        }
+    }
+    DisableSelection {
+        FlowRow(Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp), horizontalArrangement = Arrangement.End) {
+            Text(
+                block.language.orEmpty(), Modifier.weight(1f).align(Alignment.CenterVertically), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val style = MaterialTheme.typography.labelMedium
+            val padding = PaddingValues(horizontal = 6.dp)
+            TextButton(onClick = onWrap, contentPadding = padding) {
+                Text(stringResource(if (wrapped) R.string.code_unwrap else R.string.code_wrap), style = style)
+            }
+            if (!expanded) TextButton(onClick = onToggle, contentPadding = padding) {
+                Text(stringResource(R.string.code_expand), style = style)
+            }
+            TextButton(
+                onClick = {
+                    runCatching {
+                        copy(context, block.language ?: "code", block.text)
+                        copied = true
+                    }
+                },
+                contentPadding = padding,
+            ) {
+                Text(stringResource(if (copied) R.string.message_code_copied else R.string.message_code_copy), style = style)
+            }
+            if (expanded) IconButton(onClick = onToggle) {
+                Icon(Icons.Filled.Close, stringResource(R.string.code_close))
+            }
+        }
     }
 }
 
@@ -470,14 +617,75 @@ private fun InlineText(
     picturesDrawn: Boolean = false,
 ) {
     val link = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
-    val code = SpanStyle(fontFamily = FontFamily.Monospace, background = MaterialTheme.colorScheme.surfaceContainerHighest)
+    val code = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.9.em)
     val openThread = LocalMarkdownLinks.current.openThread
     val text =
         remember(inline, link, code, openThread, picturesDrawn) {
             buildAnnotatedString { append(inline, InlineStyles(link, code, openThread, picturesDrawn)) }
         }
     if (picturesDrawn && text.isBlank()) return
-    Text(text, style = style)
+    val pills = remember(text) { text.getStringAnnotations(PILL, 0, text.length) }
+    if (pills.isEmpty()) {
+        MarkableText(inline, text, style)
+        return
+    }
+    // Paint behind the existing selectable text. No placeholders, extra clipboard characters,
+    // or second text measurement, even when a long path wraps across several lines.
+    val codeFill = ConversationColors.code
+    val threadFill = ConversationColors.control
+    val border = ConversationColors.controlBorder
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    MarkableText(
+        inline, text,
+        style = style,
+        onTextLayout = { layout = it },
+        modifier = Modifier.drawWithCache {
+            val boxes = layout?.pillBounds(pills, 1.5.dp.toPx(), 1.dp.toPx()).orEmpty()
+            val stroke = Stroke(0.75.dp.toPx())
+            val codeRadius = CornerRadius(4.dp.toPx())
+            val threadRadius = CornerRadius(6.dp.toPx())
+            onDrawBehind {
+                for ((rect, thread) in boxes) {
+                    val radius = if (thread) threadRadius else codeRadius
+                    drawRoundRect(if (thread) threadFill else codeFill, rect.topLeft, rect.size, radius)
+                    drawRoundRect(border, rect.topLeft, rect.size, radius, alpha = if (thread) 1f else 0.65f, style = stroke)
+                }
+            }
+        },
+    )
+}
+
+private const val PILL = "pill"
+private val threadStyle = TextLinkStyles(
+    SpanStyle(fontSize = 0.88.em, fontWeight = FontWeight.Medium, textDecoration = TextDecoration.None),
+)
+
+private fun TextLayoutResult.pillBounds(
+    spans: List<AnnotatedString.Range<String>>,
+    padding: Float,
+    inset: Float,
+): List<Pair<Rect, Boolean>> = buildList {
+    for (span in spans) {
+        if (span.end <= span.start) continue
+        for (line in getLineForOffset(span.start)..getLineForOffset(span.end - 1)) {
+            val start = maxOf(span.start, getLineStart(line))
+            val end = minOf(span.end, getLineEnd(line, visibleEnd = true))
+            if (end <= start) continue
+            // A selection path ending at a soft wrap includes the next line's leading edge.
+            // Bound the last glyph separately so its pill doesn't cover unrelated prose.
+            val last = getBoundingBox(end - 1)
+            val rest = if (end - start > 1) getPathForRange(start, end - 1).getBounds() else last
+            val thread = span.item == "thread"
+            val pad = if (thread) padding * 2 else padding
+            val rect = Rect(
+                minOf(last.left, rest.left) - pad,
+                getLineTop(line) + inset,
+                maxOf(last.right, rest.right) + pad,
+                getLineBottom(line) - inset,
+            )
+            add(rect to thread)
+        }
+    }
 }
 
 private val previewLineMarkers = Regex("""^(?:(?:[-*+>]|#{1,6}|\d+\.)\s+)+""")
@@ -496,7 +704,7 @@ internal fun HistoryPreview(text: String) {
         }
         buildAnnotatedString { append(inline, InlineStyles(null, code, null)) }
     }
-    Text(preview, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 2,
+    Text(preview, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 3,
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
 }
 
@@ -515,7 +723,11 @@ private fun AnnotatedString.Builder.append(
     for (part in inline) {
         when (part) {
             is Inline.Plain -> append(part.text)
-            is Inline.CodeSpan -> withStyle(styles.code) { append(part.text) }
+            is Inline.CodeSpan -> {
+                val start = length
+                withStyle(styles.code) { append(part.text) }
+                if (styles.link != null) addStringAnnotation(PILL, "code", start, length)
+            }
             is Inline.Emphasized -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append(part.children, styles) }
             is Inline.Strong -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(part.children, styles) }
             is Inline.Struck -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { append(part.children, styles) }
@@ -527,11 +739,19 @@ private fun AnnotatedString.Builder.append(
                         part.destination.startsWith("https://") || part.destination.startsWith("http://") ->
                             LinkAnnotation.Url(part.destination, styles.link)
                         thread != null && styles.openThread != null ->
-                            LinkAnnotation.Clickable(part.destination, styles.link) { styles.openThread.invoke(thread) }
+                            LinkAnnotation.Clickable(part.destination, threadStyle) { styles.openThread.invoke(thread) }
                         // A file path or another scheme in a transcript stays text.
                         else -> null
                     }
-                if (annotation != null) withLink(annotation) { append(part.children, styles) } else append(part.children, styles)
+                when (annotation) {
+                    is LinkAnnotation.Clickable -> {
+                        val start = length
+                        withLink(annotation) { append(part.children, styles) }
+                        addStringAnnotation(PILL, "thread", start, length)
+                    }
+                    null -> append(part.children, styles)
+                    else -> withLink(annotation) { append(part.children, styles) }
+                }
             }
             is Inline.Picture ->
                 when {

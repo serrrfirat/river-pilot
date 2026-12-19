@@ -25,7 +25,9 @@ const accepted = new Set([
   'frontend_loaded',
   'open_themes_folder',
   'reconnect_now',
+  'release_restart',
   'reload_window',
+  'set_placement_undo',
   'set_dock_icon',
   'set_edge_to_edge_full_screen',
   'set_frame_keys_ready',
@@ -130,7 +132,7 @@ export function installHost(scene: Scene): LabReport {
         const method = String(args.method);
         const params = (args.params ?? {}) as Record<string, unknown>;
         const perThread = scene.threads[String(params.threadId)];
-        if (perThread && method in perThread) return replay(perThread[method]);
+        if (perThread && method in perThread) return replay(perThread[method], params);
         return method in scene.backend
           ? replay(scene.backend[method], params)
           : miss(`backend ${method}`);
@@ -142,6 +144,7 @@ export function installHost(scene: Scene): LabReport {
         const answer = () => {
           if (perThread && operation in perThread)
             return replay(perThread[operation], (args.input ?? {}) as Record<string, unknown>);
+          if (operation === 'share_list') return { shares: [] };
           return accepted.has(`workflow ${operation}`) ? null : miss(`workflow ${operation}`);
         };
         // `&slow=1500` holds session imports that long, to watch them search and bring over.

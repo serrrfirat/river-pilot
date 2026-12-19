@@ -6,12 +6,16 @@ import ai.river.pilot.kit.Answer
 import ai.river.pilot.kit.ApprovalKey
 import ai.river.pilot.kit.ConnectionState
 import ai.river.pilot.kit.Item
+import ai.river.pilot.kit.ItemKind
 import ai.river.pilot.kit.ItemState
+import ai.river.pilot.kit.MarkdownBlock
+import ai.river.pilot.kit.MarkdownParser
 import ai.river.pilot.kit.QuestionDraft
 import ai.river.pilot.kit.QuestionDrafts
 import ai.river.pilot.kit.ThreadKey
 import ai.river.pilot.kit.ThreadMark
 import ai.river.pilot.kit.ThreadStore
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,9 +46,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -85,8 +94,107 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+private val requestSurface: Color
+    @Composable get() = lerp(ConversationColors.card, RiverPilotPalette.needsYou, 0.09f)
+
+@Composable
+internal fun RequestPanel(question: Boolean, content: @Composable () -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier.padding(horizontal = 12.dp)
+            .fillMaxWidth()
+            .then(if (question) Modifier.testTag("docked-question") else Modifier)
+            .clip(shape)
+            .background(requestSurface)
+            .border(1.dp, RiverPilotPalette.needsYou.copy(alpha = 0.35f), shape)
+    ) {
+        content()
+    }
+}
+
+@Composable
+internal fun RequestToggle(
+    item: Item,
+    index: Int,
+    count: Int,
+    minimized: Boolean,
+    onStep: (Int) -> Unit,
+    onToggle: () -> Unit,
+) {
+    val label =
+        stringResource(if (minimized) R.string.request_reopen else R.string.request_minimize)
+    val title =
+        stringResource(
+            if (item.kind == ItemKind.Question) R.string.question_waiting
+            else R.string.approval_heading
+        )
+    val summary =
+        remember(item, minimized) {
+            if (!minimized) return@remember null
+            val firstLine =
+                (item.request?.questions?.firstOrNull()?.question ?: item.text)
+                    .lineSequence()
+                    .firstOrNull { it.isNotBlank() }
+                    ?.trim() ?: return@remember null
+            if (item.kind == ItemKind.Approval) firstLine
+            else
+                firstLine.let { question ->
+                    when (val first = MarkdownParser.blocks(question).firstOrNull()) {
+                        is MarkdownBlock.Paragraph -> MarkdownParser.plain(first.inline)
+                        is MarkdownBlock.Heading -> MarkdownParser.plain(first.inline)
+                        else -> question
+                    }
+                }
+        }
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onToggle)
+            .heightIn(min = RiverPilotMetrics.touchTarget)
+            .padding(horizontal = 12.dp)
+            .testTag("request-toggle-${item.id}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        StateMark(ThreadMark.Waiting)
+        Text(
+            if (summary != null && item.kind == ItemKind.Approval)
+                stringResource(R.string.request_approval_preview, summary)
+            else summary?.takeIf { it.isNotBlank() } ?: title,
+            Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (count > 1) {
+            if (!minimized)
+                IconButton(onClick = { onStep(index - 1) }, enabled = index > 0) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        stringResource(R.string.request_previous),
+                    )
+                }
+            Text(
+                stringResource(R.string.request_count, index + 1, count),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            if (!minimized)
+                IconButton(onClick = { onStep(index + 1) }, enabled = index < count - 1) {
+                    Icon(
+                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        stringResource(R.string.request_next),
+                    )
+                }
+        }
+        Icon(
+            if (minimized) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+            label,
+        )
+    }
+}
 
 @Composable
 fun QuestionCard(
@@ -97,19 +205,55 @@ fun QuestionCard(
     docked: Boolean = false,
     dictatingAnswer: Boolean = false,
 ) {
-    val step = rememberSaveable(item.id) { mutableIntStateOf(0) }
+    val key = ThreadKey(hostId, item.threadId)
+    val host by
+        remember(store, hostId) { store.observeHost(hostId) }
+            .collectAsStateWithLifecycle(store.host(hostId))
+    val all by drafts.drafts.collectAsStateWithLifecycle()
+    // The draft lives in `drafts`, not here: this card leaves composition when it scrolls away.
+    val draft = all[drafts.key(hostId, item)] ?: QuestionDraft()
+    val connection by store.connection.collectAsStateWithLifecycle()
     QuestionContent(
         item,
-        hostId,
-        store,
-        drafts,
-        if (docked) QuestionPlacement.Docked else QuestionPlacement.Inline,
-        step,
-        dictatingAnswer,
+        draft,
+        online = connection == ConnectionState.Open && host?.hasCurrentSnapshot == true,
+        allowSkip = host?.questionBatches == true,
+        placement = if (docked) QuestionPlacement.Docked else QuestionPlacement.Inline,
+        dictatingAnswer = dictatingAnswer,
+        onChange = { id, answer -> drafts.set(hostId, item, id, answer) },
+        onAnswer = { drafts.answer(hostId, item) },
+        onDismiss = if (host?.questionDismiss == true) ({ drafts.dismiss(hostId, item) }) else null,
+        onExplain = { id, prompt -> drafts.explain(hostId, item, id, prompt) },
+        explanation = { request ->
+            val pending by
+                remember(store, key) { store.observePending(key) }
+                    .collectAsStateWithLifecycle(
+                        remember(store, key) { store.pending.value[key].orEmpty() }
+                    )
+            val send = pending.firstOrNull { it.id == request }
+            Note(
+                stringResource(
+                    when {
+                        send == null -> R.string.question_explain_sent
+                        send.error != null -> R.string.question_explain_retry
+                        else -> R.string.question_explain_pending
+                    }
+                )
+            )
+        },
+        history = { RecordedHistory(item, hostId, store) { shown, _ -> RecordedQuestion(shown) } },
     )
 }
 
-private enum class QuestionPlacement {
+@Composable
+internal fun RecordedQuestion(item: Item) {
+    for (question in item.request?.questions.orEmpty()) {
+        MarkdownView(question.question)
+        question.answer?.let { Note(it.localizedLabel()) }
+    }
+}
+
+internal enum class QuestionPlacement {
     Inline,
     Docked,
     Sheet,
@@ -117,33 +261,32 @@ private enum class QuestionPlacement {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-private fun QuestionContent(
+internal fun QuestionContent(
     item: Item,
-    hostId: String,
-    store: ThreadStore,
-    drafts: QuestionDrafts,
+    draft: QuestionDraft,
+    online: Boolean,
+    allowSkip: Boolean,
     placement: QuestionPlacement,
-    stepState: MutableIntState,
     dictatingAnswer: Boolean,
+    onChange: (String, Answer) -> Unit,
+    onAnswer: () -> Unit,
+    onDismiss: (() -> Unit)?,
+    onExplain: (String, String) -> Unit,
+    explanation: @Composable (String) -> Unit,
+    history: @Composable () -> Unit,
+    stepState: MutableIntState = rememberSaveable(item.id) { mutableIntStateOf(0) },
+    initiallyReading: Boolean = false,
 ) {
     val docked = placement == QuestionPlacement.Docked
-    val host by
-        remember(store, hostId) { store.observeHost(hostId) }
-            .collectAsStateWithLifecycle(store.host(hostId))
-    val all by drafts.drafts.collectAsStateWithLifecycle()
-    // The draft lives in `drafts`, not here: this card leaves composition when it scrolls away.
-    val draft = all[drafts.key(hostId, item)] ?: QuestionDraft()
     val sending = draft.sending
     val questions = item.request?.questions.orEmpty()
-    val connection by store.connection.collectAsStateWithLifecycle()
-    val online = connection == ConnectionState.Open && host?.hasCurrentSnapshot == true
     fun settled(id: String): Boolean =
         draft.answers[id]?.let { it.isComplete || it.skipped == true } == true
     val complete = questions.isNotEmpty() && questions.all { settled(it.id) }
     var step by stepState
     val shown = step.coerceAtMost(questions.lastIndex)
     val current = questions.getOrNull(shown)
-    var reading by rememberSaveable(item.id) { mutableStateOf(false) }
+    var reading by rememberSaveable(item.id) { mutableStateOf(initiallyReading) }
     if (reading && docked && item.state == ItemState.Pending) {
         ModalBottomSheet(
             onDismissRequest = { reading = false },
@@ -177,59 +320,46 @@ private fun QuestionContent(
                 }
                 QuestionContent(
                     item,
-                    hostId,
-                    store,
-                    drafts,
+                    draft,
+                    online,
+                    allowSkip,
                     QuestionPlacement.Sheet,
-                    stepState,
                     dictatingAnswer,
+                    onChange,
+                    onAnswer,
+                    onDismiss,
+                    onExplain,
+                    explanation,
+                    history,
+                    stepState,
                 )
             }
         }
     }
 
     val surface = RiverPilotPalette.card
-    val background = if (docked) lerp(surface, RiverPilotPalette.needsYou, 0.14f) else surface
     val shape = RoundedCornerShape(22.dp)
     val sheet = placement == QuestionPlacement.Sheet
     val cardModifier =
         Modifier.fillMaxWidth()
-            .then(if (docked) Modifier.testTag("docked-question") else Modifier)
             .then(
-                if (sheet)
+                if (docked) Modifier.padding(horizontal = 14.dp).padding(bottom = 12.dp)
+                else if (sheet)
                     Modifier.padding(horizontal = RiverPilotMetrics.pageMargin, vertical = 8.dp)
                 else
                     Modifier.clip(shape)
-                        .background(background)
+                        .background(surface)
                         .border(0.5.dp, RiverPilotPalette.border, shape)
-                        .padding(if (docked) 14.dp else 14.dp)
+                        .padding(14.dp)
             )
     Column(cardModifier, verticalArrangement = Arrangement.spacedBy(if (docked) 6.dp else 8.dp)) {
         if (item.state != ItemState.Pending) {
             if (item.from != null) Note(stringResource(R.string.question_answered_for_you))
             if (item.request?.dismissed == true) Note(stringResource(R.string.question_unanswered))
-            RecordedHistory(item, hostId, store) { shown, _ ->
-                for (question in shown.request?.questions.orEmpty()) {
-                    MarkdownView(question.question)
-                    question.answer?.let { Note(it.localizedLabel()) }
-                }
-            }
+            history()
             return@Column
         }
         if (current == null) return@Column
-        if (docked) {
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                StateMark(ThreadMark.Waiting)
-                Text(
-                    stringResource(R.string.question_waiting),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
-        }
         if (questions.size > 1) {
             QuestionProgress(questions, draft.answers, shown, enabled = !sending) { step = it }
         }
@@ -257,8 +387,11 @@ private fun QuestionContent(
             ) {
                 val answer = draft.answers[question.id] ?: Answer()
                 val multiple = question.multiple == true
-                if (docked) DockedQuestionPrompt(question.question, background) { reading = true }
+                if (docked)
+                    DockedQuestionPrompt(question.question, requestSurface) { reading = true }
                 else MarkdownView(question.question)
+                val request = draft.explanations[question.id]
+                if (request != null) explanation(request)
                 val options = question.options.orEmpty()
                 if (options.isNotEmpty()) {
                     if (multiple) Note(stringResource(R.string.question_select_multiple))
@@ -266,6 +399,7 @@ private fun QuestionContent(
                         options.forEachIndexed { index, option ->
                             if (index > 0)
                                 HorizontalDivider(
+                                    modifier = Modifier.padding(start = 32.dp),
                                     thickness = 0.5.dp,
                                     color = RiverPilotPalette.border,
                                 )
@@ -277,12 +411,7 @@ private fun QuestionContent(
                                         multiple -> answer.selected + option
                                         else -> listOf(option)
                                     }
-                                drafts.set(
-                                    hostId,
-                                    item,
-                                    question.id,
-                                    answer.copy(selected = next, skipped = null),
-                                )
+                                onChange(question.id, answer.copy(selected = next, skipped = null))
                             }
                             val action =
                                 if (multiple)
@@ -300,14 +429,21 @@ private fun QuestionContent(
                                 Modifier.fillMaxWidth()
                                     .then(action)
                                     .heightIn(min = RiverPilotMetrics.touchTarget)
-                                    .testTag("option-$option"),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    .testTag("option-$option")
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 if (multiple)
                                     Checkbox(selected, onCheckedChange = null, enabled = !sending)
                                 else RadioButton(selected, onClick = null, enabled = !sending)
-                                Text(option, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    option,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color =
+                                        if (sending) RiverPilotPalette.muted
+                                        else RiverPilotPalette.ink,
+                                )
                             }
                         }
                     }
@@ -320,9 +456,7 @@ private fun QuestionContent(
                         )
                     BasicTextField(
                         value = answer.text,
-                        onValueChange = {
-                            drafts.set(hostId, item, question.id, Answer(answer.selected, it))
-                        },
+                        onValueChange = { onChange(question.id, Answer(answer.selected, it)) },
                         enabled = !sending,
                         maxLines = 5,
                         textStyle =
@@ -372,13 +506,21 @@ private fun QuestionContent(
             )
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             val last = shown == questions.lastIndex
-            if (host?.questionBatches == true) {
+            val prompt = stringResource(R.string.question_explain_prompt, question.question)
+            TextButton(
+                onClick = { onExplain(question.id, prompt) },
+                enabled = online && !sending && question.id !in draft.explanations,
+                modifier = Modifier.testTag("explain"),
+            ) {
+                Text(stringResource(R.string.question_explain))
+            }
+            if (allowSkip) {
                 TextButton(
                     onClick = {
-                        drafts.set(hostId, item, question.id, Answer(skipped = true))
+                        onChange(question.id, Answer(skipped = true))
                         val next =
                             questions.indexOfFirst { it.id != question.id && !settled(it.id) }
-                        if (next < 0) drafts.answer(hostId, item) else step = next
+                        if (next < 0) onAnswer() else step = next
                     },
                     enabled = online && !sending,
                     modifier = Modifier.testTag("skip"),
@@ -386,23 +528,30 @@ private fun QuestionContent(
                     Text(stringResource(R.string.question_skip))
                 }
             }
-            if (host?.questionDismiss == true) {
+            if (onDismiss != null) {
                 TextButton(
-                    onClick = { drafts.dismiss(hostId, item) },
+                    onClick = onDismiss,
                     enabled = online && !sending,
                     modifier = Modifier.testTag("dismiss"),
                 ) {
                     Text(stringResource(R.string.question_dismiss))
                 }
             }
+            val canAnswer =
+                online &&
+                    !sending &&
+                    !dictatingAnswer &&
+                    (if (last) complete else settled(question.id))
             Button(
-                onClick = { if (last) drafts.answer(hostId, item) else step++ },
-                enabled =
-                    online &&
-                        !sending &&
-                        !dictatingAnswer &&
-                        (if (last) complete else settled(question.id)),
+                onClick = { if (last) onAnswer() else step++ },
+                enabled = canAnswer,
                 modifier = Modifier.widthIn(min = 112.dp).testTag(if (last) "answer" else "next"),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        disabledContainerColor = Color.Transparent,
+                        disabledContentColor = RiverPilotPalette.muted,
+                    ),
+                border = if (canAnswer) null else BorderStroke(1.dp, RiverPilotPalette.quiet),
             ) {
                 Text(
                     stringResource(
@@ -447,13 +596,14 @@ private fun DockedQuestionPrompt(text: String, background: Color, onExpand: () -
 }
 
 @Composable
-fun ApprovalCard(item: Item, hostId: String, store: ThreadStore, docked: Boolean = false) {
+fun ApprovalCard(preview: Item, hostId: String, store: ThreadStore, docked: Boolean = false) {
     val hostState by
         remember(store, hostId) { store.observeHost(hostId) }
             .collectAsStateWithLifecycle(store.host(hostId))
     val host = hostState
     val connection by store.connection.collectAsStateWithLifecycle()
-    val key = ApprovalKey.from(hostId, item)
+    val key = ApprovalKey.from(hostId, preview)
+    val item = reviewedApproval(store, preview, key.thread)
     if (
         item.state != ItemState.Pending ||
             (host?.hasCurrentSnapshot == true && !key.isPendingOn(host))
@@ -469,39 +619,56 @@ fun ApprovalCard(item: Item, hostId: String, store: ThreadStore, docked: Boolean
     val online = connection == ConnectionState.Open && host?.hasCurrentSnapshot == true
     // Allow only what is shown in full: a request whose text a row cut short waits for the rest.
     val wait = ApprovalWait.of(item, item.id in failures)
+    ApprovalContent(
+        item,
+        host?.name ?: hostId,
+        docked,
+        online,
+        feedback,
+        decision?.allow,
+        onRespond = { store.approvals.respond(key, it) },
+        waitNote = if (wait == null) null else ({ ApprovalWaitNote(wait, item, hostId, store) }),
+    )
+}
+
+@Composable
+internal fun ApprovalContent(
+    item: Item,
+    computer: String,
+    docked: Boolean,
+    online: Boolean,
+    feedback: ActionFeedback,
+    submitted: Boolean?,
+    onRespond: (Boolean) -> Unit,
+    waitNote: (@Composable () -> Unit)?,
+) {
     val sending = stringResource(R.string.request_sending)
     val allow = stringResource(R.string.approval_allow)
     val deny = stringResource(R.string.approval_deny)
     val shape = RoundedCornerShape(22.dp)
-    val card = RiverPilotPalette.card
     Column(
-        Modifier.fillMaxWidth()
-            .clip(shape)
-            .background(if (docked) lerp(card, RiverPilotPalette.needsYou, 0.14f) else card)
-            .border(0.5.dp, RiverPilotPalette.border, shape)
-            .padding(16.dp),
+        if (docked) Modifier.fillMaxWidth().padding(horizontal = 14.dp).padding(bottom = 12.dp)
+        else
+            Modifier.fillMaxWidth()
+                .clip(shape)
+                .background(requestSurface)
+                .border(1.dp, RiverPilotPalette.needsYou.copy(alpha = 0.35f), shape)
+                .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (docked) StateMark(ThreadMark.Waiting)
+        if (!docked)
             Text(
                 stringResource(R.string.approval_heading),
                 Modifier.semantics { heading() },
-                style =
-                    if (docked) MaterialTheme.typography.titleSmall
-                    else MaterialTheme.typography.bodyMedium,
-                color = if (docked) RiverPilotPalette.primaryText else RiverPilotPalette.muted,
+                style = MaterialTheme.typography.titleMedium,
+                color = RiverPilotPalette.primaryText,
             )
-        }
         // The computer it would run on, always: two computers can hold the same request.
         Text(
-            stringResource(R.string.approval_on_computer, host?.name ?: hostId),
+            stringResource(R.string.approval_on_computer, computer),
             Modifier.testTag("approval-computer-${item.id}"),
-            style = MaterialTheme.typography.bodySmall,
-            color = RiverPilotPalette.muted,
+            style = MaterialTheme.typography.labelLarge,
+            color = RiverPilotPalette.ink,
         )
         SelectionContainer {
             Text(
@@ -509,27 +676,32 @@ fun ApprovalCard(item: Item, hostId: String, store: ThreadStore, docked: Boolean
                 Modifier.fillMaxWidth()
                     .background(RiverPilotPalette.inset, RoundedCornerShape(10.dp))
                     .padding(12.dp),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 fontFamily = FontFamily.Monospace,
                 color = RiverPilotPalette.primaryText,
             )
         }
-        if (wait != null) ApprovalWaitNote(wait, item, hostId, store)
+        waitNote?.invoke()
         feedback.helpResource?.let { Note(stringResource(it)) }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
-                onClick = { store.approvals.respond(key, false) },
+                onClick = { onRespond(false) },
                 enabled = online && feedback.canSubmit,
                 modifier = Modifier.weight(1f).testTag("deny"),
             ) {
-                Text(if (decision?.allow == false) feedback.title(deny, sending) else deny)
+                Text(if (submitted == false) feedback.title(deny, sending) else deny)
             }
             Button(
-                onClick = { store.approvals.respond(key, true) },
-                enabled = online && feedback.canSubmit && wait == null,
+                onClick = { onRespond(true) },
+                enabled = online && feedback.canSubmit && item.textBytes == null,
                 modifier = Modifier.weight(1f).testTag("approve"),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = RiverPilotPalette.needsYou,
+                        contentColor = RiverPilotPalette.needsYouInk,
+                    ),
             ) {
-                Text(if (decision?.allow == true) feedback.title(allow, sending) else allow)
+                Text(if (submitted == true) feedback.title(allow, sending) else allow)
             }
         }
     }
@@ -559,6 +731,32 @@ internal enum class ApprovalWait {
     }
 }
 
+/** Never enable Allow on a preview, or on an older transcript's copy of a different request. */
+@Composable
+private fun reviewedApproval(store: ThreadStore, item: Item, key: ThreadKey): Item {
+    if (item.textBytes == null) return item
+    val transcript by
+        remember(store, key) { store.observeTranscript(key) }
+            .collectAsStateWithLifecycle(store.transcript(key))
+    if (
+        transcript.generation != store.host(key.host)?.syncGeneration ||
+            transcript.error != null ||
+            !transcript.loaded
+    )
+        return item
+    return transcript.items.firstOrNull { full ->
+        full.threadId == item.threadId &&
+            full.id == item.id &&
+            full.request?.id == item.request?.id &&
+            full.kind == item.kind &&
+            full.state == item.state &&
+            full.rev == item.rev &&
+            full.textBytes == null &&
+            full.text.startsWith(item.text) &&
+            full.text.toByteArray().size.toLong() == item.textBytes
+    } ?: item
+}
+
 @Composable
 private fun ApprovalWaitNote(wait: ApprovalWait, item: Item, hostId: String, store: ThreadStore) {
     val kilobytes = ((item.textBytes ?: 0L) + 1023) / 1024
@@ -576,8 +774,12 @@ private fun ApprovalWaitNote(wait: ApprovalWait, item: Item, hostId: String, sto
                 // not has no such read: its whole text comes with a fresh snapshot and transcript,
                 // asked for unless one is already on its way, so a second tap restarts nothing.
                 val key = ThreadKey(hostId, item.threadId)
-                if (store.host(hostId)?.turns == true) store.readCutTexts(key, asked = item.id)
-                else store.refresh(key)
+                val page = store.transcript(key)
+                when {
+                    store.host(hostId)?.turns != true -> store.refresh(key)
+                    !page.loaded || page.error != null -> store.ensureTranscript(key)
+                    else -> store.readCutTexts(key, asked = item.id)
+                }
             },
             modifier = Modifier.testTag("approval-load-${item.id}"),
         ) {
