@@ -10080,6 +10080,23 @@ body,
 .brief-bar-icon:disabled {
   opacity: 0.35;
 }
+/* Reading aloud: the waves swell in turn while the voice speaks. */
+.read-aloud.active .read-aloud-wave {
+  animation: read-aloud-wave 1100ms ease-in-out infinite;
+}
+.read-aloud.active .read-aloud-wave-far {
+  animation-delay: 160ms;
+}
+@keyframes read-aloud-wave {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .read-aloud.active .read-aloud-wave {
+    animation: none;
+  }
+}
 .brief-bar-position {
   color: var(--muted);
   font-variant-numeric: tabular-nums;

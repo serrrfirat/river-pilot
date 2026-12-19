@@ -156,5 +156,13 @@ per click, the rate limit), and every request gets a JSON-RPC answer:
   once, so the first question can wait; show that it is asking, and handle a
   refusal (`-32000`) or failure without breaking the page. Text only, no
   tools, 10 questions a minute: ask on a click, not on every keystroke.
+- An artifact's page can read text aloud with the computer's voice:
+  `call('tools/call', { name: 'speak', arguments: { text, language: 'es', rate: 1 } })`
+  answers once it is said (`structuredContent.result` is `completed` or
+  `stopped`), and `stop_speaking` stops it. Plain text, up to 2,000
+  characters a call; a new call replaces the one speaking. It works only
+  while the user is in the page (call it from a click), and `tools/list`
+  leaves both out where the computer has no voice: then hide the speaker
+  button. Keep the text on screen too.
 - `ping` and `notifications/message` (logging) work; methods River Pilot does
   not offer answer `-32601`.
