@@ -214,3 +214,10 @@
   flex-wrap: wrap;
   gap: 4px 16px;
 }
+
+/* Agents › Artifacts › Share on claude.ai: where the Claude sign-in stands */
+.rp .claude-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

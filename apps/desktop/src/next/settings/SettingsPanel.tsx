@@ -13,6 +13,7 @@ import { shortPath } from '../ui/path';
 import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
+import { ClaudeShare } from './ClaudeShare';
 import { ConnectorsPage } from './ConnectorsPage';
 import { Providers } from './ProvidersPage';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
@@ -511,6 +512,7 @@ function Agents() {
             onChange={(pageReplies) => save({ pageReplies })}
           />
         </Row>
+        <ClaudeShare />
       </Group>
     </>
   );

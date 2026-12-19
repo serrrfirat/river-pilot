@@ -81,6 +81,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['agents', 'Memory', 'memAuto', 'Let Memory decide', 'autonomous'],
     ['agents', 'Artifacts', 'rich', 'Pages, not plain text', 'html briefs artifacts'],
     ['agents', 'Artifacts', 'replies', 'Pages can reply to their thread', 'page replies buttons'],
+    [
+      'agents',
+      'Artifacts',
+      'claudeShare',
+      'Share on claude.ai',
+      'claude sign in anthropic publish artifacts subscription',
+    ],
     ['computers', 'Other computers', 'hosts', 'Other computers', 'ssh iroh host remote link'],
     ['computers', 'Phones', 'phones', 'Allow phones to connect', 'iphone android pair'],
     ['look', 'Look', 'mode', 'Appearance', 'dark light theme system'],
