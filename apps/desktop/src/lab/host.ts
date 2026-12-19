@@ -1,5 +1,6 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
+import { repositoryName } from '../CloneRepository';
 import type { Batch } from '../rows';
 import type { Action, DailyDay, Thread } from '../types';
 import type { Scene } from './scenes';
@@ -232,6 +233,13 @@ export function installHost(scene: Scene): LabReport {
         return { session: `lab-preview-${++previews}`, url, sha256: '' };
       }
       if (command === 'page_preview_close' && !(command in scene.commands)) return null;
+      // A clone takes a moment, then lands in ~/Projects as the host's would.
+      if (command === 'clone_repository' && !(command in scene.commands)) {
+        const name = repositoryName(String(args.repository ?? ''));
+        if (!name) throw new Error('Enter a repository URL, or owner/name for GitHub.');
+        const parent = typeof args.parent === 'string' ? args.parent : '/Users/dev/Projects';
+        return new Promise((resolve) => setTimeout(() => resolve(`${parent}/${name}`), 900));
+      }
       // The lab keeps no files and sees no names: a saved attachment is named by its first bytes.
       if (command === 'save_attachment' && payload instanceof Uint8Array) {
         const id = ++saved;

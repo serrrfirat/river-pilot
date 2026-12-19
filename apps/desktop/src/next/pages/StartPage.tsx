@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { DEFAULT_CLONE_PARENT, repositoryName } from '../../CloneRepository';
 import { openFileDialog } from '../../fileDialog';
 import { isMac } from '../../keys';
@@ -68,7 +68,7 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
         <div className="st-scroll">
           <h1 className="sp-h">Start a project</h1>
           <p className="st-lede">
-            Pick a folder on this computer, or a repository to clone. Its first thread starts there.
+            Pick a folder on this computer, or clone a repository. Its first thread starts there.
           </p>
           <ol className="course">
             <li className={`wp ${chosen ? 'is-done' : 'is-active'}`}>
@@ -148,7 +148,7 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
           <span className="st-note">
             {chosen
               ? 'Start makes the thread and opens it.'
-              : 'Pick a folder, or paste a repository to clone.'}
+              : 'Pick a folder, or clone a repository.'}
           </span>
           <button className="btn lg pri" type="button" disabled={!chosen} onClick={start}>
             Start <kbd>{isMac() ? '⌘↵' : 'Ctrl ↵'}</kbd>
@@ -159,9 +159,11 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
   );
 }
 
+type Source = 'folder' | 'repository';
+
 /**
- * The folder a project lives in: one the user's threads already work in, one chosen on disk,
- * or a repository cloned into ~/Projects. A pasted Git URL or `owner/name` offers the clone.
+ * Where the project is: a folder on this computer, or a repository to clone. Each has its own
+ * picker, and what was typed in one stays while the other is open.
  */
 function ProjectPicker({
   projects,
@@ -170,31 +172,172 @@ function ProjectPicker({
   projects: readonly Project[];
   onChoose(chosen: Chosen): void;
 }) {
-  const home = useApp((state) => state.home);
-  const [query, setQuery] = useState('');
+  const [source, setSource] = useState<Source>('folder');
+  const tabs: [Source, string, 'folder' | 'repo'][] = [
+    ['folder', 'A folder here', 'folder'],
+    ['repository', 'Clone a repository', 'repo'],
+  ];
+  return (
+    <>
+      <div className="seg sp-from" role="tablist" aria-label="Where the project is">
+        {tabs.map(([key, label, icon]) => (
+          <button
+            key={key}
+            className={source === key ? 'is-on' : ''}
+            type="button"
+            role="tab"
+            aria-selected={source === key}
+            onClick={() => setSource(key)}
+          >
+            <Icon name={icon} size={14} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <div hidden={source !== 'folder'}>
+        <FolderPicker projects={projects} onChoose={onChoose} active={source === 'folder'} />
+      </div>
+      <div hidden={source !== 'repository'}>
+        <RepositoryPicker onChoose={onChoose} active={source === 'repository'} />
+      </div>
+    </>
+  );
+}
+
+/** Clones a repository into `parent` (~/Projects when null), then chooses the folder Git made. */
+function useClone(onChoose: (chosen: Chosen) => void) {
   const [cloning, setCloning] = useState(false);
   const [problem, setProblem] = useState('');
-  const field = useRef<HTMLInputElement>(null);
-  const folders = useMemo(() => startFolders(projects, query), [projects, query]);
-  const repository = repositoryToClone(query, folders.length > 0);
-
-  const clone = async () => {
-    if (!repository || cloning) return;
+  const clone = async (repository: string, name: string, parent: string | null) => {
+    if (cloning) return;
     setCloning(true);
     setProblem('');
     try {
-      const path = await invoke<string | null>('clone_repository', {
-        repository: query.trim(),
-        parent: null,
-      });
+      const path = await invoke<string | null>('clone_repository', { repository, parent });
       if (!path) throw new Error('Git finished without a folder.');
-      onChoose({ path, name: repository, from: 'clone' });
+      onChoose({ path, name, from: 'clone' });
     } catch (error) {
       // The form the user is filling in says what went wrong, in Git's own words.
       setProblem(error instanceof Error ? error.message : String(error));
       setCloning(false);
     }
   };
+  return { clone, cloning, problem, setProblem };
+}
+
+/**
+ * A repository to clone: a Git URL, an SSH address or GitHub's `owner/name`, into ~/Projects
+ * or a folder the user picks. Git signs in as it does in the user's own terminal.
+ */
+function RepositoryPicker({
+  onChoose,
+  active,
+}: {
+  onChoose(chosen: Chosen): void;
+  /** Shown: its field takes focus. */
+  active: boolean;
+}) {
+  const home = useApp((state) => state.home);
+  const [text, setText] = useState('');
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (active) field.current?.focus();
+  }, [active]);
+  const [parent, setParent] = useState<string | null>(null);
+  const { clone, cloning, problem, setProblem } = useClone(onChoose);
+  const name = repositoryName(text);
+  const where = parent ? shortPath(parent, home) : DEFAULT_CLONE_PARENT;
+  const move = () => {
+    void openFileDialog({ directory: true, multiple: false, title: 'Clone into this folder' })
+      .then((path) => {
+        if (typeof path === 'string') setParent(path);
+      })
+      .catch(reportUnscoped);
+  };
+  return (
+    <form
+      className="sp-clone"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (name) void clone(text.trim(), name, parent);
+      }}
+    >
+      <label className="search">
+        <Icon name="repo" size={16} />
+        <input
+          ref={field}
+          value={text}
+          disabled={cloning}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          aria-label="Repository to clone"
+          placeholder="https://github.com/owner/name, a Git URL, or owner/name"
+          onChange={(event) => {
+            setText(event.target.value);
+            setProblem('');
+          }}
+        />
+      </label>
+      <p className="sp-into">
+        {text.trim() && !name ? (
+          'That isn’t a repository address yet. Paste its URL, or type owner/name for GitHub.'
+        ) : (
+          <>
+            Into <b>{`${where}/${name ?? 'its name'}`}</b>, with your own Git sign-in.{' '}
+            <button className="link" type="button" disabled={cloning} onClick={move}>
+              Change folder…
+            </button>
+          </>
+        )}
+      </p>
+      {problem && (
+        <p className="sp-problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="foot">
+        <button
+          className="btn sm pri"
+          type="submit"
+          disabled={!name || cloning}
+          aria-busy={cloning}
+        >
+          {cloning && <span className="spin sm" />}
+          {cloning ? 'Cloning…' : 'Clone'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/**
+ * The folder a project lives in: one the user's threads already work in, or one chosen on disk.
+ * A pasted Git URL or `owner/name` offers the clone here too.
+ */
+function FolderPicker({
+  projects,
+  onChoose,
+  active,
+}: {
+  projects: readonly Project[];
+  onChoose(chosen: Chosen): void;
+  /** Shown: its field takes focus when it comes back. */
+  active: boolean;
+}) {
+  const home = useApp((state) => state.home);
+  const [query, setQuery] = useState('');
+  const { clone: cloneTo, cloning, problem, setProblem } = useClone(onChoose);
+  const field = useRef<HTMLInputElement>(null);
+  const folders = useMemo(() => startFolders(projects, query), [projects, query]);
+  const repository = repositoryToClone(query, folders.length > 0);
+  const clone = () => {
+    if (repository) void cloneTo(query.trim(), repository, null);
+  };
+  useEffect(() => {
+    if (active) field.current?.focus();
+  }, [active]);
   const pick = () => {
     setProblem('');
     void openFileDialog({ directory: true, multiple: false, title: 'Choose the project folder' })
@@ -226,7 +369,7 @@ function ProjectPicker({
           onKeyDown={(event) => {
             if (event.key !== 'Enter' || event.metaKey || event.ctrlKey) return;
             event.preventDefault();
-            if (repository) void clone();
+            if (repository) clone();
             else if (folders.length === 1) onChoose({ ...folders[0], from: 'folder' });
           }}
         />
@@ -240,7 +383,7 @@ function ProjectPicker({
               type="button"
               disabled={cloning}
               aria-busy={cloning}
-              onClick={() => void clone()}
+              onClick={clone}
             >
               <span className="tile">
                 {cloning ? <span className="spin sm" /> : <Icon name="globe" size={15} />}

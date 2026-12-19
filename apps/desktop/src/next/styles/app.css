@@ -1383,6 +1383,36 @@
 .rp .sp .foot {
   margin-top: 10px;
 }
+/* A folder here, or a repository to clone: two pickers, one choice. */
+.rp .sp-from {
+  display: flex;
+  margin-bottom: 10px;
+}
+.rp .sp-from button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 32px;
+}
+.rp .sp-into {
+  margin-top: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+.rp .sp-into b {
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.rp .sp-into .link {
+  color: var(--mid);
+}
+.rp .sp-clone .btn .spin {
+  margin-right: 2px;
+}
 .rp .sp-ask {
   display: block;
   width: 100%;
