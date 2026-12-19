@@ -90,6 +90,20 @@ pub struct SessionProfile {
     pub extra_tools: Vec<Arc<dyn ToolPlugin>>,
 }
 
+/// An MCP server a module serves to a thread that runs on the user's own
+/// Claude Code ([`crate::claude_code`]), which takes MCP servers rather than
+/// River Pilot's tools.
+#[derive(Clone, Debug)]
+pub struct ClaudeCodeMcp {
+    /// Its name in Claude Code, whose tools are `mcp__<name>__<tool>`.
+    pub name: String,
+    /// Its `mcpServers` entry, such as `{"type": "http", "url": …}`. It may
+    /// hold a secret, so it is handed over only in a private file.
+    pub config: Value,
+    /// Its tools, by their bare names, that run without asking.
+    pub allowed_tools: Vec<String>,
+}
+
 /// Summary of one work request that just settled in [`crate::delegation`].
 pub struct SettledRequest<'a> {
     pub host: &'a str,
@@ -214,6 +228,19 @@ pub trait ExtensionModule: Send + Sync + 'static {
         _params: Value,
     ) -> BoxFuture<'a, Result<Value>> {
         Box::pin(async move { bail!("Unknown backend operation: {method}") })
+    }
+
+    /// An MCP server for `thread_id` when the thread runs on the user's own
+    /// Claude Code, which takes none of [`Self::tools`]. Asked each time a
+    /// Claude Code process starts for the thread; a `read_only` thread may
+    /// only read.
+    fn claude_code_mcp<'a>(
+        &'a self,
+        _core: &'a Core,
+        _thread_id: &'a str,
+        _read_only: bool,
+    ) -> BoxFuture<'a, Result<Option<ClaudeCodeMcp>>> {
+        Box::pin(async { Ok(None) })
     }
 
     /// Config folders of other distributions, named as under the platform
@@ -549,6 +576,31 @@ pub(crate) fn backend_module(method: &str) -> Option<Arc<dyn ExtensionModule>> {
         .iter()
         .find(|module| module.backend_methods().contains(&method))
         .cloned()
+}
+
+/// The MCP servers registered modules serve to a Claude Code thread, the
+/// first of each name. A module that fails is left out and logged: the
+/// thread runs without its server.
+pub(crate) async fn claude_code_mcp(
+    core: &Core,
+    thread_id: &str,
+    read_only: bool,
+) -> Vec<ClaudeCodeMcp> {
+    let mut servers: Vec<ClaudeCodeMcp> = Vec::new();
+    for module in registered_modules() {
+        match module.claude_code_mcp(core, thread_id, read_only).await {
+            Ok(Some(server)) if !servers.iter().any(|kept| kept.name == server.name) => {
+                servers.push(server);
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!(
+                module = module.id(),
+                error = %format!("{error:#}"),
+                "a module's MCP server for Claude Code is unavailable"
+            ),
+        }
+    }
+    servers
 }
 
 /// Concatenated host instructions contributed by registered modules.

@@ -13,17 +13,20 @@ use std::sync::{Arc, OnceLock};
 use anyhow::Result;
 use river_pilot_core::{
     app::Core,
-    modules::{ExtensionModule, ToolPlugin},
+    modules::{ClaudeCodeMcp, ExtensionModule, ToolPlugin},
 };
-use river_pilot_harness::tools::BoxFuture;
-use serde_json::Value;
+use river_pilot_harness::{Class, tools::BoxFuture};
+use serde_json::{Value, json};
 
+mod bridge;
 mod catalog;
 mod mcp;
 mod oauth;
 mod registry;
 mod tools;
 
+#[cfg(test)]
+mod bridge_tests;
 #[cfg(test)]
 mod flow_tests;
 
@@ -78,4 +81,50 @@ impl ExtensionModule for Connectors {
     ) -> BoxFuture<'a, Result<Value>> {
         Box::pin(registry::backend(core, method, params))
     }
+
+    fn claude_code_mcp<'a>(
+        &'a self,
+        core: &'a Core,
+        thread_id: &'a str,
+        read_only: bool,
+    ) -> BoxFuture<'a, Result<Option<ClaudeCodeMcp>>> {
+        Box::pin(claude_code_mcp(core, thread_id, read_only))
+    }
+}
+
+/// The connectors server for a Claude Code thread, while any connector is
+/// on. Reads run without asking, as in other threads; a change does too
+/// when Agent › Permissions asks for nothing, and otherwise Claude Code's
+/// own permissions decide.
+async fn claude_code_mcp(
+    core: &Core,
+    thread_id: &str,
+    read_only: bool,
+) -> Result<Option<ClaudeCodeMcp>> {
+    let registry = Registry::of(core);
+    if !registry.any_enabled() {
+        return Ok(None);
+    }
+    let bridge = registry.bridge().await?;
+    let secret = bridge.grant(thread_id, read_only);
+    let mut allowed_tools = vec![tools::LIST.to_owned(), tools::READ.to_owned()];
+    if !read_only
+        && !core
+            .state
+            .config
+            .lock()
+            .policy
+            .needs_approval(Class::External)
+    {
+        allowed_tools.push(tools::CALL.to_owned());
+    }
+    Ok(Some(ClaudeCodeMcp {
+        name: bridge::NAME.to_owned(),
+        config: json!({
+            "type": "http",
+            "url": bridge.url,
+            "headers": { "Authorization": format!("Bearer {secret}") },
+        }),
+        allowed_tools,
+    }))
 }

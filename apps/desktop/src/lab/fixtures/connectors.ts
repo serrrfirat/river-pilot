@@ -1,4 +1,5 @@
 import type { Connector, ConnectorPreset, ConnectorsStatus, ConnectorTool } from '../../connectors';
+import type { Item } from '../../types';
 
 /**
  * Settings → Connectors in the lab: a host that keeps its connectors in
@@ -236,4 +237,113 @@ export function connectorsBackend(start: 'empty' | 'working' = 'working'): Recor
       return status();
     },
   };
+}
+
+/**
+ * A turn in which a Claude Code thread reads an issue through its Linear
+ * connector, then files a follow-up: the calls as Claude Code names them
+ * (`mcp__river-pilot__…`), starting a minute after `after`.
+ */
+export function connectorTurn(threadId: string, after: string): Item[] {
+  const start = Date.parse(after) + 60_000;
+  const at = (seconds: number) => new Date(start + seconds * 1000).toISOString();
+  const call = (
+    id: string,
+    seconds: number,
+    name: string,
+    args: Record<string, unknown>,
+    output: string,
+  ): Item => ({
+    id,
+    threadId,
+    kind: 'tool',
+    state: 'complete',
+    text: '',
+    at: at(seconds),
+    doneAt: at(seconds + 1),
+    tool: { name: `mcp__river-pilot__${name}`, arguments: args, output },
+  });
+  const ask = "What's still open on ENG-412? File a follow-up for anything this fix left out.";
+  return [
+    {
+      id: 'connector-turn-ask',
+      threadId,
+      kind: 'user',
+      state: 'complete',
+      text: ask,
+      message: { type: 'text', text: ask },
+      at: at(0),
+    },
+    call(
+      'connector-turn-list',
+      4,
+      'connectors',
+      {},
+      JSON.stringify(
+        {
+          connectors: [
+            {
+              connector: 'linear',
+              name: 'Linear',
+              state: 'connected',
+              tools: ['get_issue', 'list_comments', 'save_issue'],
+            },
+            {
+              connector: 'github',
+              name: 'GitHub',
+              state: 'connected',
+              tools: ['get_pull_request', 'search_code'],
+            },
+          ],
+        },
+        null,
+        2,
+      ),
+    ),
+    call(
+      'connector-turn-issue',
+      7,
+      'connector_read',
+      { connector: 'linear', tool: 'get_issue', arguments: { id: 'ENG-412' } },
+      'ENG-412 · Durations round sixty minutes into "1h 60m"\nState: In Review · Assignee: you\n\n- [x] Carry sixty minutes into the hour\n- [ ] Durations under a minute read "0h 0m"',
+    ),
+    call(
+      'connector-turn-comments',
+      10,
+      'connector_read',
+      { connector: 'linear', tool: 'list_comments', arguments: { issueId: 'ENG-412' } },
+      'Mara: the sub-minute case shows up on short tides too, but it can wait for its own issue.',
+    ),
+    {
+      id: 'connector-turn-plan',
+      threadId,
+      kind: 'assistant',
+      state: 'complete',
+      text: 'ENG-412 is done apart from durations under a minute, which still read "0h 0m". Mara asked for that in its own issue, so I\'m filing it.',
+      at: at(14),
+    },
+    call(
+      'connector-turn-file',
+      18,
+      'connector_call',
+      {
+        connector: 'linear',
+        tool: 'save_issue',
+        arguments: {
+          team: 'ENG',
+          title: 'Show durations under a minute in seconds',
+          relatedTo: 'ENG-412',
+        },
+      },
+      'Created ENG-431 · Show durations under a minute in seconds',
+    ),
+    {
+      id: 'connector-turn-reply',
+      threadId,
+      kind: 'assistant',
+      state: 'complete',
+      text: 'Filed **ENG-431** for durations under a minute and linked it to ENG-412. Nothing else on ENG-412 is open.',
+      at: at(22),
+    },
+  ];
 }

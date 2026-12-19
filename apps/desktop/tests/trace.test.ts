@@ -98,6 +98,54 @@ describe('River Pilot tool summaries', () => {
     }
   });
 
+  it.each(['', 'mcp__river-pilot__'])(
+    'names connector calls by connector and tool on either engine (%s)',
+    (prefix) => {
+      const call = (name: string, state: Item['state'], argumentsValue: unknown): Item => ({
+        id: name,
+        threadId: 'thread',
+        kind: 'tool',
+        state,
+        text: '',
+        tool: { name: `${prefix}${name}`, arguments: argumentsValue },
+      });
+      const read = { connector: 'linear', tool: 'get_issue', arguments: { id: 'ENG-12' } };
+      expect(toolLabel(call('connector_read', 'running', read), {})).toBe(
+        'Reading from linear get_issue',
+      );
+      expect(toolLabel(call('connector_read', 'complete', read), {})).toBe(
+        'Read from linear get_issue',
+      );
+      const html = renderToStaticMarkup(
+        createElement(ToolLine, { item: call('connector_read', 'complete', read) }),
+      );
+      expect(html).toContain('<code title="ENG-12">get_issue</code>');
+      const change = { connector: 'linear', tool: 'save_issue', arguments: { title: 'Fix login' } };
+      expect(toolLabel(call('connector_call', 'pending', change), {})).toBe(
+        'Using linear save_issue',
+      );
+      expect(toolLabel(call('connector_call', 'complete', change), {})).toBe(
+        'Used linear save_issue',
+      );
+      expect(toolLabel(call('connectors', 'complete', {}), {})).toBe('Listed connectors');
+      expect(toolLabel(call('connectors', 'complete', { connector: 'notion' }), {})).toBe(
+        'Listed notion tools',
+      );
+    },
+  );
+
+  it('leaves tools of other MCP servers by their own names', () => {
+    const item: Item = {
+      id: 'other',
+      threadId: 'thread',
+      kind: 'tool',
+      state: 'complete',
+      text: '',
+      tool: { name: 'mcp__tracker__connector_read', arguments: { connector: 'linear' } },
+    };
+    expect(toolLabel(item, {})).toBe('mcp__tracker__connector_read');
+  });
+
   it('uses structured titles rather than JSON or prompts, including streamed arguments', () => {
     const payload = {
       op: 'spawn',

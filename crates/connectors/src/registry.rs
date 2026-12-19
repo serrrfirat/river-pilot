@@ -127,6 +127,9 @@ pub struct Registry {
     http: reqwest::Client,
     inner: Mutex<Inner>,
     saving: Mutex<()>,
+    /// The server that brings connectors to Claude Code threads, once one
+    /// asked for it.
+    bridge: tokio::sync::OnceCell<Arc<crate::bridge::Bridge>>,
 }
 
 /// A connector's call failed because it needs the user to sign in.
@@ -202,7 +205,27 @@ impl Registry {
             http,
             inner: Mutex::new(Inner { stored, live }),
             saving: Mutex::new(()),
+            bridge: tokio::sync::OnceCell::new(),
         }
+    }
+
+    /// Whether any connector is turned on.
+    pub fn any_enabled(&self) -> bool {
+        self.inner
+            .lock()
+            .stored
+            .connectors
+            .iter()
+            .any(|saved| saved.enabled)
+    }
+
+    /// The server that brings connectors to Claude Code threads, started
+    /// the first time one asks.
+    pub async fn bridge(&self) -> Result<Arc<crate::bridge::Bridge>> {
+        self.bridge
+            .get_or_try_init(|| crate::bridge::start(self.core.clone()))
+            .await
+            .cloned()
     }
 
     fn save(&self) -> Result<()> {

@@ -131,6 +131,21 @@ pub(crate) fn write(path: &Path, bytes: &[u8], label: &str) -> Result<()> {
     result
 }
 
+/// [`write`], after making the file's folder where it is missing: readable
+/// only by its owner on Unix.
+pub(crate) fn write_in_folder(path: &Path, bytes: &[u8], label: &str) -> Result<()> {
+    if let Some(folder) = path.parent() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(folder)
+            .with_context(|| format!("Create the folder of {label}"))?;
+    }
+    write(path, bytes, label)
+}
+
 /// Appends `bytes` to the file, creating it private (0600 on Unix, protected
 /// current-user DACL on Windows) when absent, and syncs.
 pub(crate) fn append(path: &Path, bytes: &[u8], label: &str) -> Result<()> {

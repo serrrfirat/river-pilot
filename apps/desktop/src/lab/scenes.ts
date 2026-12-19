@@ -18,7 +18,7 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
-import { connectorsBackend } from './fixtures/connectors';
+import { connectorsBackend, connectorTurn } from './fixtures/connectors';
 import {
   artifactCommentReads,
   artifactReads,
@@ -694,6 +694,13 @@ export const scenes = {
       opens: 'river-pilot-open-settings',
       backend: { ...recorded.backend, ...connectorsBackend('working') },
     },
+  ),
+  'connector-calls': scene(
+    'A thread reads a Linear issue through its connector, then files a follow-up, its calls named as a Claude Code thread names them: how connector calls read in the trace.',
+    stationWaits([
+      ...station,
+      ...connectorTurn(stationWork ?? '', station.at(-1)?.at ?? '2026-11-17T08:00:00.000Z'),
+    ]),
   ),
   'connectors-empty': scene(
     'Settings → Connectors before any is added: what they are for, and every one to add.',

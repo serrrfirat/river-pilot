@@ -13,7 +13,7 @@ use std::{
 use tokio::sync::mpsc;
 
 use crate::{
-    claude_code::{self, Settings, SignedIn},
+    claude_code::{self, Mcp, McpSource, Settings, SignedIn},
     coordinator::{Event, Input, Status},
     item::{Content, Item, Role},
 };
@@ -98,6 +98,7 @@ fn settings(program: &Path, cwd: &Path, home: Option<PathBuf>) -> Settings {
         keep_alive: Duration::from_secs(60),
         claude_home: home,
         artifacts: false,
+        mcp: None,
     }
 }
 
@@ -505,4 +506,75 @@ async fn claude_code_publishes_artifacts_only_once_the_user_signed_in_with_claud
         );
         handle.kill();
     }
+}
+
+#[tokio::test]
+async fn claude_code_gets_river_pilot_s_mcp_servers_asked_for_as_each_process_starts() {
+    let first = fake(TURN, None);
+    let cwd = tempfile::TempDir::new().unwrap();
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    let source = McpSource::new(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async {
+            Some(Mcp {
+                config: PathBuf::from("/data/claude-code/s.mcp.json"),
+                allowed_tools: vec![
+                    "mcp__river-pilot__connectors".to_owned(),
+                    "mcp__river-pilot__connector_read".to_owned(),
+                ],
+            })
+        })
+    });
+    let (events_tx, events) = mpsc::channel(256);
+    let mut events = acked(events);
+    let (signed_in, _, _) = quiet();
+    let handle = claude_code::spawn(
+        Settings {
+            mcp: Some(source),
+            ..settings(&first.program, cwd.path(), None)
+        },
+        Vec::new(),
+        events_tx,
+        signed_in,
+    );
+    handle.send(user("m1", "hi")).await.unwrap();
+    turn(&mut events).await;
+    let args = std::fs::read_to_string(&first.args).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(
+        args.windows(2)
+            .any(|w| w == ["--mcp-config", "/data/claude-code/s.mcp.json"])
+    );
+    assert!(args.windows(2).any(|w| w
+        == [
+            "--allowedTools",
+            "mcp__river-pilot__connectors,mcp__river-pilot__connector_read"
+        ]));
+    // The same process takes the next message without asking again.
+    handle.send(user("m2", "more")).await.unwrap();
+    turn(&mut events).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    handle.kill();
+
+    // With no servers to serve, Claude Code starts as before.
+    let second = fake(TURN, None);
+    let (events_tx, events) = mpsc::channel(256);
+    let mut events = acked(events);
+    let (signed_in, _, _) = quiet();
+    let handle = claude_code::spawn(
+        Settings {
+            mcp: Some(McpSource::new(|| Box::pin(async { None }))),
+            ..settings(&second.program, cwd.path(), None)
+        },
+        Vec::new(),
+        events_tx,
+        signed_in,
+    );
+    handle.send(user("m1", "hi")).await.unwrap();
+    turn(&mut events).await;
+    let args = std::fs::read_to_string(&second.args).unwrap();
+    assert!(!args.contains("--mcp-config"));
+    assert!(!args.contains("--allowedTools"));
+    handle.kill();
 }

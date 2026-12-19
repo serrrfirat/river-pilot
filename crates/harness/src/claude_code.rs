@@ -36,6 +36,7 @@ use crate::{
         Message, MessageTag, Reasoning, ReasoningSource, ReasoningTag, Role,
     },
     responses::Usage,
+    tools::BoxFuture,
 };
 
 /// The reasoning scope Claude Code's thinking is recorded under: never sent
@@ -75,6 +76,42 @@ pub struct Settings {
     /// Lets Claude Code publish claude.ai artifacts (`ARTIFACTS`): the user
     /// signed in with Claude for that.
     pub artifacts: bool,
+    /// MCP servers River Pilot serves the thread, such as its connectors.
+    pub mcp: Option<McpSource>,
+}
+
+/// MCP servers River Pilot serves a Claude Code process, beside the user's
+/// own (`--mcp-config`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mcp {
+    /// A private file holding their `mcpServers` config.
+    pub config: PathBuf,
+    /// Their tools that run without asking, as Claude Code names them
+    /// (`mcp__<server>__<tool>`).
+    pub allowed_tools: Vec<String>,
+}
+
+/// Prepares the [`Mcp`] for each new Claude Code process, so a process
+/// started later sees servers added since; `None` when there are none.
+#[derive(Clone)]
+pub struct McpSource(Arc<dyn Fn() -> BoxFuture<'static, Option<Mcp>> + Send + Sync>);
+
+impl McpSource {
+    pub fn new(
+        prepare: impl Fn() -> BoxFuture<'static, Option<Mcp>> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Arc::new(prepare))
+    }
+
+    async fn prepare(&self) -> Option<Mcp> {
+        (self.0)().await
+    }
+}
+
+impl std::fmt::Debug for McpSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("McpSource")
+    }
 }
 
 /// What lets a headless `claude` publish claude.ai artifacts, which
@@ -556,8 +593,20 @@ impl Session {
         if self.settings.artifacts {
             command.envs(ARTIFACTS);
         }
+        command.args(arguments(&self.settings, &self.session, resume));
+        let mcp = match &self.settings.mcp {
+            Some(source) => source.prepare().await,
+            None => None,
+        };
+        if let Some(mcp) = mcp {
+            command.arg("--mcp-config").arg(&mcp.config);
+            if !mcp.allowed_tools.is_empty() {
+                command
+                    .arg("--allowedTools")
+                    .arg(mcp.allowed_tools.join(","));
+            }
+        }
         command
-            .args(arguments(&self.settings, &self.session, resume))
             .current_dir(&self.settings.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -95,6 +95,7 @@ pub(crate) fn spawn(
     start: Start,
     events: tokio::sync::mpsc::Sender<river_pilot_harness::Event>,
 ) -> river_pilot_harness::Handle {
+    let mcp = mcp_source(core, &start.thread_id, start.read_only);
     let settings = claude_code::Settings {
         thread_id: start.thread_id,
         cwd: start.cwd,
@@ -105,6 +106,7 @@ pub(crate) fn spawn(
         keep_alive: KEEP_ALIVE,
         claude_home: claude_code::default_claude_home(),
         artifacts: crate::share_claude::enabled(core),
+        mcp: Some(mcp),
     };
     let notified = core.clone();
     let signed_in: claude_code::SignedIn = Arc::new(move |signed_in| {
@@ -115,4 +117,77 @@ pub(crate) fn spawn(
         }
     });
     claude_code::spawn(settings, start.history, events, signed_in)
+}
+
+/// Where a thread's Claude Code finds the MCP servers River Pilot serves it.
+fn mcp_file(core: &Core, thread_id: &str) -> PathBuf {
+    core.state
+        .root
+        .join("claude-code")
+        .join(format!("{}.mcp.json", claude_code::session_id(thread_id)))
+}
+
+/// Asks the modules for their MCP servers each time a Claude Code process
+/// starts for the thread, so one started after a connector was added has it.
+fn mcp_source(core: &Core, thread_id: &str, read_only: bool) -> claude_code::McpSource {
+    let (core, thread_id) = (core.clone(), thread_id.to_owned());
+    claude_code::McpSource::new(move || {
+        let (core, thread_id) = (core.clone(), thread_id.clone());
+        Box::pin(async move {
+            mcp(&core, &thread_id, read_only)
+                .await
+                .unwrap_or_else(|error| {
+                    tracing::warn!(
+                        thread_id = %thread_id,
+                        error = %format!("{error:#}"),
+                        "Claude Code starts without River Pilot's MCP servers"
+                    );
+                    None
+                })
+        })
+    })
+}
+
+/// The modules' MCP servers for a thread, written to its private config
+/// file; `None` when no module serves one.
+pub(crate) async fn mcp(
+    core: &Core,
+    thread_id: &str,
+    read_only: bool,
+) -> Result<Option<claude_code::Mcp>> {
+    let servers = crate::modules::claude_code_mcp(core, thread_id, read_only).await;
+    written(core, thread_id, servers).await
+}
+
+/// `servers` in the thread's private config file, for Claude Code.
+pub(crate) async fn written(
+    core: &Core,
+    thread_id: &str,
+    servers: Vec<crate::modules::ClaudeCodeMcp>,
+) -> Result<Option<claude_code::Mcp>> {
+    if servers.is_empty() {
+        return Ok(None);
+    }
+    let mut config = serde_json::Map::new();
+    let mut allowed_tools = Vec::new();
+    for server in servers {
+        allowed_tools.extend(
+            server
+                .allowed_tools
+                .iter()
+                .map(|tool| format!("mcp__{}__{tool}", server.name)),
+        );
+        config.insert(server.name, server.config);
+    }
+    let bytes = serde_json::to_vec_pretty(&serde_json::json!({ "mcpServers": config }))?;
+    let file = mcp_file(core, thread_id);
+    let written = file.clone();
+    tokio::task::spawn_blocking(move || {
+        crate::private_file::write_in_folder(&written, &bytes, "Claude Code MCP config")
+    })
+    .await??;
+    Ok(Some(claude_code::Mcp {
+        config: file,
+        allowed_tools,
+    }))
 }

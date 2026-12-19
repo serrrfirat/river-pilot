@@ -85,11 +85,25 @@ const CODE_SUBJECTS = new Set([
   'bash',
   'shell',
   'search',
+  'connector_read',
+  'connector_call',
   'read_file',
   'edit_file',
   'write_file',
   'view_image',
 ]);
+/** The connector tools, which a Claude Code thread calls through River Pilot's MCP server. */
+const CONNECTOR_TOOLS = new Set(['connectors', 'connector_read', 'connector_call']);
+const CLAUDE_CODE_CONNECTORS = 'mcp__river-pilot__';
+
+/** A tool's own name, as a thread on any engine calls it. */
+function toolKind(name: string): string {
+  const bare = name.startsWith(CLAUDE_CODE_CONNECTORS)
+    ? name.slice(CLAUDE_CODE_CONNECTORS.length)
+    : '';
+  return CONNECTOR_TOOLS.has(bare) ? bare : name;
+}
+
 const READ_ONLY = new Set([
   'search',
   'read_file',
@@ -193,7 +207,7 @@ function subject(
   const a = args(tool);
   const active = state === 'running' || state === 'pending';
   const tense = (present: string, past: string) => (active ? present : past);
-  switch (tool.name) {
+  switch (toolKind(tool.name)) {
     case 'bash':
     case 'shell': {
       const command = preview(a.command).trim().replace(/\s+/g, ' ');
@@ -221,6 +235,28 @@ function subject(
         object: str(a.query),
         detail: a.type && a.type !== 'search' ? str(a.type) : '',
       };
+    case 'connectors':
+      return {
+        verb: tense('Listing', 'Listed'),
+        object: a.connector ? `${str(a.connector)} tools` : 'connectors',
+        detail: str(a.query),
+      };
+    case 'connector_read': {
+      const connector = str(a.connector) || 'a connector';
+      return {
+        verb: tense(`Reading from ${connector}`, `Read from ${connector}`),
+        object: str(a.tool),
+        detail: preview(a.arguments),
+      };
+    }
+    case 'connector_call': {
+      const connector = str(a.connector) || 'a connector';
+      return {
+        verb: tense(`Using ${connector}`, `Used ${connector}`),
+        object: str(a.tool),
+        detail: preview(a.arguments),
+      };
+    }
     case 'code_execution':
       return {
         verb: tense('Running code', 'Ran code'),
@@ -718,7 +754,7 @@ export function ToolLine({
         ))}
         {object &&
           !paths.length &&
-          (CODE_SUBJECTS.has(tool.name) ? (
+          (CODE_SUBJECTS.has(toolKind(tool.name)) ? (
             <code title={detail || undefined}>{object}</code>
           ) : (
             <span className="tool-subject" title={[object, detail].filter(Boolean).join('\n')}>

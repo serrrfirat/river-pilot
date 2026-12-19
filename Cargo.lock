@@ -6089,6 +6089,7 @@ dependencies = [
  "rustls-provider",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]

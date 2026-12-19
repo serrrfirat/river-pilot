@@ -11,6 +11,7 @@ name = "river_pilot_connectors"
 
 [dependencies]
 anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 futures-util = "0.3"
 parking_lot = "0.12"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls", "stream"] }
@@ -24,6 +25,7 @@ tracing = "0.1"
 
 [dev-dependencies]
 axum = "0.8"
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 
 [lints.rust]
