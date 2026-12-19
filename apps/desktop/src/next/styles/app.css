@@ -213,6 +213,113 @@
   text-overflow: ellipsis;
   color: var(--ink);
 }
+/* An open question or approval, answered where it was asked: the card is the frame, its options
+   and its own words the cards inside it, as a box and its rows are. */
+.rp .ask-card {
+  border: 1px solid var(--line);
+  background: var(--frame);
+  border-radius: 16px;
+  padding: 0 4px 4px;
+}
+.rp .ask-h {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 8px 0;
+  font-size: 13px;
+}
+.rp .ask-h .kind {
+  align-self: center;
+}
+.rp .ask-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warn);
+  font-weight: 500;
+}
+.rp .ask-wait::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.rp .ask-more {
+  margin-left: auto;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.rp .ask-more:hover {
+  color: var(--ink);
+}
+.rp .ask-b {
+  padding: 10px 8px 6px;
+}
+.rp .ask-q {
+  margin: 0;
+  max-width: 66ch;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.rp .ask-form .qs {
+  margin: 12px 0 0;
+  gap: 14px;
+}
+.rp .ask-q + .ask-form .qs {
+  margin-top: 10px;
+}
+.rp .ask-card .qbox {
+  border: 0;
+  background: none;
+  border-radius: 0;
+  padding: 0;
+}
+.rp .ask-card .qbox > header {
+  padding: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mute);
+}
+.rp .ask-card .qbox > header:has(.qn) {
+  padding-bottom: 8px;
+  font-size: 14px;
+  color: var(--ink);
+}
+.rp .ask-card .dec-ctx {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink);
+}
+.rp .ask-card .cmd-box:first-child {
+  margin-top: 0;
+}
+.rp .ask-card .q-own {
+  margin-top: 8px;
+}
+.rp .ask-card .q-own textarea {
+  min-height: 36px;
+}
+.rp .ask-card .cmd-box {
+  margin-top: 10px;
+}
+.rp .ask-card .note-line {
+  margin: 0 0 10px;
+}
+.rp .dec-bar.is-inline {
+  padding: 12px 0 0;
+  border-top: 0;
+  gap: 8px;
+}
+.rp .dec-bar.is-inline .link {
+  font-size: 13px;
+  color: var(--mid);
+}
+.rp .dec-bar.is-inline .link:hover {
+  color: var(--ink);
+}
 .rp .wi-h .x.is-bad {
   color: var(--bad);
 }

@@ -35,6 +35,7 @@ import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { dayLabel, timeOf } from '../ui/time';
 import { useDismiss } from '../ui/dismiss';
+import { AskCard } from '../pages/AskForms';
 import { RetryMenu } from './ModelMenu';
 import { branchPoints, type BranchPoint } from './branches';
 import { WorkFold } from './WorkFold';
@@ -492,7 +493,7 @@ function Entry({
       );
     case 'question':
     case 'approval':
-      return <Asks item={item} />;
+      return <AskCard item={item} thread={thread} />;
     case 'tool':
       // Of the tool calls kept out of the work, an artifact or plan it made shows as its card.
       return madeDocument(item) ? <ArtifactCard item={item} thread={thread} /> : null;
@@ -541,34 +542,11 @@ function useOpensNewArtifacts(threadId: string, items: readonly Item[]) {
   }, [threadId, items]);
 }
 
-/** A question or an approval in the conversation: answered there, or in Needs you. */
-function Asks({ item }: { item: Item }) {
-  const open = item.state === 'pending' || item.state === 'running';
-  const text =
-    item.request?.questions?.map((question) => question.question).join(' · ') ||
-    firstLine(item.text);
-  return (
-    <div className={`asks${open ? ' is-open' : ''}`}>
-      <span className="kind">
-        <Icon name={item.kind === 'approval' ? 'shield' : 'message'} size={13} />
-        {item.kind === 'approval' ? 'Asks to run' : 'Question'}
-      </span>
-      <span className="asks-t">{text}</span>
-      {open ? (
-        <button className="btn sm ring" type="button" onClick={() => go({ page: 'needs' })}>
-          <Icon name="inbox" size={14} />
-          Decide in Needs you
-        </button>
-      ) : (
-        <span className="badge ok">
-          <Icon name="check" size={12} stroke={2.4} />
-          Answered
-        </span>
-      )}
-    </div>
-  );
-}
-
+/**
+ * A question or an approval in the conversation, answered right here: its options or one's own
+ * words, or what it would run with Allow once and Decline. Needs you keeps it as well, as the
+ * overview; an answer in either place goes to the thread and settles both.
+ */
 /** Under an answer: Copy, Retry on any model, Quote, Fork from here, and when it was written. */
 function AnswerBar({
   thread,
