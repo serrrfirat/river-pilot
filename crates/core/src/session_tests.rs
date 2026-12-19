@@ -10916,6 +10916,8 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "resolve_artifact_comment"
             | "delete_artifact_comment"
             | "sent_artifact_comments"
+            | "artifact_data"
+            | "write_artifact_data"
             | "export"
             | "switch_workspace"
             | "workspace"

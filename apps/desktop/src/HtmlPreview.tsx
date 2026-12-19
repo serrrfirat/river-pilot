@@ -67,6 +67,7 @@ import {
   type RpcId,
 } from './pageRpc';
 import { currentDocumentTheme } from './briefHtml';
+import { callPageTool, DATA_TOOLS, MAX_PAGE_CALLS, toolCall, toolError } from './pageTools';
 import {
   buildDecisionSyncEntries,
   describeDecisionResolution,
@@ -1080,6 +1081,8 @@ export function HtmlPreview({
   const stateThreadId = target?.threadId ?? thread;
   const syntheticBrief = syntheticIdentity && !dir && isBriefPagePath(canonicalStatePath);
   const briefId = syntheticBrief ? briefIdFromPagePath(canonicalStatePath) : undefined;
+  /** The artifact whose tools its page calls, on its own thread's host. */
+  const pageToolsFor = briefId && thread ? { thread, artifact: briefId } : undefined;
   const [programmaticBindings, setProgrammaticBindings] = useState<{
     session: string;
     ids: string[];
@@ -1535,6 +1538,8 @@ export function HtmlPreview({
 
   /** JSON-RPC requests riding the reply gates, by their nonce, until they are answered. */
   const rpcRequests = useRef(new Map<string, { session: string; id: RpcId }>());
+  /** Tool calls each page session has on their way. */
+  const pageCalls = useRef(new Map<string, number>());
   /** Answers request `id` of the page in `session`, if that page still shows. */
   const answerRpc = (session: string, message: object) => {
     if (activeSession.current !== session) return;
@@ -2591,6 +2596,7 @@ export function HtmlPreview({
               initializeResult({
                 theme: currentDocumentTheme(),
                 replies: pageReplies,
+                tools: !!pageToolsFor,
                 width: Math.round(box.width),
                 height: Math.round(box.height),
                 styles: hostStyles(),
@@ -2602,6 +2608,31 @@ export function HtmlPreview({
         case 'ping':
           answerRpc(session, rpcResult(id, {}));
           return;
+        case 'tools/list':
+          answerRpc(session, rpcResult(id, { tools: pageToolsFor ? DATA_TOOLS : [] }));
+          return;
+        case 'tools/call': {
+          const call = toolCall(params);
+          if (typeof call === 'string' || !pageToolsFor) {
+            const why = typeof call === 'string' ? call : 'This page has no tools to call';
+            answerRpc(session, rpcError(id, RPC_INVALID_PARAMS, why));
+            return;
+          }
+          const running = pageCalls.current.get(session) ?? 0;
+          if (running >= MAX_PAGE_CALLS) {
+            answerRpc(session, rpcResult(id, toolError('Too many calls at once; wait for some')));
+            return;
+          }
+          pageCalls.current.set(session, running + 1);
+          void callPageTool(pageToolsFor.thread, pageToolsFor.artifact, call.name, call.arguments)
+            .then((result) => answerRpc(session, rpcResult(id, result)))
+            .finally(() => {
+              const left = (pageCalls.current.get(session) ?? 1) - 1;
+              if (left > 0) pageCalls.current.set(session, left);
+              else pageCalls.current.delete(session);
+            });
+          return;
+        }
         case 'ui/request-display-mode':
           answerRpc(session, rpcResult(id, { mode: 'inline' }));
           return;

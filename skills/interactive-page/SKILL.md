@@ -126,5 +126,13 @@ per click, the rate limit), and every request gets a JSON-RPC answer:
   `ui/open-link` opens a link as `river-pilot.open` does. Both answer `{}`
   once done, or error `-32000` with the reason (declined, no click, rate
   limit).
+- An artifact's page (a brief) also has two tools, through `tools/call`:
+  `read_data` and `write_data`, its shared data. Keep anything that grows or
+  that people add to (votes, rows, cards) there instead of in `localStorage`:
+  it holds far more, and you can read and edit it with your own `read_data`
+  and `write_data` tools. For example
+  `call('tools/call', { name: 'write_data', arguments: { collection: 'votes', key: voter, value: { choice } } })`
+  and `call('tools/call', { name: 'read_data', arguments: { collection: 'votes' } })`,
+  whose `structuredContent.records` lists `{ collection, key, value, revision }`.
 - `ping` and `notifications/message` (logging) work; methods River Pilot does
   not offer answer `-32601`.

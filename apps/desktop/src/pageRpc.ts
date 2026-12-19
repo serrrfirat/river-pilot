@@ -185,17 +185,20 @@ export function initializeResult(options: {
   theme: 'light' | 'dark';
   /** Whether the page may message its thread and open links (`pageReplies`). */
   replies: boolean;
+  /** Whether the page has tools to call (`pageTools.ts`): an artifact's page does. */
+  tools?: boolean;
   width?: number;
   height?: number;
   styles?: Record<string, string>;
 }) {
-  const { theme, replies, width, height, styles } = options;
+  const { theme, replies, tools, width, height, styles } = options;
   return {
     protocolVersion: MCP_APPS_PROTOCOL,
     hostInfo: { name: 'River Pilot', version: '1' },
     hostCapabilities: {
       logging: {},
       ...(replies ? { message: { text: {} }, openLinks: {} } : {}),
+      ...(tools ? { serverTools: {} } : {}),
     },
     hostContext: {
       theme,

@@ -152,6 +152,7 @@ do. River Pilot is the host; `src/pageRpc.ts` reads the messages.
 | `ui/initialize` | `protocolVersion`, `hostInfo`, `hostCapabilities` (`logging`, plus `message` and `openLinks` while page replies are on) and `hostContext` (`theme`, `displayMode: "inline"`, `platform: "desktop"`, `locale`, `timeZone`, the frame's size, and River Pilot's colours and fonts as MCP Apps style variables) |
 | `ui/message` | Sent to the thread as a page reply, text blocks only; `{}` once saved |
 | `ui/open-link` | Opened as `river-pilot.open` opens a link; `{}` once opened |
+| `tools/list`, `tools/call` | An artifact's page: `read_data` and `write_data`, its shared data (below). Other pages: no tools |
 | `ui/request-display-mode` | `{ mode: "inline" }` |
 | `ping` | `{}` |
 | `notifications/message`, `ui/notifications/*` | No answer; logs go to the debug log |
@@ -163,6 +164,21 @@ one per trusted gesture while the frame has the keyboard, and the rate limit.
 A request they refuse is answered with error `-32000` and the reason; a
 malformed request with `-32600` or `-32602`. Its answer is the only thing the
 page hears (no `river-pilot.ack`), and nothing about it is kept past the page.
+
+### Shared data
+
+An artifact's page keeps collections of JSON records with the `read_data` and
+`write_data` tools: a poll's votes, a tracker's rows. They need no gesture or
+consent, like `localStorage`, but live on the host that owns the artifact
+(`artifact_data` table, `crates/core/src/artifact_data.rs`), where the
+thread's agents read and edit them with tools of the same names. Each record
+has a collection, a key, a JSON value of at most 64 KiB, a revision that
+counts its writes (pass the revision read to write only if nobody changed it
+since) and who wrote it last (`page` or `agent`). An artifact keeps at most
+25,000 records and 20 MiB; its records go with it when it or its thread is
+deleted, and travel in the thread's archive. A page has at most 16 calls on
+their way at once. A failed call answers a result with `isError: true` and
+the reason, as MCP tools do.
 
 ## Persistent `localStorage`
 
