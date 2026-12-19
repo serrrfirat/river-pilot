@@ -129,7 +129,12 @@ const ADDED_SAFE: [&str; 7] = [
 
 /// Workflow operations added since every method declared its replay, which no
 /// earlier daemon answered; each only reads, so each is safe.
-const ADDED_WORKFLOW_SAFE: [&str; 2] = ["share_providers", "share_list"];
+const ADDED_WORKFLOW_SAFE: [&str; 4] = [
+    "share_providers",
+    "share_list",
+    "artifact_versions",
+    "artifact_version",
+];
 
 /// The variant names serde knows for an enum tagged by `tag`, from the
 /// error naming them when it meets one it does not know.
