@@ -18,7 +18,7 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
-import { artifactReads, labArtifacts } from './fixtures/artifacts';
+import { artifactReads, artifactVersionReads, labArtifacts } from './fixtures/artifacts';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
 import palette from './fixtures/palette.json';
@@ -612,13 +612,26 @@ function phonesScene(about: string, offer: PhoneOfferState, moving?: typeof movi
 function artifactsScene(): Scene {
   const base = populated();
   const owners = [stationWork, finishedFix].filter((id): id is string => Boolean(id));
-  const reads = artifactReads(labArtifacts(owners));
+  const artifacts = labArtifacts(owners);
+  const reads = artifactReads(artifacts);
+  const versions = artifactVersionReads(artifacts);
   const startupSnapshot = base.commands.snapshot as StartupSnapshot;
   return {
     ...base,
     about:
       'The busy week with three pages agents made, open in the Artifacts library beside the chat.',
     runs: 'open_briefs',
+    // The daemon saves HTML artifacts, so an earlier page can be restored.
+    backend: {
+      ...base.backend,
+      attach: {
+        ...recorded.backend.attach,
+        daemon: {
+          ...recorded.backend.attach.daemon,
+          capabilities: [...recorded.backend.attach.daemon.capabilities, 'rich_html_briefs'],
+        },
+      },
+    },
     commands: {
       ...base.commands,
       snapshot: {
@@ -626,7 +639,11 @@ function artifactsScene(): Scene {
         config: { ...startupSnapshot.config, briefs: { richHtml: true } },
       },
     },
-    threads: { ...base.threads, '': { ...base.threads[''], ...reads } },
+    threads: {
+      ...base.threads,
+      '': { ...base.threads[''], ...reads },
+      ...Object.fromEntries(owners.map((id) => [id, { ...base.threads[id], ...versions }])),
+    },
   };
 }
 

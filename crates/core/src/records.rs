@@ -2058,6 +2058,42 @@ impl Store {
         )
     }
 
+    /// Each kept revision of artifact `id`, newest first, without its body:
+    /// its number, when it was saved, its title and summary, whether it was
+    /// an HTML page, and the bytes of its content. What a version list shows;
+    /// [`Self::artifact_version`] reads one whole.
+    pub fn artifact_versions(&self, owner: &str, id: &str) -> Result<Vec<Value>> {
+        self.owned("artifacts", owner, &json!({"id":id}))?;
+        // The bodies stay in SQLite: only these fields of each cross into Rust.
+        rows(
+            &self.conn,
+            "SELECT json_object(
+                'revision', revision,
+                'at', json_extract(body,'$.at'),
+                'title', json_extract(body,'$.title'),
+                'summary', json_extract(body,'$.summary'),
+                'html', json(CASE WHEN length(coalesce(json_extract(body,'$.html'),''))>0
+                    THEN 'true' ELSE 'false' END),
+                'bytes', length(CAST(coalesce(json_extract(body,'$.html'),'') AS BLOB))
+                    + length(CAST(coalesce(json_extract(body,'$.text'),'') AS BLOB))
+             ) FROM artifact_revisions WHERE id=?1 ORDER BY revision DESC",
+            [id],
+        )
+    }
+
+    /// Revision `revision` of artifact `id`, as it was saved.
+    pub fn artifact_version(&self, owner: &str, id: &str, revision: i64) -> Result<Value> {
+        self.owned("artifacts", owner, &json!({"id":id}))?
+            .context("Document not found in this thread")?;
+        rows(
+            &self.conn,
+            "SELECT body FROM artifact_revisions WHERE id=?1 AND revision=?2",
+            params![id, revision],
+        )?
+        .pop()
+        .with_context(|| format!("Version {revision} of this document is not kept"))
+    }
+
     /// The thread that owns PRs attached from `id`: its top-level ancestor
     /// when it does delegated work, otherwise `id` itself. A published
     /// thread's conversation keeps its own PRs.

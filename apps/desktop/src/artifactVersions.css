@@ -1,0 +1,343 @@
+/* Versions of a plan or artifact (`ArtifactVersions.tsx`). */
+
+.versions-popover {
+  position: fixed;
+  z-index: 60;
+  width: 300px;
+  max-width: calc(100vw - 16px);
+  max-height: min(420px, calc(100vh - 16px));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: 0 10px 30px var(--overlay);
+  font-size: 12px;
+  line-height: 1.45;
+  outline: none;
+  animation: versions-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+:root[data-theme='dark'] .versions-popover {
+  background: var(--surface);
+}
+
+@keyframes versions-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+}
+
+.versions-header {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 10px 14px 6px;
+}
+
+.versions-header h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.versions-count {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.versions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 6px 6px;
+  overflow-y: auto;
+}
+
+.versions-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  transition: background 120ms ease-out;
+}
+
+.versions-row:hover {
+  background: var(--hover);
+}
+
+.versions-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.versions-row[aria-current='true'] {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.versions-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.versions-current {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.versions-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.versions-row-meta > span + span::before {
+  content: '·';
+  margin-right: 6px;
+}
+
+.versions-row-title {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* While the list is read: the outline of three rows. */
+.versions-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 8px;
+}
+
+.versions-skeleton span {
+  display: block;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--hover);
+  animation: versions-wait 1.4s ease-in-out infinite alternate;
+}
+
+.versions-skeleton span:first-child {
+  width: 58%;
+}
+
+.versions-skeleton span:last-child {
+  width: 36%;
+  animation-delay: 120ms;
+}
+
+@keyframes versions-wait {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.versions-empty,
+.versions-stale {
+  margin: 0;
+  padding: 4px 14px 12px;
+  color: var(--muted);
+}
+
+.versions-failed {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 14px 12px;
+  color: var(--muted);
+}
+
+.versions-failed button,
+.versions-stale button {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+/* The strip above an earlier version shown in place of the current one. */
+.version-banner {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 6px 10px 6px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--canvas));
+  font-size: 12px;
+  animation: versions-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.version-banner:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.version-banner-what {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.version-banner-what svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.version-banner-what strong {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.version-banner-of {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.version-banner-time {
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.version-banner-time::before {
+  content: '·';
+  margin-right: 7px;
+}
+
+.version-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.version-banner-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.version-banner-modes button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.version-banner-modes button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.version-banner-modes button.active {
+  color: var(--text);
+  background: var(--canvas);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.version-banner-step {
+  display: inline-flex;
+}
+
+.version-banner-restore {
+  padding: 3px 10px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.version-banner-restore:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.version-banner-restore:disabled:hover {
+  background: var(--accent);
+}
+
+.version-changes {
+  padding: 14px;
+}
+
+.version-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 28px 24px;
+}
+
+.version-loading span {
+  display: block;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--hover);
+  animation: versions-wait 1.4s ease-in-out infinite alternate;
+}
+
+.version-loading span:first-child {
+  width: 52%;
+  height: 22px;
+}
+
+.version-loading span:nth-child(2) {
+  width: 88%;
+  animation-delay: 120ms;
+}
+
+.version-loading span:last-child {
+  width: 70%;
+  animation-delay: 240ms;
+}
+
+.document-body.versions-failed {
+  padding: 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .versions-popover,
+  .version-banner {
+    animation: none;
+  }
+  .versions-skeleton span,
+  .version-loading span {
+    animation: none;
+  }
+}

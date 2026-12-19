@@ -122,6 +122,8 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("build_plan", Replay::Unsafe),
     ("milestone", Replay::Unsafe),
     ("revisions", Replay::Unsafe),
+    ("artifact_versions", Replay::Safe),
+    ("artifact_version", Replay::Safe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -2690,6 +2692,19 @@ async fn execute_inner(
             .lock()
             .with_journal_actor(actor, |store| store.record_milestone(id, &input))?,
         "revisions" => json!(state.store.lock().revisions(id, required(&input, "id")?)?),
+        "artifact_versions" => json!(
+            state
+                .store
+                .lock()
+                .artifact_versions(id, required(&input, "id")?)?
+        ),
+        "artifact_version" => state.store.lock().artifact_version(
+            id,
+            required(&input, "id")?,
+            input["revision"]
+                .as_i64()
+                .context("revision must be a whole number")?,
+        )?,
         "export" => {
             let core = core.clone();
             let id = id.to_owned();
@@ -3883,6 +3898,8 @@ async fn execute_inner(
         "github_repositories",
         "github_commits",
         "revisions",
+        "artifact_versions",
+        "artifact_version",
         "export",
         "activity",
         "analytics",

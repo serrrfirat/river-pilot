@@ -35,7 +35,7 @@ import {
 } from './documentSaves';
 import { workspacePath } from './workspace';
 import { fileHost } from './hosts';
-import { FileHost, FileThread } from './hooks';
+import { claimEscape, FileHost, FileThread } from './hooks';
 import { useOwnerSupports } from './HostChip';
 import { useLaunchCommitted } from './compose';
 import { useSubmitting } from './outbox';
@@ -57,6 +57,15 @@ import {
 import { downloadBrief } from './briefDownload';
 import { RichHtmlBrief } from './RichHtmlBrief';
 import { ShareTrigger } from './SharePopover';
+import { useVersion } from './artifactVersions';
+import {
+  VersionBanner,
+  VersionChanges,
+  VersionFailed,
+  VersionLoading,
+  VersionsTrigger,
+  type VersionMode,
+} from './ArtifactVersions';
 
 const PlanEditor = lazy(() => import('./PlanEditor'));
 
@@ -202,6 +211,26 @@ function PlanSession({
   };
   const showEditor = mode === 'editor';
   const isPlan = !plan || plan.kind === 'plan';
+  // An earlier version shown in place of the current one, kept with the document it is of.
+  const [viewed, setViewed] = useState<{ id: string; revision: number }>();
+  const viewing =
+    viewed && latest && viewed.id === latest.id && viewed.revision < latest.revision
+      ? viewed.revision
+      : undefined;
+  const [versionMode, setVersionMode] = useState<VersionMode>('page');
+  const shownVersion = useVersion(thread.id, latest?.id, viewing);
+  const version =
+    viewing !== undefined && shownVersion.state === 'ready' ? shownVersion.value : undefined;
+  const versionPage = briefHtmlSource(version);
+  const versionScroller = useRef<HTMLDivElement>(null);
+  const versionsButton = useRef<HTMLButtonElement>(null);
+  const viewVersion = (revision: number | undefined) => {
+    if (revision === undefined || !latest) {
+      setViewed(undefined);
+      // The button that opened the version keeps focus once it closes.
+      versionsButton.current?.focus({ preventScroll: true });
+    } else setViewed({ id: latest.id, revision });
+  };
   const preview = useRef<HTMLDivElement>(null);
   const contentMenu = useRef<ContentContextMenuHandle>(null);
   const previewMarkdown = useMemo(() => {
@@ -649,6 +678,43 @@ function PlanSession({
         : []),
     ],
   }));
+  const restoreBlocked = !latest
+    ? 'This document is not saved yet'
+    : dirty
+      ? 'Save or discard your edits first'
+      : completed
+        ? 'Reopen this plan before restoring a version'
+        : !isPlan && versionPage && !ownerSupportsRichHtml
+          ? "This thread's host can't save HTML artifacts yet"
+          : !version
+            ? 'Wait for this version to open'
+            : undefined;
+  /** Saves the version shown as a new current version; the versions between stay kept. */
+  const restoreVersion = async () => {
+    if (!latest || !version || busy || restoreBlocked) return;
+    setBusy(true);
+    setError('');
+    try {
+      const value = await workflow<Artifact>(thread.id, isPlan ? 'update_plan' : 'update_note', {
+        id: latest.id,
+        revision: latest.revision,
+        name: version.title,
+        overview: version.summary || version.title,
+        plan: versionPage ?? version.text,
+        // A page going back to Markdown says so, as a save from the editor does.
+        ...(!isPlan && savedHtmlBrief && !versionPage ? { format: 'markdown' } : {}),
+      });
+      rememberSavedPlan(value);
+      setLocal(value);
+      setDraft(draftOf(value));
+      saved(value);
+      viewVersion(undefined);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const tasks = editing ? draft.todos : (latest?.todos ?? []);
   const summary = editing ? draft.overview : latest?.summary;
   const overview = summary && <p className="plan-overview">{summary}</p>;
@@ -663,6 +729,16 @@ function PlanSession({
     <div
       className="plan-session"
       onKeyDown={(event) => {
+        // Escape from inside the pane, not from a menu portalled out of it, leaves an earlier version.
+        if (
+          viewing !== undefined &&
+          event.currentTarget.contains(event.target as Node) &&
+          claimEscape(event.nativeEvent)
+        ) {
+          event.stopPropagation();
+          viewVersion(undefined);
+          return;
+        }
         if (pressed(keys, 'save', event.nativeEvent)) {
           event.preventDefault();
           event.stopPropagation();
@@ -678,7 +754,7 @@ function PlanSession({
       {viewActions &&
         createPortal(
           <>
-            {isPlan && latest && !completed && (
+            {isPlan && latest && !completed && viewing === undefined && (
               <button
                 type="button"
                 className="primary plan-build"
@@ -697,7 +773,17 @@ function PlanSession({
                 Build
               </button>
             )}
-            <DocumentViewToggle mode={mode} onChange={setMode} />
+            {latest && latest.revision > 1 && (
+              <VersionsTrigger
+                buttonRef={versionsButton}
+                threadId={thread.id}
+                id={latest.id}
+                revision={latest.revision}
+                viewing={viewing}
+                onView={viewVersion}
+              />
+            )}
+            {viewing === undefined && <DocumentViewToggle mode={mode} onChange={setMode} />}
           </>,
           viewActions,
         )}
@@ -754,7 +840,69 @@ function PlanSession({
           {error}
         </p>
       )}
-      {showEditor ? (
+      {viewing !== undefined && latest && (
+        <VersionBanner
+          threadId={thread.id}
+          id={latest.id}
+          revision={latest.revision}
+          viewing={viewing}
+          mode={versionMode}
+          onMode={setVersionMode}
+          onView={viewVersion}
+          onRestore={() => void restoreVersion()}
+          restoreBlocked={restoreBlocked}
+          restoring={busy}
+        />
+      )}
+      {viewing !== undefined && latest ? (
+        shownVersion.state === 'failed' ? (
+          <VersionFailed revision={viewing} retry={shownVersion.retry} />
+        ) : !version ? (
+          <VersionLoading revision={viewing} />
+        ) : versionMode === 'changes' ? (
+          <VersionChanges
+            before={versionPage ?? version.text}
+            after={savedHtmlBrief ?? latest.text}
+            revision={viewing}
+          />
+        ) : versionPage && supportsRichHtmlPreview() ? (
+          <div className="document-body file-preview html-file-preview rich-html-brief">
+            {/* No brief id: an earlier version keeps no page state and sends no replies. */}
+            {active && (
+              <RichHtmlBrief
+                html={versionPage}
+                title={version.title}
+                host={ownerHost}
+                openDocument={view}
+                quoteTarget={quoteTarget}
+                needsHuman={needsHuman}
+              />
+            )}
+          </div>
+        ) : (
+          <DocumentReaderLayout
+            scroller={versionScroller}
+            contentKey={`version:${version.id}:${version.revision}`}
+          >
+            <div
+              className="document-body plan-preview"
+              ref={versionScroller}
+              tabIndex={0}
+              onCopy={copyRichSelection}
+            >
+              {version.summary && <p className="plan-overview">{version.summary}</p>}
+              <div className="markdown">
+                <DocumentMarkdown
+                  text={versionPage ? briefMarkdownFallback(version) : version.text}
+                  cwd={workspacePath(thread)}
+                  host={fileHost(thread) ?? null}
+                  openDocument={view}
+                />
+              </div>
+            </div>
+          </DocumentReaderLayout>
+        )
+      ) : showEditor ? (
         <div className="plan-source">
           <Suspense fallback={<p role="status">Opening editor…</p>}>
             <PlanEditor
@@ -824,7 +972,7 @@ function PlanSession({
           </div>
         </DocumentReaderLayout>
       )}
-      {!showEditor && !canRenderInlineHtml && (
+      {viewing === undefined && !showEditor && !canRenderInlineHtml && (
         <>
           <DocumentQuote scroller={preview} target={quoteTarget} />
           <ContentContextMenu
