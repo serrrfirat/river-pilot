@@ -218,6 +218,53 @@ const SEARCH_BLOCK_TAGS = new Set([
   'ul',
 ]);
 
+/**
+ * The words of an HTML artifact as a person would read them aloud, one line
+ * per paragraph, heading, list item or table row (its cells joined by
+ * commas). Leaves out what a reader does not see or hear: styles, scripts,
+ * drawings, hidden parts, speaker notes and a generated table of contents.
+ */
+export function readableLines(html: string): string[] {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const el of [...doc.querySelectorAll('[data-rp-questions]')]) {
+    renderQuestionsFallbackElement(doc, el);
+  }
+  for (const node of [
+    ...doc.querySelectorAll(
+      'head, style, script, noscript, template, svg, [hidden], [aria-hidden="true"], [data-rp-notes], [data-rp-toc]',
+    ),
+  ]) {
+    node.remove();
+  }
+  const lines: string[] = [];
+  let line = '';
+  const flush = () => {
+    const text = line.replace(/\s+/g, ' ').trim();
+    if (text) lines.push(text);
+    line = '';
+  };
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      line += node.textContent ?? '';
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const tag = (node as Element).localName.toLowerCase();
+    if (tag === 'td' || tag === 'th') {
+      if (line.trim()) line += ', ';
+      for (const child of node.childNodes) walk(child);
+      return;
+    }
+    const block = SEARCH_BLOCK_TAGS.has(tag);
+    if (block) flush();
+    for (const child of node.childNodes) walk(child);
+    if (block) flush();
+  };
+  if (doc.body) walk(doc.body);
+  flush();
+  return lines;
+}
+
 const searchBodyCache = new WeakMap<Artifact, string>();
 
 /**

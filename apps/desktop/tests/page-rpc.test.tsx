@@ -647,6 +647,68 @@ it('saves a page’s files through the save dialog, only while the page is used'
   );
 });
 
+it('reads a page’s text aloud with the computer’s voice, only while the page is used', async () => {
+  const spoken: {
+    text: string;
+    onend?: () => void;
+    onerror?: (event: { error: string }) => void;
+  }[] = [];
+  const synth = {
+    paused: false,
+    getVoices: () => [{ name: 'Voice' }],
+    speak: (utterance: (typeof spoken)[number]) => void spoken.push(utterance),
+    cancel: () => {
+      for (const utterance of spoken.splice(0)) utterance.onerror?.({ error: 'canceled' });
+    },
+    resume: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  Object.defineProperty(window, 'speechSynthesis', { value: synth, configurable: true });
+  Object.assign(globalThis, {
+    SpeechSynthesisUtterance: class {
+      lang = '';
+      rate = 1;
+      constructor(readonly text: string) {}
+    },
+  });
+  try {
+    const { frame, heard } = await mount({ brief: 'cards-1' });
+    await request(frame, 1, 'tools/list');
+    expect(
+      (answer(heard, 1)?.result as { tools: { name: string }[] }).tools.map(({ name }) => name),
+    ).toContain('speak');
+
+    await request(frame, 2, 'tools/call', { name: 'speak', arguments: { text: 'Hola' } });
+    expect(answer(heard, 2)?.result).toEqual({
+      content: [{ type: 'text', text: 'A page speaks only while you use it' }],
+      isError: true,
+    });
+    expect(spoken).toHaveLength(0);
+
+    frame.focus();
+    await request(frame, 3, 'tools/call', {
+      name: 'speak',
+      arguments: { text: 'Hola', language: 'es' },
+    });
+    expect(spoken.map(({ text }) => text)).toEqual(['Hola']);
+    // The answer waits until the words are said.
+    expect(answer(heard, 3)).toBeUndefined();
+    await act(async () => spoken.shift()!.onend!());
+    expect(answer(heard, 3)?.result).toMatchObject({ structuredContent: { result: 'completed' } });
+
+    await request(frame, 4, 'tools/call', { name: 'speak', arguments: { text: 'Adiós' } });
+    await request(frame, 5, 'tools/call', { name: 'stop_speaking', arguments: {} });
+    await settle();
+    expect(answer(heard, 4)?.result).toMatchObject({ structuredContent: { result: 'stopped' } });
+    expect(answer(heard, 5)?.result).toMatchObject({ structuredContent: { stopped: true } });
+    // Nothing reached the host: the window speaks itself.
+    expect(workflow).not.toHaveBeenCalled();
+  } finally {
+    delete (window as { speechSynthesis?: unknown }).speechSynthesis;
+  }
+});
+
 it('reads the files a download offers, and names them safely', () => {
   expect(
     downloadsFromRpc({

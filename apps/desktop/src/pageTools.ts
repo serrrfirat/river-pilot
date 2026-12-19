@@ -135,6 +135,66 @@ export const CONNECTOR_TOOLS: readonly PageTool[] = [
   },
 ];
 
+/**
+ * Tools the window answers itself: reading aloud with the computer's voices
+ * (`speech.ts`). Nothing is sent anywhere, so they need no consent, only the
+ * user's presence: a page speaks while it has the keyboard.
+ */
+export const SPEECH_TOOLS: readonly PageTool[] = [
+  {
+    name: 'speak',
+    description:
+      'Read text aloud to the user with this computer’s voice, while they use the page; keep the text on screen too. Answers once it is spoken (result "completed") or stopped ("stopped"). A new one replaces the one speaking.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        text: { type: 'string', maxLength: 2000, description: 'Plain text.' },
+        language: {
+          type: 'string',
+          description: 'The text’s language as a BCP 47 tag, such as "en" or "pt-BR".',
+        },
+        rate: { type: 'number', minimum: 0.5, maximum: 2, description: '1 is normal.' },
+      },
+      required: ['text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'stop_speaking',
+    description: 'Stop what this page is reading aloud.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+];
+
+/** Whether the window answers `name` itself. */
+export const isSpeechTool = (name: string) => SPEECH_TOOLS.some((tool) => tool.name === name);
+
+/** The longest text a page has read in one `speak`. */
+export const MAX_SPOKEN = 2000;
+
+/** A `speak` call's words, or why they cannot be read. */
+export function spokenWords(
+  args: Record<string, unknown>,
+): { text: string; language?: string; rate?: number } | string {
+  const { text, language, rate } = args;
+  if (typeof text !== 'string' || !text.trim()) return 'Give the text to read';
+  if (text.length > MAX_SPOKEN) return `Read at most ${MAX_SPOKEN} characters at a time`;
+  if (
+    language !== undefined &&
+    (typeof language !== 'string' || !/^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,3}$/.test(language))
+  ) {
+    return 'The language is a BCP 47 tag, such as "en" or "pt-BR"';
+  }
+  if (rate !== undefined && (typeof rate !== 'number' || !(rate >= 0.5 && rate <= 2))) {
+    return 'The rate is a number from 0.5 to 2';
+  }
+  return {
+    text,
+    ...(language === undefined ? {} : { language }),
+    ...(rate === undefined ? {} : { rate }),
+  };
+}
+
 /** Whether `name` reads through the user's connectors, which the user allows per artifact. */
 export const isConnectorTool = (name: string) => CONNECTOR_TOOLS.some((tool) => tool.name === name);
 
@@ -166,7 +226,7 @@ export function toolCall(
   params: Record<string, unknown>,
 ): { name: string; arguments: Record<string, unknown> } | string {
   const { name } = params;
-  if (typeof name !== 'string' || !Object.hasOwn(OPERATIONS, name)) {
+  if (typeof name !== 'string' || !(Object.hasOwn(OPERATIONS, name) || isSpeechTool(name))) {
     return `Unknown tool: ${typeof name === 'string' ? name.slice(0, 64) : String(name)}`;
   }
   if (params.arguments !== undefined && !ownKeys(params.arguments)) {
@@ -174,6 +234,11 @@ export function toolCall(
   }
   return { name, arguments: (params.arguments as Record<string, unknown> | undefined) ?? {} };
 }
+
+export const toolResult = (structured: Record<string, unknown>): ToolResult => ({
+  content: [{ type: 'text', text: JSON.stringify(structured) }],
+  structuredContent: structured,
+});
 
 export const toolError = (message: string): ToolResult => ({
   content: [{ type: 'text', text: message }],

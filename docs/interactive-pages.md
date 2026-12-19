@@ -236,6 +236,23 @@ runs only those two tools, refuses agents and any thread whose agent may not
 use them (a shared or restricted thread, the memory agent), holds each
 artifact to 30 reads a minute with a 60 second wait, and stores nothing.
 
+### Reading aloud
+
+An artifact's page reads text aloud with the computer's own voices
+(`speechSynthesis`, `apps/desktop/src/speech.ts`): `speak` takes plain text
+of at most 2,000 characters, an optional BCP 47 `language` and a `rate` from
+0.5 to 2, and answers `{ result: "completed" }` once it is said or
+`{ result: "stopped" }`; `stop_speaking` stops it. The window answers both
+itself, so nothing reaches the host or leaves the computer, and they need no
+consent, only the user's presence: a page speaks only while it has the
+keyboard. One reading plays at a time across the app, and a new one replaces
+the last. Where the computer has no voice (a WebKitGTK built without speech
+synthesis), `tools/list` leaves both out.
+
+The artifact pane's **Read aloud** button reads the whole artifact, or the
+text selected in its page, with the same voices; it shows **Stop reading**
+while the artifact or its page speaks, and leaving the artifact stops it.
+
 ## Templates
 
 An artifact's page can be a deck, a sheet, a whiteboard or a long document

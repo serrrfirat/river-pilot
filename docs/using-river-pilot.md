@@ -350,6 +350,12 @@ in a folder, a Folder column and a folder filter appear beside **Archived**. A f
 while it holds an artifact. Pins and folders are kept by the host that owns the artifact,
 so a new version keeps them and every window that lists it shows them.
 
+## Reading an artifact aloud
+
+**Read aloud** in an artifact's toolbar reads it to you with your computer's own voices, or
+only the text you selected in it. Press it again, or open something else, to stop. A page
+an agent made can read aloud too, such as flashcards that say each word, while you use it.
+
 ## Slides, sheets and whiteboards
 
 Ask an agent for a deck, a sheet you can edit, a whiteboard or a long write-up and it makes

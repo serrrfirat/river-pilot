@@ -51,10 +51,12 @@ import {
   briefHtmlSource,
   briefMarkdownFallback,
   isHtmlBrief,
+  readableLines,
   RICH_HTML_BRIEFS_CAPABILITY,
   supportsRichHtmlPreview,
 } from './briefHtml';
 import { downloadBrief } from './briefDownload';
+import { ReadAloudButton } from './ReadAloud';
 import { RichHtmlBrief } from './RichHtmlBrief';
 import { ShareTrigger } from './SharePopover';
 import { useVersion } from './artifactVersions';
@@ -892,6 +894,16 @@ function PlanSession({
                 id={latest.id}
                 open={commentsOpen}
                 onToggle={() => (commentsOpen ? closeComments() : setCommentsOpen(true))}
+              />
+            )}
+            {latest && viewing === undefined && (
+              <ReadAloudButton
+                owner={latest.id}
+                lines={() => {
+                  const html = savedHtmlBrief ?? markdownToRichHtml(latest.text ?? '');
+                  return html ? readableLines(html) : [];
+                }}
+                selection={canRenderInlineHtml && !showEditor ? pageSelection : undefined}
               />
             )}
             {viewing === undefined && <DocumentViewToggle mode={mode} onChange={setMode} />}

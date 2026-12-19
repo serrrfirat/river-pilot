@@ -81,10 +81,15 @@ import {
   callPageTool,
   CONNECTOR_TOOLS,
   isConnectorTool,
+  isSpeechTool,
   MAX_PAGE_CALLS,
+  SPEECH_TOOLS,
+  spokenWords,
   toolCall,
   toolError,
+  toolResult,
 } from './pageTools';
+import { canSpeak, speak, stopSpeaking } from './speech';
 import {
   askPageModel,
   MAX_ASKING,
@@ -1691,6 +1696,55 @@ export function HtmlPreview({
   };
 
   /**
+   * Reads a page's text aloud with the computer's voice (`speak`) or stops
+   * it (`stop_speaking`), for artifact `artifact`, whose reading its read
+   * aloud button shows. A page speaks only while it has the keyboard, so it
+   * cannot start talking unseen; the answer waits until the words are said.
+   */
+  const answerSpeech = (
+    session: string,
+    id: RpcId,
+    artifact: string,
+    name: string,
+    args: Record<string, unknown>,
+    targetFrame: HTMLIFrameElement,
+  ) => {
+    if (name === 'stop_speaking') {
+      answerRpc(session, rpcResult(id, toolResult({ stopped: stopSpeaking(artifact) })));
+      return;
+    }
+    const words = spokenWords(args);
+    const refusal =
+      typeof words === 'string'
+        ? words
+        : !canSpeak()
+          ? 'This computer has no voice to read with'
+          : document.activeElement !== targetFrame
+            ? 'A page speaks only while you use it'
+            : undefined;
+    if (refusal || typeof words === 'string') {
+      answerRpc(session, rpcResult(id, toolError(refusal ?? 'Give the text to read')));
+      return;
+    }
+    speak(artifact, [words.text], { language: words.language, rate: words.rate }).then(
+      (end) => answerRpc(session, rpcResult(id, toolResult({ result: end }))),
+      (error: unknown) =>
+        answerRpc(
+          session,
+          rpcResult(id, toolError(error instanceof Error ? error.message : String(error))),
+        ),
+    );
+  };
+  // A page that goes away stops reading.
+  const speakingArtifact = pageToolsFor?.artifact;
+  useEffect(
+    () => () => {
+      if (speakingArtifact) stopSpeaking(speakingArtifact);
+    },
+    [speakingArtifact],
+  );
+
+  /**
    * Sends request `id` of the page in `session` once the user allows the
    * artifact `kind`: at once when they did, refused when they blocked it,
    * and otherwise held, with a stripe asking them.
@@ -2834,7 +2888,11 @@ export function HtmlPreview({
         case 'tools/list':
           answerRpc(
             session,
-            rpcResult(id, { tools: pageToolsFor ? [...ARTIFACT_TOOLS, ...CONNECTOR_TOOLS] : [] }),
+            rpcResult(id, {
+              tools: pageToolsFor
+                ? [...ARTIFACT_TOOLS, ...CONNECTOR_TOOLS, ...(canSpeak() ? SPEECH_TOOLS : [])]
+                : [],
+            }),
           );
           return;
         case 'tools/call': {
@@ -2845,6 +2903,10 @@ export function HtmlPreview({
             return;
           }
           const { thread: owner, artifact } = pageToolsFor;
+          if (isSpeechTool(call.name)) {
+            answerSpeech(session, id, artifact, call.name, call.arguments, targetFrame);
+            return;
+          }
           // Reading the user's connectors waits for their Always; the artifact's own data does not.
           const connector = isConnectorTool(call.name);
           const send = () => {
