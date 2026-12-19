@@ -28,7 +28,13 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
-import { artifactReads, artifactVersionReads, labArtifacts } from './fixtures/artifacts';
+import { connectorsBackend } from './fixtures/connectors';
+import {
+  artifactCommentReads,
+  artifactReads,
+  artifactVersionReads,
+  labArtifacts,
+} from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -744,11 +750,12 @@ function artifactsScene(): Scene {
   const artifacts = labArtifacts(owners);
   const reads = artifactReads(artifacts);
   const versions = artifactVersionReads(artifacts);
+  const comments = artifactCommentReads(artifacts);
   const startupSnapshot = base.commands.snapshot as StartupSnapshot;
   return {
     ...base,
     about:
-      'The busy week with three pages agents made, open in the Artifacts library beside the chat.',
+      'The busy week with pages and notes agents made, open in the Artifacts library beside the chat, some with comments.',
     runs: 'open_briefs',
     // The daemon saves HTML artifacts, so an earlier page can be restored.
     backend: {
@@ -767,11 +774,15 @@ function artifactsScene(): Scene {
         ...startupSnapshot,
         config: { ...startupSnapshot.config, briefs: { richHtml: true } },
       },
+      // Comments sent to an agent go out as a message.
+      compose_send: null,
     },
     threads: {
       ...base.threads,
       '': { ...base.threads[''], ...reads },
-      ...Object.fromEntries(owners.map((id) => [id, { ...base.threads[id], ...versions }])),
+      ...Object.fromEntries(
+        owners.map((id) => [id, { ...base.threads[id], ...versions, ...comments }]),
+      ),
     },
   };
 }
@@ -818,6 +829,26 @@ export const scenes = {
     about: 'About this build, updates and licenses.',
     settingsPage: 'about',
   },
+  connectors: scene(
+    'Settings → Connectors: Linear and GitHub connected, Notion waiting for a sign-in, and the rest to add. Connectors is the fifth page.',
+    {
+      rows,
+      snapshot,
+      selected: finishedFix,
+      settingsPage: 'connectors',
+      backend: { ...recorded.backend, ...connectorsBackend('working') },
+    },
+  ),
+  'connectors-empty': scene(
+    'Settings → Connectors before any is added: what they are for, and every one to add.',
+    {
+      rows,
+      snapshot,
+      selected: finishedFix,
+      settingsPage: 'connectors',
+      backend: { ...recorded.backend, ...connectorsBackend('empty') },
+    },
+  ),
   phones: phonesScene(
     'Settings → Phones on a computer the update moved to Iroh: the once-only notice, public relays, and two phones, one direct and one relayed.',
     { state: 'open', expiresAt: Date.now() + 10 * 60_000, remaining: 600 },

@@ -1,0 +1,300 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { DaemonCapabilities, FileHost, FileThread } from '../src/hooks';
+import { HtmlPreview } from '../src/HtmlPreview';
+import { clearPageGrants, decidePage, GESTURE_REPORT_WAIT_MS } from '../src/pageBridge';
+import { deliverPagePreview } from '../src/pagePreview';
+import {
+  initializeResult,
+  isRpcNonce,
+  linkFromRpc,
+  MCP_APPS_PROTOCOL,
+  messageFromRpc,
+  parsePageRpc,
+  rpcNonce,
+} from '../src/pageRpc';
+import type { PageReply } from '../src/types';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn(async () => undefined) }));
+const { submit } = vi.hoisted(() => ({ submit: vi.fn(async () => undefined) }));
+vi.mock('../src/outbox', async (original) => ({
+  ...(await original<typeof import('../src/outbox')>()),
+  submit,
+}));
+vi.mock('../src/report', async (original) => ({
+  ...(await original<typeof import('../src/report')>()),
+  report: vi.fn(async () => undefined),
+}));
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Submission = { id: string; threadId: string; prompt: string; page?: PageReply };
+
+let opened = 0;
+let container: HTMLDivElement;
+let toolbar: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  opened = 0;
+  vi.mocked(invoke).mockImplementation(async (command) => {
+    if (command === 'page_preview_open') {
+      const session = `rpc-sess-${++opened}`;
+      return {
+        session,
+        url: `river-pilot-page://${session}/__riverPilot_index__.html`,
+        sha256: 'a'.repeat(64),
+      };
+    }
+    return undefined;
+  });
+  submit.mockReset();
+  submit.mockResolvedValue(undefined);
+  localStorage.clear();
+  clearPageGrants();
+  vi.mocked(openUrl).mockClear();
+  container = document.createElement('div');
+  toolbar = document.createElement('div');
+  document.body.append(toolbar, container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
+
+async function mount({ pageReplies = true }: { pageReplies?: boolean } = {}) {
+  await act(async () => {
+    root.render(
+      <DaemonCapabilities value={['page_reply']}>
+        <FileHost value={null}>
+          <FileThread value="thread-1">
+            <HtmlPreview
+              html="<button>Go</button>"
+              name="app.html"
+              path="pages/app.html"
+              dir="/ws"
+              host={null}
+              quoteTarget={{ threadId: 'thread-1', locked: false }}
+              pageReplies={pageReplies}
+              toolbar={toolbar}
+            />
+          </FileThread>
+        </FileHost>
+      </DaemonCapabilities>,
+    );
+  });
+  const frame = container.querySelector('iframe')!;
+  const session = /^river-pilot-page:\/\/([^/]+)\//.exec(frame.getAttribute('src')!)![1];
+  const heard = vi.spyOn(frame.contentWindow!, 'postMessage');
+  return { frame, session, heard };
+}
+
+const gesture = (session: string, at = Date.now()) =>
+  act(() => {
+    deliverPagePreview({ kind: 'interact', session, at });
+  });
+
+const post = (frame: HTMLIFrameElement, data: unknown) =>
+  act(async () => {
+    window.dispatchEvent(
+      new MessageEvent('message', { source: frame.contentWindow, origin: 'null', data }),
+    );
+  });
+
+/** A JSON-RPC request from the page. */
+const request = (frame: HTMLIFrameElement, id: number, method: string, params?: object) =>
+  post(frame, { jsonrpc: '2.0', id, method, ...(params ? { params } : {}) });
+
+type Heard = { mock: { calls: unknown[][] } };
+/** What the page heard, as posted. */
+const said = (heard: Heard) => heard.mock.calls.map(([data]) => data as Record<string, unknown>);
+/** The page's answer to request `id`. */
+const answer = (heard: Heard, id: number) =>
+  said(heard).find((data) => data.jsonrpc === '2.0' && data.id === id);
+
+const settle = () => act(async () => {});
+const sent = () => (submit.mock.calls as unknown as [Submission][]).map(([entry]) => entry);
+const allow = () =>
+  act(() => decidePage({ threadId: 'thread-1', host: null, path: '/ws/pages/app.html' }, 'always'));
+const text = (value: string) => ({ role: 'user', content: [{ type: 'text', text: value }] });
+
+it('answers the MCP Apps handshake and ping, with replies off too, and nothing else it does not offer', async () => {
+  const { frame, heard } = await mount({ pageReplies: false });
+  await request(frame, 1, 'ui/initialize', {
+    appInfo: { name: 'Poll', version: '1.0.0' },
+    appCapabilities: {},
+    protocolVersion: MCP_APPS_PROTOCOL,
+  });
+  const result = answer(heard, 1)!.result as ReturnType<typeof initializeResult>;
+  expect(result.protocolVersion).toBe(MCP_APPS_PROTOCOL);
+  expect(result.hostInfo.name).toBe('River Pilot');
+  // With replies off, the page is told it cannot message the thread or open links.
+  expect(result.hostCapabilities).toEqual({ logging: {} });
+  expect(result.hostContext).toMatchObject({
+    theme: 'light',
+    displayMode: 'inline',
+    platform: 'desktop',
+  });
+
+  await post(frame, { jsonrpc: '2.0', method: 'ui/notifications/initialized' });
+  await post(frame, {
+    jsonrpc: '2.0',
+    method: 'notifications/message',
+    params: { level: 'info', data: 'ready' },
+  });
+  await request(frame, 2, 'ping');
+  expect(answer(heard, 2)).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
+  await request(frame, 3, 'ui/request-display-mode', { mode: 'fullscreen' });
+  expect(answer(heard, 3)?.result).toEqual({ mode: 'inline' });
+  await request(frame, 4, 'tools/call', { name: 'search', arguments: {} });
+  expect(answer(heard, 4)?.error).toMatchObject({ code: -32601 });
+  await request(frame, 5, 'ui/message', text('Hi'));
+  expect(answer(heard, 5)?.error).toMatchObject({ code: -32000 });
+  // Malformed: answered when it has an id, ignored otherwise.
+  await post(frame, { jsonrpc: '2.0', id: 6, method: 'ui/message', params: 'nope' });
+  expect(answer(heard, 6)?.error).toMatchObject({ code: -32600 });
+  // Notifications and a page's responses need no answer.
+  expect(said(heard)).toHaveLength(6);
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('offers messages and links once replies are on', async () => {
+  const { frame, heard } = await mount();
+  await request(frame, 1, 'ui/initialize', {
+    appInfo: { name: 'Poll', version: '1.0.0' },
+    appCapabilities: {},
+    protocolVersion: MCP_APPS_PROTOCOL,
+  });
+  expect((answer(heard, 1)!.result as { hostCapabilities: object }).hostCapabilities).toEqual({
+    logging: {},
+    message: { text: {} },
+    openLinks: {},
+  });
+});
+
+it('sends ui/message to the thread through the reply gates, and answers it in JSON-RPC', async () => {
+  const { frame, session, heard } = await mount();
+  frame.focus();
+  await gesture(session);
+  await request(frame, 7, 'ui/message', text('Use SQLite'));
+  // The first message waits for the user's answer, as any page reply does.
+  expect(container.querySelector('.html-preview-permission')).not.toBeNull();
+  expect(answer(heard, 7)).toBeUndefined();
+  await act(async () =>
+    [...container.querySelectorAll('button')]
+      .find((each) => each.textContent === 'Always')!
+      .click(),
+  );
+  await settle();
+  expect(sent().map((entry) => [entry.threadId, entry.prompt])).toEqual([
+    ['thread-1', 'From app.html: Use SQLite'],
+  ]);
+  expect(answer(heard, 7)).toEqual({ jsonrpc: '2.0', id: 7, result: {} });
+  // Only JSON-RPC goes back, and nothing about the request is kept.
+  expect(said(heard).some((data) => data.type === 'river-pilot.ack')).toBe(false);
+  expect(JSON.stringify({ ...localStorage })).not.toContain('rpc-');
+
+  // One message per gesture still: without a click of its own, the next is refused.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+  await request(frame, 8, 'ui/message', text('No click'));
+  await act(async () => vi.advanceTimersByTime(GESTURE_REPORT_WAIT_MS + 60));
+  expect(answer(heard, 8)?.error).toMatchObject({ code: -32000 });
+  expect(submit).toHaveBeenCalledTimes(1);
+});
+
+it('refuses a message the user declined, without the keyboard, or that is not text', async () => {
+  const { frame, session, heard } = await mount();
+  await request(frame, 1, 'ui/message', text('Unfocused'));
+  expect(answer(heard, 1)?.error).toMatchObject({ code: -32000 });
+
+  frame.focus();
+  await gesture(session);
+  await request(frame, 2, 'ui/message', {
+    role: 'user',
+    content: [{ type: 'image', data: 'AAAA', mimeType: 'image/png' }],
+  });
+  expect(answer(heard, 2)?.error).toMatchObject({ code: -32602 });
+
+  await gesture(session);
+  await request(frame, 3, 'ui/message', text('Nagging'));
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((each) => each.textContent === 'Never')!.click(),
+  );
+  expect(answer(heard, 3)?.error).toMatchObject({
+    code: -32000,
+    message: 'The user declined this page’s messages',
+  });
+  expect(submit).not.toHaveBeenCalled();
+});
+
+it('opens ui/open-link on a gesture and says whether it opened', async () => {
+  const { frame, session, heard } = await mount();
+  await allow();
+  frame.focus();
+  await gesture(session);
+  await request(frame, 1, 'ui/open-link', { url: 'https://example.com/report' });
+  expect(vi.mocked(openUrl).mock.calls).toEqual([['https://example.com/report']]);
+  expect(answer(heard, 1)).toEqual({ jsonrpc: '2.0', id: 1, result: {} });
+
+  await gesture(session);
+  await request(frame, 2, 'ui/open-link', { url: 'javascript:alert(1)' });
+  expect(answer(heard, 2)?.error).toMatchObject({ code: -32000 });
+  await request(frame, 3, 'ui/open-link', {});
+  expect(answer(heard, 3)?.error).toMatchObject({ code: -32602 });
+  expect(openUrl).toHaveBeenCalledTimes(1);
+});
+
+it('reads requests and notifications, and turns messages and links into page replies', () => {
+  expect(parsePageRpc({ jsonrpc: '2.0', id: 'a', method: 'ping' })).toEqual({
+    kind: 'request',
+    id: 'a',
+    method: 'ping',
+    params: {},
+  });
+  expect(parsePageRpc({ jsonrpc: '2.0', method: 'ui/notifications/initialized' })).toMatchObject({
+    kind: 'notification',
+  });
+  // Responses, other dialects, and odd ids are not requests.
+  expect(parsePageRpc({ jsonrpc: '2.0', id: 1, result: {} })).toBeNull();
+  expect(parsePageRpc({ type: 'river-pilot.reply', text: 'x' })).toBeNull();
+  expect(parsePageRpc({ jsonrpc: '2.0', id: 1.5, method: 'ping' })).toBeNull();
+  expect(parsePageRpc({ jsonrpc: '2.0', id: 1, method: 'ping', params: [] })).toBeNull();
+
+  const nonce = rpcNonce();
+  expect(isRpcNonce(nonce)).toBe(true);
+  expect(nonce.length).toBeLessThanOrEqual(64);
+  // The first MCP Apps version sent one block, later ones a list.
+  expect(messageFromRpc({ role: 'user', content: { type: 'text', text: 'One' } }, nonce)).toEqual({
+    type: 'river-pilot.reply',
+    text: 'One',
+    nonce,
+  });
+  expect(
+    messageFromRpc(
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Two' },
+          { type: 'text', text: 'blocks' },
+        ],
+      },
+      nonce,
+    ),
+  ).toMatchObject({ text: 'Two\n\nblocks' });
+  expect(typeof messageFromRpc({ role: 'assistant', content: [] }, nonce)).toBe('string');
+  expect(typeof messageFromRpc(text('x'.repeat(2_001)), nonce)).toBe('string');
+  expect(linkFromRpc({ url: ' https://example.com ' }, nonce)).toEqual({
+    type: 'river-pilot.open',
+    url: 'https://example.com',
+    nonce,
+  });
+});

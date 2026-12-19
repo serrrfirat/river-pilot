@@ -58,6 +58,9 @@ import { downloadBrief } from './briefDownload';
 import { RichHtmlBrief } from './RichHtmlBrief';
 import { ShareTrigger } from './SharePopover';
 import { useVersion } from './artifactVersions';
+import { findAnchor, selectionAnchor, useComments, type ArtifactComment } from './artifactComments';
+import { CommentsPanel, CommentsTrigger, type CommentDraft } from './ArtifactComments';
+import { getFrameFind, visibleFrameIn } from './frameFind';
 import {
   VersionBanner,
   VersionChanges,
@@ -224,6 +227,16 @@ function PlanSession({
   const versionPage = briefHtmlSource(version);
   const versionScroller = useRef<HTMLDivElement>(null);
   const versionsButton = useRef<HTMLButtonElement>(null);
+  const session = useRef<HTMLDivElement>(null);
+  // Comments: the panel beside the document, a comment being written, and the one shown.
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [commentDraft, setCommentDraft] = useState<CommentDraft>();
+  const [pageSelection, setPageSelection] = useState('');
+  const [activeComment, setActiveComment] = useState<string>();
+  const commentsButton = useRef<HTMLButtonElement>(null);
+  const commentEntry = useComments(thread.id, latest?.id);
+  const commentRanges = useRef(new Map<string, Range>());
+  const stopPageFind = useRef<(() => void) | undefined>(undefined);
   const viewVersion = (revision: number | undefined) => {
     if (revision === undefined || !latest) {
       setViewed(undefined);
@@ -715,6 +728,94 @@ function PlanSession({
       setBusy(false);
     }
   };
+  const openAnchored = useMemo(
+    () =>
+      'comments' in commentEntry
+        ? (commentEntry.comments ?? []).filter(
+            (comment) => !comment.replyTo && !comment.resolved && comment.anchor,
+          )
+        : [],
+    [commentEntry],
+  );
+  const commentsShown = viewing === undefined && !showEditor && !canRenderInlineHtml;
+  // Passages with open comments are marked in a rendered Markdown document.
+  useEffect(() => {
+    commentRanges.current = new Map();
+    const root = preview.current?.querySelector<HTMLElement>('.markdown');
+    if (!commentsShown || !root || typeof Highlight === 'undefined' || !CSS.highlights) return;
+    const marks = (name: string) => {
+      let highlight = CSS.highlights.get(name);
+      if (!highlight) {
+        highlight = new Highlight();
+        CSS.highlights.set(name, highlight);
+      }
+      return highlight;
+    };
+    const all = marks('artifact-comment');
+    const current = marks('artifact-comment-active');
+    const added: [Highlight, Range][] = [];
+    for (const comment of openAnchored) {
+      const range = findAnchor(root, comment.anchor!);
+      if (!range) continue;
+      commentRanges.current.set(comment.id, range);
+      const into = comment.id === activeComment ? current : all;
+      into.add(range);
+      added.push([into, range]);
+    }
+    return () => {
+      for (const [highlight, range] of added) highlight.delete(range);
+    };
+  }, [openAnchored, activeComment, commentsShown, renderedText]);
+  const commentOnSelection = () => {
+    const root = preview.current?.querySelector<HTMLElement>('.markdown');
+    const anchor = root ? selectionAnchor(root) : undefined;
+    if (!anchor) return;
+    setCommentDraft({ anchor });
+    setCommentsOpen(true);
+  };
+  const clearPageFind = () => {
+    stopPageFind.current?.();
+    stopPageFind.current = undefined;
+    const frame = session.current && visibleFrameIn(session.current);
+    if (frame) getFrameFind(frame)?.clear();
+  };
+  /** Shows the passage `comment` is on; false when it is no longer there, undefined when unknown. */
+  const locateComment = (comment: ArtifactComment): boolean | undefined => {
+    setActiveComment(comment.id);
+    if (!comment.anchor) return true;
+    const scroller = preview.current;
+    const root = scroller?.querySelector<HTMLElement>('.markdown');
+    if (scroller && root) {
+      const range = findAnchor(root, comment.anchor);
+      if (!range) return false;
+      const box = scroller.getBoundingClientRect();
+      const at = range.getBoundingClientRect();
+      scroller.scrollTo({
+        top: scroller.scrollTop + at.top - box.top - box.height / 3,
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      });
+      return true;
+    }
+    // A page shows it as its find would: the page is another document, reached through its bridge.
+    const frame = session.current && visibleFrameIn(session.current);
+    const find = frame ? getFrameFind(frame) : undefined;
+    if (!find) return undefined;
+    stopPageFind.current?.();
+    stopPageFind.current = find.search(
+      comment.anchor.exact,
+      { regex: false, matchCase: true },
+      /(?:)/,
+      { cover: 0 },
+      () => {},
+    );
+    return undefined;
+  };
+  const closeComments = () => {
+    setCommentsOpen(false);
+    setActiveComment(undefined);
+    clearPageFind();
+    commentsButton.current?.focus({ preventScroll: true });
+  };
   const tasks = editing ? draft.todos : (latest?.todos ?? []);
   const summary = editing ? draft.overview : latest?.summary;
   const overview = summary && <p className="plan-overview">{summary}</p>;
@@ -727,6 +828,7 @@ function PlanSession({
   );
   return (
     <div
+      ref={session}
       className="plan-session"
       onKeyDown={(event) => {
         // Escape from inside the pane, not from a menu portalled out of it, leaves an earlier version.
@@ -781,6 +883,15 @@ function PlanSession({
                 revision={latest.revision}
                 viewing={viewing}
                 onView={viewVersion}
+              />
+            )}
+            {latest && viewing === undefined && (
+              <CommentsTrigger
+                buttonRef={commentsButton}
+                threadId={thread.id}
+                id={latest.id}
+                open={commentsOpen}
+                onToggle={() => (commentsOpen ? closeComments() : setCommentsOpen(true))}
               />
             )}
             {viewing === undefined && <DocumentViewToggle mode={mode} onChange={setMode} />}
@@ -936,6 +1047,7 @@ function PlanSession({
               pageReplies={pageReplies}
               needsHuman={needsHuman}
               toolbar={documentActions}
+              onSelection={setPageSelection}
             />
           )}
         </div>
@@ -953,6 +1065,20 @@ function PlanSession({
             onScroll={(event) =>
               localStorage.setItem(`${storageKey}-scroll`, String(event.currentTarget.scrollTop))
             }
+            onClick={(event) => {
+              // A click on a commented passage opens its comment.
+              if (!commentRanges.current.size || !document.getSelection()?.isCollapsed) return;
+              const { clientX: x, clientY: y } = event;
+              for (const [id, range] of commentRanges.current) {
+                const hit = [...range.getClientRects()].some(
+                  (box) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom,
+                );
+                if (!hit) continue;
+                setActiveComment(id);
+                setCommentsOpen(true);
+                return;
+              }
+            }}
           >
             {overview}
             <div className="markdown">
@@ -974,7 +1100,11 @@ function PlanSession({
       )}
       {viewing === undefined && !showEditor && !canRenderInlineHtml && (
         <>
-          <DocumentQuote scroller={preview} target={quoteTarget} />
+          <DocumentQuote
+            scroller={preview}
+            target={quoteTarget}
+            comment={latest ? commentOnSelection : undefined}
+          />
           <ContentContextMenu
             ref={contentMenu}
             scroller={preview}
@@ -1015,6 +1145,19 @@ function PlanSession({
             label="Document actions"
           />
         </>
+      )}
+      {commentsOpen && latest && viewing === undefined && (
+        <CommentsPanel
+          threadId={thread.id}
+          document={{ id: latest.id, title: latest.title, revision: latest.revision }}
+          draft={commentDraft}
+          onDraft={setCommentDraft}
+          pageSelection={canRenderInlineHtml && !showEditor ? pageSelection : undefined}
+          active={activeComment}
+          sendBlocked={thread.deleted ? 'This thread was deleted' : undefined}
+          onLocate={locateComment}
+          onClose={closeComments}
+        />
       )}
     </div>
   );

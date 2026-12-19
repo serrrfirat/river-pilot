@@ -420,6 +420,27 @@ pub const DEFINITIONS: &[Definition] = &[
         schema: schema::<crate::briefs::ReadBrief>,
     },
     Definition {
+        name: "read_comments",
+        operation: "artifact_comments",
+        description: "Read the comments on a plan or artifact (brief) this host keeps, oldest first: each comment's text, author (user or agent), the passage it quotes (anchor.exact, with a little text before and after it), the revision it was made on, whether it is resolved, and the replies, which name the comment they answer in replyTo.",
+        class: Class::Read,
+        schema: schema::<crate::artifact_comments::ReadComments>,
+    },
+    Definition {
+        name: "add_comment",
+        operation: "comment_artifact",
+        description: "Comment on a plan or artifact (brief) this host keeps, as a reviewer would: on a passage (quote, copied exactly from its visible text) or on the whole document, or reply to a comment (reply_to) to say what you changed for it or to answer it. The user sees comments beside the document. Comment on another thread's document to review it, after recall when memory holds the user's taste; on your own, reply to the user's comments after making the change with update_brief or update_plan. When you need the user's decision on a document, ask with ask_question naming it instead: comments wait to be read, questions go to Needs you.",
+        class: Class::Record,
+        schema: schema::<crate::artifact_comments::AddComment>,
+    },
+    Definition {
+        name: "resolve_comment",
+        operation: "resolve_artifact_comment",
+        description: "Mark a comment on a plan or artifact this thread owns resolved once you have handled it, or pass resolved false to reopen it.",
+        class: Class::Record,
+        schema: schema::<crate::artifact_comments::ResolveComment>,
+    },
+    Definition {
         name: "record_milestone",
         operation: "milestone",
         description: "Record one changelog-sized planned, completed, or abandoned result with evidence references (PR URLs, commits, documents, or files). Group related implementation and validation under one deliverable. When available, include measured baseline and final values with units in the title, plus speedups or percentage changes where useful; cite measurement evidence and label estimates. Do not invent numbers. Do not record routine steps or context recovery. Reuse the existing ID/revision to correct or reopen a result. Completed does not imply merged or deployed.",

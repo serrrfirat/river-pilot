@@ -283,6 +283,9 @@ async fn run_daemon_inner(
     shutdown_core: Option<&mut Option<Core>>,
 ) -> Result<Stopped> {
     let started = Instant::now();
+    // Connectors (MCP servers such as Linear or Notion) plug in beside the
+    // engine, before anything opens the store (`modules::register`).
+    river_pilot_connectors::install()?;
     fs_err::create_dir_all(&dirs.root)?;
     fs_err::create_dir_all(&dirs.state)?;
     // The executable as this daemon started, which its status reports: a

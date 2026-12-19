@@ -56,6 +56,7 @@ import { FullScreenSetting } from './FullScreenSetting';
 import { setOpenDevServers, useOpenDevServers } from './devServer';
 import { setReportOverComposer, useReportOverComposer } from './reportPlacement';
 import { WebSearchSettings } from './WebSearchSettings';
+import { ConnectorsSettings } from './ConnectorsSettings';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ChoiceTiles, PaneStartSwatch, TableSwatch, ThreadListSwatch } from './ChoiceTiles';
 import { panePerThread, paneStart, type PanePlacement } from './workspacePane';
@@ -148,6 +149,7 @@ const PAGES = [
   ['appearance', 'Appearance'],
   ['agent', 'Agent'],
   ['endpoints', 'Providers'],
+  ['connectors', 'Connectors'],
   ['hosts', 'Hosts'],
   ['phones', 'Phones'],
   ['sharing', 'Sharing'],
@@ -1213,6 +1215,11 @@ export function Settings({
                   saving={saving}
                   fail={fail}
                 />
+              </SettingsPage>
+            )}
+            {shown('connectors') && (
+              <SettingsPage {...page('connectors')} reveal={reveal}>
+                <ConnectorsSettings fail={fail} />
               </SettingsPage>
             )}
             {shown('hosts') && (

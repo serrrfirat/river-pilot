@@ -2032,7 +2032,7 @@ impl Store {
         Ok(milestone)
     }
 
-    fn owned(&self, table: &str, owner: &str, input: &Value) -> Result<Option<Value>> {
+    pub(crate) fn owned(&self, table: &str, owner: &str, input: &Value) -> Result<Option<Value>> {
         let Some(id) = input["id"].as_str().filter(|v| !v.is_empty()) else {
             return Ok(None);
         };
@@ -3399,6 +3399,22 @@ impl Store {
                 )?;
             }
         }
+        // An archive from before comments has none.
+        for value in archive["artifactComments"].as_array().into_iter().flatten() {
+            let id = required(value, "artifactId")?;
+            if !details["artifacts"]
+                .as_array()
+                .context("Archive owned records missing")?
+                .iter()
+                .any(|record| record["id"] == id)
+            {
+                bail!("Archive comment on {id} has no owned artifacts record");
+            }
+            tx.execute(
+                "INSERT INTO artifact_comments VALUES(?1,?2,?3)",
+                params![id, required(value, "id")?, value.to_string()],
+            )?;
+        }
         for entry in details["journal"]
             .as_array()
             .context("Archive journal missing")?
@@ -3789,6 +3805,7 @@ impl Store {
             "dismissedNeeds":self.archived_need_dismissals(id)?,
             "activity":rows(&self.conn,"SELECT json_object('at',at,'body',json(body)) FROM events WHERE thread_id=?1 AND json_extract(body,'$.kind') IN ('edit','command') ORDER BY seq",[id])?,
             "artifactRevisions":rows(&self.conn,"SELECT body FROM artifact_revisions WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1) ORDER BY id,revision",[id])?,
+            "artifactComments":rows(&self.conn,"SELECT body FROM artifact_comments WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1) ORDER BY rowid",[id])?,
             "milestoneRevisions":rows(&self.conn,"SELECT body FROM milestone_revisions WHERE id IN (SELECT id FROM milestones WHERE thread_id=?1) ORDER BY id,revision",[id])?}),
         )
     }
@@ -4948,6 +4965,7 @@ pub(crate) fn delete_thread_rows(conn: &rusqlite::Connection, id: &str) -> Resul
             )?;
             for sql in [
                 "DELETE FROM artifact_revisions WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
+                "DELETE FROM artifact_comments WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
                 "DELETE FROM milestone_revisions WHERE id IN (SELECT id FROM milestones WHERE thread_id=?1)",
                 "DELETE FROM artifacts WHERE thread_id=?1",
                 "DELETE FROM milestones WHERE thread_id=?1",

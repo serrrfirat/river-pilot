@@ -198,6 +198,24 @@ pub trait ExtensionModule: Send + Sync + 'static {
         None
     }
 
+    /// Backend methods (`Request::Backend`) this module answers, such as its
+    /// own Settings page's reads and writes. Only this computer's user may
+    /// call them, they travel on the data lane, and a replay never runs one
+    /// twice. A name may not be one the core or another module answers.
+    fn backend_methods(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Answers one of [`Self::backend_methods`].
+    fn backend<'a>(
+        &'a self,
+        _core: &'a Core,
+        method: &'a str,
+        _params: Value,
+    ) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async move { bail!("Unknown backend operation: {method}") })
+    }
+
     /// Config folders of other distributions, named as under the platform
     /// config directory, whose `skills` and `AGENTS.md` this build reads after
     /// its own ([`crate::user_context`]).
@@ -439,6 +457,29 @@ pub fn register(module: Arc<dyn ExtensionModule>) -> Result<()> {
         named_tools.push((name, plugin));
     }
 
+    // 6. Validate backend method names against the core's and other modules'.
+    let methods = module.backend_methods();
+    for (index, method) in methods.iter().enumerate() {
+        if methods[..index].contains(method) {
+            bail!("extension module {id:?} defines duplicate backend method {method:?}");
+        }
+        if crate::session::BACKEND_REPLAY
+            .iter()
+            .any(|(name, _)| name == method)
+        {
+            bail!(
+                "extension module {id:?} backend method {method:?} conflicts with a built-in one"
+            );
+        }
+        if guard
+            .modules
+            .iter()
+            .any(|existing| existing.backend_methods().contains(method))
+        {
+            bail!("extension module {id:?} backend method {method:?} is already registered");
+        }
+    }
+
     // All checks succeeded: commit atomically.
     river_pilot_harness::skills::register_batch(&builtin_skills, &optional_skills)?;
     if let Some(f) = flavor {
@@ -498,6 +539,16 @@ pub(crate) fn has_workflow_tool(name: &str) -> bool {
         .tools
         .iter()
         .any(|(registered, plugin)| registered == name && plugin.allow_workflow())
+}
+
+/// The registered module that answers backend method `method`, if any.
+pub(crate) fn backend_module(method: &str) -> Option<Arc<dyn ExtensionModule>> {
+    registry()
+        .read()
+        .modules
+        .iter()
+        .find(|module| module.backend_methods().contains(&method))
+        .cloned()
 }
 
 /// Concatenated host instructions contributed by registered modules.

@@ -56,6 +56,8 @@ export const groups: Record<string, SceneName[]> = {
     'settings-sharing',
     'settings-privacy',
     'settings-keys',
+    'connectors',
+    'connectors-empty',
     'settings-about',
     'model-menu',
     'model-menu-empty',

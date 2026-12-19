@@ -32,6 +32,12 @@ export const SETTINGS_INDEX = [
   },
   // Each provider set up is a group in the Providers list, named after it.
   { page: 'endpoints', label: 'Providers', groups: ['Providers'] },
+  {
+    page: 'connectors',
+    label: 'Connectors',
+    groups: ['Add a connector'],
+    also: 'mcp linear github notion basecamp jira confluence sentry oauth',
+  },
   { page: 'hosts', label: 'Hosts', groups: [], also: 'connections' },
   { page: 'phones', label: 'Phones', groups: [], also: 'connections' },
   {

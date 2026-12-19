@@ -238,11 +238,12 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
   expect(container.querySelector('.document-view-actions')?.childElementCount).toBe(0);
   const briefActions = container.querySelector('.brief-bar .brief-bar-actions')!;
   expect(briefActions.firstElementChild?.className).toBe('brief-bar-view');
-  // A brief saved more than once also lists its versions there.
+  // A brief saved more than once also lists its versions there, beside its comments.
   expect(
     [...briefActions.querySelectorAll('.brief-bar-view button')].map((b) => b.textContent),
-  ).toEqual(['', 'Editor']);
+  ).toEqual(['', '', 'Editor']);
   expect(briefActions.querySelector('.brief-bar-view [aria-label="Versions"]')).not.toBeNull();
+  expect(briefActions.querySelector('.brief-bar-view [aria-label="Comments"]')).not.toBeNull();
   expect(briefActions.querySelector('[aria-label="Find in brief"]')).toBeNull();
   expect(
     briefActions.querySelector('.brief-bar-view + [aria-label="Link to chat"]'),

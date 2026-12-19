@@ -82,6 +82,10 @@ const OWNED: &[Owned] = &[
         child: "artifact_revisions",
     },
     Owned::Parented {
+        parent: "artifacts",
+        child: "artifact_comments",
+    },
+    Owned::Parented {
         parent: "milestones",
         child: "milestone_revisions",
     },

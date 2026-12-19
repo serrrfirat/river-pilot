@@ -1,3 +1,4 @@
+import type { ArtifactComment } from '../../artifactComments';
 import type { ArtifactVersion } from '../../artifactVersions';
 import type { Artifact, PlanSummary } from '../../types';
 
@@ -96,9 +97,25 @@ const pages: Array<[string, string, string, string]> = [
   ['lab-artifact-turn', 'How a turn runs', 'The window, the daemon and the model.', diagram],
 ];
 
+const releaseNotes = [
+  '# Release notes draft',
+  '',
+  'This release makes artifacts first-class: they open beside the chat, keep every version, and take comments.',
+  '',
+  '## What changed',
+  '',
+  '- Artifacts open in the thread’s pane as soon as the agent writes one.',
+  '- The library shows them as a gallery of thumbnails.',
+  '- Every saved version is kept and can be restored.',
+  '',
+  '## Known issues',
+  '',
+  'Thumbnails of very long pages show only their first screen. Checkout deploys still fail more often than the rest; see the deploy dashboard.',
+].join('\n');
+
 /** The artifacts in the lab, owned by `threadIds` in turn, newest first. */
 export function labArtifacts(threadIds: string[]): Artifact[] {
-  return pages.map(([id, title, summary, html], index) => ({
+  const made: Artifact[] = pages.map(([id, title, summary, html], index) => ({
     id,
     threadId: threadIds[index % threadIds.length]!,
     kind: 'brief',
@@ -110,6 +127,17 @@ export function labArtifacts(threadIds: string[]): Artifact[] {
     at: `2026-12-1${8 - index}T1${index}:20:00Z`,
     unread: index === 0,
   }));
+  made.push({
+    id: 'lab-artifact-release',
+    threadId: threadIds[0]!,
+    kind: 'brief',
+    title: 'Release notes draft',
+    summary: 'What this release changes, for the changelog.',
+    text: releaseNotes,
+    revision: 2,
+    at: '2026-12-14T15:05:00Z',
+  });
+  return made;
 }
 
 /** `plans` and `plan` answers for `artifacts`. */
@@ -218,6 +246,145 @@ export function artifactVersionReads(artifacts: Artifact[]): Record<string, unkn
       };
       versions.unshift(saved);
       return saved;
+    },
+  };
+}
+
+/** Comments on the release notes and the dashboard, as their threads' hosts keep them. */
+function labComments(artifacts: Artifact[]): Map<string, ArtifactComment[]> {
+  const owner = (id: string) => artifacts.find((artifact) => artifact.id === id)?.threadId ?? '';
+  const release = 'lab-artifact-release';
+  const deploys = 'lab-artifact-deploys';
+  const comment = (
+    artifactId: string,
+    id: string,
+    fields: Partial<ArtifactComment> & Pick<ArtifactComment, 'text' | 'at'>,
+  ): ArtifactComment => ({
+    id,
+    artifactId,
+    threadId: owner(artifactId),
+    revision: 2,
+    author: 'user',
+    ...fields,
+  });
+  return new Map([
+    [
+      release,
+      [
+        comment(release, 'lab-comment-gallery', {
+          text: 'Say how many thumbnails it shows at once.',
+          at: '2026-12-15T09:12:00Z',
+          anchor: {
+            exact: 'The library shows them as a gallery of thumbnails.',
+            prefix: 'opens in the thread’s pane as soon as the agent writes one.',
+            suffix: 'Every saved version',
+          },
+          resolved: false,
+          sentAt: '2026-12-15T09:20:00Z',
+        }),
+        comment(release, 'lab-comment-gallery-reply', {
+          author: 'agent',
+          text: 'It keeps 24 live at a time; I’ll add that line.',
+          at: '2026-12-15T09:24:00Z',
+          replyTo: 'lab-comment-gallery',
+        }),
+        comment(release, 'lab-comment-checkout', {
+          text: 'Link the dashboard here instead of naming it.',
+          at: '2026-12-15T09:31:00Z',
+          anchor: { exact: 'see the deploy dashboard', prefix: 'than the rest; ', suffix: '.' },
+          resolved: false,
+        }),
+        comment(release, 'lab-comment-tone', {
+          text: 'Lead with what users can do now, not what changed.',
+          at: '2026-12-15T09:33:00Z',
+          resolved: false,
+        }),
+        comment(release, 'lab-comment-title', {
+          text: 'Drop “draft” from the title before it ships.',
+          at: '2026-12-14T16:00:00Z',
+          resolved: true,
+          resolvedBy: 'agent',
+          resolvedAt: '2026-12-14T16:30:00Z',
+        }),
+      ],
+    ],
+    [
+      deploys,
+      [
+        comment(deploys, 'lab-comment-outlier', {
+          text: 'Is checkout failing on the same step each time?',
+          at: '2026-12-18T11:02:00Z',
+          anchor: { exact: 'Checkout is the outlier.' },
+          resolved: false,
+          revision: 3,
+        }),
+      ],
+    ],
+  ]);
+}
+
+/** `artifact_comments` and the comment operations for the threads owning `artifacts`. */
+export function artifactCommentReads(artifacts: Artifact[]): Record<string, unknown> {
+  const kept = labComments(artifacts);
+  const list = (id = '') => {
+    if (!kept.has(id)) kept.set(id, []);
+    return kept.get(id)!;
+  };
+  const find = (id = '', comment = '') => list(id).find((each) => each.id === comment);
+  return {
+    artifact_comments: (asked: { id?: string }) => [...list(asked.id)],
+    comment_artifact: (asked: {
+      id?: string;
+      text?: string;
+      anchor?: ArtifactComment['anchor'];
+      reply_to?: string;
+    }) => {
+      const comments = list(asked.id);
+      const root = asked.reply_to ? find(asked.id, asked.reply_to) : undefined;
+      const saved: ArtifactComment = {
+        id: `lab-comment-${comments.length + 1}-${Date.now()}`,
+        artifactId: asked.id ?? '',
+        threadId: artifacts.find((artifact) => artifact.id === asked.id)?.threadId ?? '',
+        revision: artifacts.find((artifact) => artifact.id === asked.id)?.revision ?? 1,
+        author: 'user',
+        text: (asked.text ?? '').trim(),
+        at: new Date().toISOString(),
+        ...(asked.anchor ? { anchor: asked.anchor } : {}),
+        ...(root ? { replyTo: root.replyTo ?? root.id } : { resolved: false }),
+      };
+      comments.push(saved);
+      return saved;
+    },
+    resolve_artifact_comment: (asked: { id?: string; comment?: string; resolved?: boolean }) => {
+      const comment = find(asked.id, asked.comment);
+      if (!comment) return { __error: 'That comment is not on this document' };
+      comment.resolved = asked.resolved ?? true;
+      if (comment.resolved) {
+        comment.resolvedAt = new Date().toISOString();
+        comment.resolvedBy = 'user';
+      } else {
+        delete comment.resolvedAt;
+        delete comment.resolvedBy;
+      }
+      return { ...comment };
+    },
+    delete_artifact_comment: (asked: { id?: string; comment?: string }) => {
+      const comments = list(asked.id);
+      const before = comments.length;
+      const left = comments.filter(
+        (each) => each.id !== asked.comment && each.replyTo !== asked.comment,
+      );
+      kept.set(asked.id ?? '', left);
+      return { deleted: before - left.length };
+    },
+    sent_artifact_comments: (asked: { id?: string; comments?: string[] }) => {
+      const at = new Date().toISOString();
+      return (asked.comments ?? []).flatMap((id) => {
+        const comment = find(asked.id, id);
+        if (!comment) return [];
+        comment.sentAt ??= at;
+        return [{ ...comment }];
+      });
     },
   };
 }

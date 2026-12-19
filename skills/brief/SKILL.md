@@ -45,6 +45,20 @@ extend an existing brief, read it with `read_brief` and revise it with
 rewrite); do not write a copy. `read_brief` without an id lists every
 brief, so check for one on the same subject before writing a new one.
 
+## Comments
+
+The user comments on briefs and plans beside them, and sends the comments to
+you in one message that quotes each passage and gives each comment's id. Make
+the change, then answer each comment with `add_comment` (`reply_to` its id),
+saying what you changed, and close it with `resolve_comment`. `read_comments`
+shows every comment on a document at any time.
+
+To review another thread's brief or plan, comment on it with `add_comment`,
+quoting each passage exactly as it shows; `recall` first when memory may hold
+the user's taste. When a document needs the user's decision, ask with
+`ask_question` and link the document instead: a question reaches the user in
+Needs you, while a comment waits to be read.
+
 ## Rich HTML briefs (when enabled)
 
 When **Rich HTML briefs** is enabled in Settings, write `text` as a complete,

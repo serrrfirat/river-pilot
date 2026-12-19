@@ -1,0 +1,215 @@
+/*
+ * Settings → Connectors. Rows are the Providers list's own (`.provider-*` in
+ * settings.css): the same tile, name, status dot and chevron, so the two
+ * lists read as one vocabulary. What is new here is what only a connector
+ * has: the tools agents get, split into what reads and what changes.
+ */
+
+.settings-body p.connectors-intro {
+  max-width: 62ch;
+}
+
+.connector-row,
+.connector-add-row {
+  display: grid;
+}
+.connector-row[aria-busy] .provider-line {
+  cursor: progress;
+}
+
+/* A browser sign-in waits on the person: its dot breathes until it settles. */
+.connector-row[data-state='signing_in'] .connector-status::before {
+  animation: connector-waiting 1.4s ease-in-out infinite;
+}
+.connector-row[data-state='connecting'] .connector-status::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--subtle);
+  vertical-align: 1px;
+  animation: connector-waiting 1.4s ease-in-out infinite;
+}
+.connector-row[data-state='off'] .provider-name,
+.connector-row[data-state='off'] .provider-icon {
+  opacity: 0.55;
+}
+@keyframes connector-waiting {
+  50% {
+    opacity: 0.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .connector-row .connector-status::before {
+    animation: none !important;
+  }
+}
+
+.connector-details {
+  display: grid;
+  gap: 12px;
+  padding: 2px 14px 14px 52px;
+}
+.settings-body .connector-details label.check {
+  max-width: 420px;
+}
+
+/* What agents get. */
+.connector-tools {
+  display: grid;
+  gap: 12px;
+}
+.connector-tool-list {
+  display: grid;
+  gap: 6px;
+}
+.connector-tool-list h5 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 550;
+}
+.connector-tool-list h5 .count {
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.connector-tool-list h5 .muted {
+  margin-left: 4px;
+  font-weight: 400;
+}
+.connector-tool-list ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.connector-tool-list li {
+  padding: 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--canvas);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.connector-tool-list li.code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.connector-tool-list li:has(> .connector-more) {
+  padding: 0;
+  border-style: dashed;
+}
+.modal .settings-body button.connector-more {
+  min-height: 0;
+  padding: 2px 8px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.modal .settings-body button.connector-more:hover {
+  color: var(--text);
+}
+
+.settings-body p.connector-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.connector-actions .connector-remove,
+.connector-confirm {
+  margin-left: auto;
+}
+.connector-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* A token or client ID: the field, and its button at the end of it. */
+.connector-inline-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px 8px;
+  max-width: 480px;
+}
+.connector-inline-field p {
+  grid-column: 1 / -1;
+}
+.connector-details details.settings-more .connector-inline-field {
+  padding-top: 2px;
+}
+
+/* Adding one: the presets not yet added, then any server by its URL. */
+.connector-add-line {
+  gap: 10px;
+  min-height: 48px;
+  padding: 8px 12px 8px 10px;
+}
+.connector-add-line > .provider-title .provider-status {
+  white-space: normal;
+}
+.connector-add-row[data-open] {
+  background: color-mix(in srgb, var(--text) 3%, transparent);
+}
+.connector-add-form {
+  padding: 2px 14px 14px 50px;
+}
+.connector-form {
+  display: grid;
+  gap: 10px;
+  max-width: 440px;
+}
+.connector-form .row {
+  display: flex;
+  gap: 8px;
+  padding-top: 2px;
+}
+.connector-form details.settings-more label {
+  padding-top: 2px;
+}
+
+.settings-body .connectors-error,
+.settings-body p.connectors-load-error {
+  max-width: 64ch;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.connector-row-error {
+  padding: 0 14px 10px 52px;
+}
+
+/* Before the first answer: the list's shape, still. */
+.connectors-skeleton {
+  display: grid;
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--border);
+}
+.connectors-skeleton span {
+  height: 48px;
+  background: var(--panel, var(--canvas));
+}
