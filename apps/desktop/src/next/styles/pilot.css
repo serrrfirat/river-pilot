@@ -521,7 +521,7 @@
 .rp .is-done > .node {
   background: var(--brand);
   box-shadow: none;
-  color: #000;
+  color: var(--brand-ink);
 }
 .rp .is-warn > .node {
   background: var(--warnbg);
@@ -1025,9 +1025,6 @@
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  background: var(--brand);
-  color: #000;
 }
 
 /* thread */

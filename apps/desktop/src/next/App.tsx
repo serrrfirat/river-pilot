@@ -10,6 +10,7 @@ import { WindowControls, useWindowMaximized } from '../WindowControls';
 import { WindowResizeEdges } from '../WindowResizeEdges';
 import { createThread } from './data/actions';
 import { chiefOf, leadOf, needsOf, projectOfThread, projectsOf, titleOf } from './data/model';
+import { useShowChiefMood } from './ui/chief';
 import {
   closeSettings,
   currentPlace,
@@ -70,6 +71,7 @@ export function App() {
     [threads, warps, repoUrls, chief],
   );
   const needs = useMemo(() => needsOf({ needsHuman }), [needsHuman]);
+  useShowChiefMood(chief, needs);
   const closed = useMemo(
     () =>
       threads
@@ -204,7 +206,7 @@ export function App() {
               <AppliedThemeMode fail={fail} />
               <div className="rp">
                 <div className={`app${customHeader ? ' has-wc' : ''}`}>
-                  <Rail projects={projects} chief={chief} needs={needs} closed={closed} />
+                  <Rail projects={projects} needs={needs} closed={closed} />
                   <main className="panel" key={settings ? 'settings' : routeKey(route)}>
                     {main}
                   </main>

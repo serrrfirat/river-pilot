@@ -6,6 +6,7 @@ import { useModelCatalog } from '../../model-catalog';
 import { modelEfforts, modelParts } from '../../models';
 import { reportUnscoped } from '../../report';
 import { chooseThemeMode, useThemeMode } from '../../themeMode';
+import { ACCENTS, chooseAccent, useAccent } from '../ui/accent';
 import { setConfig } from '../data/actions';
 import { closeSettings, openSettings, type SettingsPage } from '../data/route';
 import { useApp } from '../data/store';
@@ -600,6 +601,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
 
 function Look() {
   const mode = useThemeMode();
+  const accent = useAccent();
   const config = useApp((state) => state.config);
   const chat = config.chat?.fontSize ?? 14;
   const code = config.editor.fontSize;
@@ -624,6 +626,23 @@ function Look() {
               >
                 {text}
               </button>
+            ))}
+          </div>
+        </Row>
+        <Row id="accent" title="Accent" about="The Chief of Staff, and the app’s few highlights.">
+          <div className="swatches" role="radiogroup" aria-label="Accent">
+            {ACCENTS.map(({ key: value, name, swatch }) => (
+              <button
+                key={value}
+                className={`swatch${accent === value ? ' is-on' : ''}`}
+                type="button"
+                role="radio"
+                aria-checked={accent === value}
+                aria-label={name}
+                title={name}
+                style={{ background: swatch }}
+                onClick={() => chooseAccent(value)}
+              />
             ))}
           </div>
         </Row>

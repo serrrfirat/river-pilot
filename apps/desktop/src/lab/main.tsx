@@ -12,6 +12,7 @@ import { scenes, type Scene, type SceneName } from './scenes';
  * `lab.html` lists the scenes; `lab.html?scene=threads&theme=light&palette=mac`
  * opens one in a mode and a theme, and `&app=next` in the new app (`src/next`).
  * `&artifact=<id>` shows one of the scene's artifacts in its own window instead.
+ * `&accent=violet` wears another accent in the new app (green, sky, violet, pink, ink).
  * `&width=900` lays it out as a window that wide would, whatever the browser's
  * width: 900 has the workspace pane as a sheet, 480 the thread list too.
  */
@@ -31,6 +32,8 @@ async function open(scene: SceneName) {
   if (scene !== 'chief-hint') localStorage.setItem('river-pilot-chief-hint', 'seen');
   const palette = params.get('palette');
   if (palette) localStorage.setItem('river-pilot-palette', palette);
+  const accent = params.get('accent');
+  if (accent) localStorage.setItem('river-pilot-accent', accent);
   // `&version=calm` opens a version of the Sortie theme, and the address follows the version
   // chosen from then on, so a reload keeps it.
   const version = params.get('version');

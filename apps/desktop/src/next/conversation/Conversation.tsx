@@ -434,7 +434,7 @@ function Entry({
       if (speaker !== 'worker')
         return (
           <div className="say m-host">
-            {speaker === 'chief' ? <ChiefAvatar size={26} /> : <CaptainAvatar />}
+            {speaker === 'chief' ? <ChiefAvatar size={26} still /> : <CaptainAvatar />}
             <div>
               <div className="say-n">
                 {speaker === 'chief' ? 'Chief of Staff' : 'Captain'}

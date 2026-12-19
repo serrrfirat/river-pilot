@@ -23,7 +23,7 @@ export const SETTINGS_PAGES: readonly (readonly [SettingsPage, string, IconName,
     'laptop',
     'Other computers that run threads for you, and phones that follow them.',
   ],
-  ['look', 'Look and keys', 'sun', 'Light or dark, text size, and the shortcuts.'],
+  ['look', 'Look and keys', 'sun', 'Light or dark, accent, text size, and the shortcuts.'],
   ['privacy', 'Privacy', 'lock', 'Where your data goes, updates, and deleting.'],
 ];
 
@@ -91,6 +91,7 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['computers', 'Other computers', 'hosts', 'Other computers', 'ssh iroh host remote link'],
     ['computers', 'Phones', 'phones', 'Allow phones to connect', 'iphone android pair'],
     ['look', 'Look', 'mode', 'Appearance', 'dark light theme system'],
+    ['look', 'Look', 'accent', 'Accent', 'colour color brand green chief'],
     ['look', 'Look', 'text', 'Text size', 'font chat size'],
     ['look', 'Look', 'code', 'Code size', 'font editor mono'],
     ['look', 'Keyboard', 'keys', 'Shortcuts', 'keyboard keys bindings'],

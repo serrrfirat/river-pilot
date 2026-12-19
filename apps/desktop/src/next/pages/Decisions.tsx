@@ -63,7 +63,7 @@ function makerOf(
 }
 
 function Face({ face }: { face: Maker['face'] }) {
-  if (face === 'chief') return <ChiefAvatar size={18} />;
+  if (face === 'chief') return <ChiefAvatar size={18} still />;
   return (
     <span className="dc-av">
       <Icon name={face} size={12} stroke={2} />
