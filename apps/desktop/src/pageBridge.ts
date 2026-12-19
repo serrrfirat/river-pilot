@@ -49,7 +49,8 @@ export type ParsedPageMessage =
       cardId?: string;
       cardFp?: string;
     }
-  | { type: 'river-pilot.open'; url: string };
+  /** `nonce` only on a link a JSON-RPC `ui/open-link` asks for (`pageRpc.ts`), which is answered. */
+  | { type: 'river-pilot.open'; url: string; nonce?: string };
 
 const PAGE_REPLY_ACTIONS = new Set<PageReplyAction>(['send', 'ignore', 'explain']);
 

@@ -139,6 +139,31 @@ linked remote host to receive the `interactive-page` skill, add
   content hash is the SHA-256 of the exact live bytes the preview currently
   serves.
 
+## The MCP Apps Dialect
+
+Pages can also talk to River Pilot in the
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) dialect:
+JSON-RPC 2.0 over `postMessage`, protocol version `2026-01-26`, as pages built
+for MCP Apps hosts (by hand or with `@modelcontextprotocol/ext-apps`) already
+do. River Pilot is the host; `src/pageRpc.ts` reads the messages.
+
+| Method | River Pilot's answer |
+| --- | --- |
+| `ui/initialize` | `protocolVersion`, `hostInfo`, `hostCapabilities` (`logging`, plus `message` and `openLinks` while page replies are on) and `hostContext` (`theme`, `displayMode: "inline"`, `platform: "desktop"`, `locale`, `timeZone`, the frame's size, and River Pilot's colours and fonts as MCP Apps style variables) |
+| `ui/message` | Sent to the thread as a page reply, text blocks only; `{}` once saved |
+| `ui/open-link` | Opened as `river-pilot.open` opens a link; `{}` once opened |
+| `ui/request-display-mode` | `{ mode: "inline" }` |
+| `ping` | `{}` |
+| `notifications/message`, `ui/notifications/*` | No answer; logs go to the debug log |
+| Anything else | Error `-32601` |
+
+`ui/message` and `ui/open-link` pass the same gates as `river-pilot.reply`
+and `river-pilot.open`: page replies on in Settings, the user's **Always**,
+one per trusted gesture while the frame has the keyboard, and the rate limit.
+A request they refuse is answered with error `-32000` and the reason; a
+malformed request with `-32600` or `-32602`. Its answer is the only thing the
+page hears (no `river-pilot.ack`), and nothing about it is kept past the page.
+
 ## Persistent `localStorage`
 
 Interactive HTML previews can use standard `window.localStorage` (`getItem`,
