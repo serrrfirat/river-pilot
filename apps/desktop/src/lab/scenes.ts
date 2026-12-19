@@ -18,6 +18,7 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
+import { artifactReads, labArtifacts } from './fixtures/artifacts';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
 import palette from './fixtures/palette.json';
@@ -82,9 +83,14 @@ const recentSessions = [
 ].map(([source, title, folder, day], index) => ({
   source,
   path: `/Users/sam/.${source}/sessions/lab-${index}.jsonl`,
-  cwd: `/Users/sam/Code/${folder}`,
+  // One ran in a worktree Claude Code made: it still belongs to its repository's project.
+  cwd:
+    index === 6
+      ? '/Users/sam/Code/storefront/.claude/worktrees/auth-review'
+      : `/Users/sam/Code/${folder}`,
   title,
   modified: `${day}T09:00:00Z`,
+  project: folder,
 }));
 
 const startup = {
@@ -597,6 +603,28 @@ function phonesScene(about: string, offer: PhoneOfferState, moving?: typeof movi
   });
 }
 
+/** The busy week, with pages agents made waiting in the Artifacts library. */
+function artifactsScene(): Scene {
+  const base = populated();
+  const owners = [stationWork, finishedFix].filter((id): id is string => Boolean(id));
+  const reads = artifactReads(labArtifacts(owners));
+  const startupSnapshot = base.commands.snapshot as StartupSnapshot;
+  return {
+    ...base,
+    about:
+      'The busy week with three pages agents made, open in the Artifacts library beside the chat.',
+    runs: 'open_briefs',
+    commands: {
+      ...base.commands,
+      snapshot: {
+        ...startupSnapshot,
+        config: { ...startupSnapshot.config, briefs: { richHtml: true } },
+      },
+    },
+    threads: { ...base.threads, '': { ...base.threads[''], ...reads } },
+  };
+}
+
 export const scenes = {
   threads: opened,
   turn: scene(
@@ -608,6 +636,7 @@ export const scenes = {
     stateScene(rows, snapshot),
   ),
   populated: populated(),
+  artifacts: artifactsScene(),
   crowded: crowded(),
   flight: flight(),
   chief: chiefHome(),

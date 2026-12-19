@@ -1785,6 +1785,54 @@ async fn only_the_users_own_choices_make_a_threads_model_theirs() -> anyhow::Res
     Ok(())
 }
 
+/// Sessions imported with their Claude Code or Codex project land in a warp of that name: the
+/// first makes it, the next joins it, and a warp already named so (in any case) is reused.
+#[tokio::test]
+async fn imported_sessions_keep_their_project_as_a_warp() -> anyhow::Result<()> {
+    let (root, core) = crate::session_tests::core()?;
+    let rollout = root.path().join("rollout.jsonl");
+    fs_err::write(
+        &rollout,
+        format!(
+            "{}\n{}\n",
+            json!({"type": "session_meta", "payload": {"cwd": root.path()}}),
+            json!({"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Import this transcript"}]}}),
+        ),
+    )?;
+    let import = |warp: Option<&str>| {
+        let mut input =
+            json!({"source": "codex", "path": rollout, "cwd": root.path(), "title": "Imported"});
+        if let Some(warp) = warp {
+            input["warp"] = json!(warp);
+        }
+        crate::session::handle(
+            &core,
+            Actor::User,
+            crate::session::Request::Workflow {
+                thread_id: uuid::Uuid::new_v4().to_string(),
+                operation: "import".into(),
+                input: Some(input),
+            },
+        )
+    };
+    let warp_of = |answer: &serde_json::Value| answer["warp"].as_str().map(str::to_owned);
+    let first = import(Some("chief-of-staff")).await?;
+    let second = import(Some("Chief-of-Staff")).await?;
+    let loose = import(None).await?;
+    let blank = import(Some("  ")).await?;
+    let warps = core.state.store.lock().warps()?;
+    assert_eq!(warps.len(), 1, "one warp for the project: {warps:?}");
+    assert_eq!(warps[0].name, "chief-of-staff");
+    assert_eq!(warp_of(&first).as_deref(), Some(warps[0].id.as_str()));
+    assert_eq!(warp_of(&second), warp_of(&first));
+    assert_eq!(warp_of(&loose), None, "no project, no warp");
+    assert_eq!(warp_of(&blank), None);
+    let store = core.state.store.lock();
+    let stored = store.thread(first["id"].as_str().unwrap())?;
+    assert_eq!(stored.warp.as_deref(), Some(warps[0].id.as_str()));
+    Ok(())
+}
+
 /// An import retried with the same thread ID, after an answer that never arrived, returns the
 /// thread the first one made instead of making a second; an import that fails leaves no thread.
 #[tokio::test]

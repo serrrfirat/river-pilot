@@ -1230,6 +1230,12 @@ export interface ImportCandidate {
   cwd: string | null;
   title: string;
   modified: string;
+  /**
+   * The project it belongs to in Claude Code or Codex (its repository, a worktree counting as
+   * its main one), which an import makes its warp; `null` for one run in the home folder.
+   * Absent from a daemon too old to name projects.
+   */
+  project?: string | null;
 }
 
 export interface Attachment {
@@ -1868,7 +1874,7 @@ export const defaultConfig: Config = {
   sidebarTabs: { needsYou: false },
   webLinks: { defaultBrowser: false },
   prLinks: { defaultBrowser: false },
-  briefs: { richHtml: false },
+  briefs: { richHtml: true },
   statusBar: {},
   webSearch: { dailyLimit: 10_000, threadDailyLimit: 50, baseUrl: 'https://google.serper.dev' },
   worktrees: { branchPrefix: 'river-pilot/', location: 'adjacent', directory: '' },

@@ -1233,13 +1233,20 @@ pub struct PrLinks {
 impl_side_file!(PrLinks, "pr-links.toml", "pull request links");
 
 /// Brief authoring preferences, from `briefs.toml`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct Briefs {
     /// Instruct threads to write self-contained HTML briefs with inline
     /// diagrams and structured layout instead of Markdown, from each thread's
-    /// next turn. Off by default.
+    /// next turn, and to make one on their own when their output is easier to
+    /// look at than to read. On by default.
     pub rich_html: bool,
+}
+
+impl Default for Briefs {
+    fn default() -> Self {
+        Self { rich_html: true }
+    }
 }
 
 impl_side_file!(Briefs, "briefs.toml", "briefs");

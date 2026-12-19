@@ -736,7 +736,7 @@ export function ThreadChat({
             key: `brief:${brief.id}`,
             kind: 'brief',
             label: brief.title,
-            detail: brief.summary || 'Brief',
+            detail: brief.summary || 'Artifact',
             text: `${briefMentionToken(brief)} `,
           })),
           ...files.map((file): CompletionOption => ({
@@ -2133,11 +2133,11 @@ export function ThreadChat({
                   completion.kind === 'skill'
                     ? 'Skill completions'
                     : files.length && matchingBriefs.length
-                      ? 'Brief, file, and thread completions'
+                      ? 'Artifact, file, and thread completions'
                       : files.length
                         ? 'File and thread completions'
                         : matchingBriefs.length
-                          ? 'Thread and brief completions'
+                          ? 'Thread and artifact completions'
                           : 'Thread completions'
                 }
               >
@@ -2148,7 +2148,7 @@ export function ThreadChat({
                         {option.kind === 'file'
                           ? 'Files'
                           : option.kind === 'brief'
-                            ? 'Briefs'
+                            ? 'Artifacts'
                             : option.kind === 'image'
                               ? 'Pictures'
                               : 'Threads'}

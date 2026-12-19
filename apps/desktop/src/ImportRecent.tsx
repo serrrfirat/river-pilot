@@ -14,10 +14,45 @@ type Progress = 'importing' | 'imported' | 'failed';
 
 const folderName = (cwd: string | null) => cwd?.split('/').filter(Boolean).pop() ?? '';
 
+/** Sessions under one project, as Claude Code and Codex list them; `name` is null for none. */
+export interface ProjectSessions {
+  name: string | null;
+  sessions: ImportCandidate[];
+}
+
+/**
+ * The project a session imports into: the one its daemon named, else, from a daemon too old to
+ * name projects, the folder it ran in.
+ */
+const projectOf = (candidate: ImportCandidate) =>
+  candidate.project === undefined ? folderName(candidate.cwd) || null : candidate.project;
+
+/**
+ * `sessions` by project, each project where its newest session falls in the newest-first list,
+ * its sessions newest first, and the sessions with no project last.
+ */
+export function byProject(sessions: readonly ImportCandidate[]): ProjectSessions[] {
+  const groups = new Map<string | null, ImportCandidate[]>();
+  for (const session of sessions) {
+    const name = projectOf(session);
+    const group = groups.get(name);
+    if (group) group.push(session);
+    else groups.set(name, [session]);
+  }
+  const named = [...groups].filter(([name]) => name !== null);
+  const loose = groups.get(null);
+  return [
+    ...named.map(([name, each]) => ({ name, sessions: each })),
+    ...(loose ? [{ name: null, sessions: loose }] : []),
+  ];
+}
+
 /**
  * Recent Claude Code and Codex sessions from any project on this machine, to bring in: in
- * first-run setup, and in the Import sessions dialog (`dialog`). Every shown session starts
- * chosen; one button imports them, each as a thread with its history in the folder it ran in.
+ * first-run setup, and in the Import sessions dialog (`dialog`). They are listed under their
+ * projects, as those tools list them. Every shown session starts chosen; one button imports
+ * them, each as a thread with its history in the folder it ran in, in a warp named after its
+ * project, so the sidebar keeps the projects they had.
  * In setup it is absent when there are none, or when the daemon is too old to list them without
  * a folder; the dialog says so instead.
  */
@@ -70,7 +105,8 @@ export function ImportRecent({
         No Claude Code or Codex sessions on this computer.
       </p>
     ) : null;
-  const shown = all ? found : found.slice(0, FIRST);
+  // In the order the list shows them, by project, which is the order a run brings them over.
+  const shown = byProject(all ? found : found.slice(0, FIRST)).flatMap((each) => each.sessions);
   const chosen = shown.filter((each) => !left.has(each.path) && progress[each.path] !== 'imported');
   const busy = Object.values(progress).includes('importing');
 
@@ -85,6 +121,7 @@ export function ImportRecent({
         cwd: candidate.cwd,
         title: candidate.title,
         humanCreated: true,
+        ...(candidate.project ? { warp: candidate.project } : {}),
       });
       setProgress((current) => ({ ...current, [candidate.path]: 'imported' }));
       return true;
@@ -103,8 +140,12 @@ export function ImportRecent({
         return 'Importing…';
       case 'failed':
         return 'Couldn’t import';
-      default:
-        return `${folderName(candidate.cwd)} · ${localTimestamp(candidate.modified, 'date') ?? ''}`;
+      default: {
+        const when = localTimestamp(candidate.modified, 'date') ?? '';
+        // The project names the folder above; a worktree or subfolder says where in it.
+        const folder = folderName(candidate.cwd);
+        return folder && folder !== projectOf(candidate) ? `${folder} · ${when}` : when;
+      }
     }
   };
 
@@ -142,31 +183,70 @@ export function ImportRecent({
         )}
       </div>
       <p className="muted">
-        Your {shown.length} most recent Claude Code and Codex sessions, each brought over as a
-        thread in its own folder.
+        Your {shown.length} most recent Claude Code and Codex sessions, by project. Each project
+        becomes a warp in the sidebar, with its sessions as threads.
       </p>
-      <ul>
-        {shown.map((candidate) => {
-          const state = progress[candidate.path];
-          const on = !left.has(candidate.path);
+      <div className="setup-import-projects">
+        {byProject(shown).map((project) => {
+          const label = project.name ?? 'No project';
+          const pending = project.sessions.filter((each) => progress[each.path] !== 'imported');
+          const picked = pending.filter((each) => !left.has(each.path)).length;
           return (
-            <li key={candidate.path} data-on={on || undefined} data-state={state}>
-              <label>
-                <ToolMark source={candidate.source} />
-                <span className="setup-import-title">{candidate.title}</span>
-                <span className="setup-import-where">{status(candidate)}</span>
-                <input
-                  type="checkbox"
-                  aria-label={`Import ${candidate.title}`}
-                  checked={on || state === 'imported'}
-                  disabled={busy || state === 'imported'}
-                  onChange={() => choose([candidate.path], !on)}
-                />
+            <section
+              key={project.name ?? ''}
+              className="setup-import-project"
+              aria-label={label}
+              data-loose={project.name === null || undefined}
+            >
+              <label className="setup-import-project-head">
+                <span className="setup-import-project-name">{label}</span>
+                <span className="setup-import-project-count">
+                  {project.sessions.length} {project.sessions.length === 1 ? 'session' : 'sessions'}
+                </span>
+                {pending.length > 1 && (
+                  <input
+                    type="checkbox"
+                    aria-label={`Import every session in ${label}`}
+                    checked={picked === pending.length}
+                    ref={(node) => {
+                      if (node) node.indeterminate = picked > 0 && picked < pending.length;
+                    }}
+                    disabled={busy}
+                    onChange={() =>
+                      choose(
+                        pending.map((each) => each.path),
+                        picked < pending.length,
+                      )
+                    }
+                  />
+                )}
               </label>
-            </li>
+              <ul>
+                {project.sessions.map((candidate) => {
+                  const state = progress[candidate.path];
+                  const on = !left.has(candidate.path);
+                  return (
+                    <li key={candidate.path} data-on={on || undefined} data-state={state}>
+                      <label>
+                        <ToolMark source={candidate.source} />
+                        <span className="setup-import-title">{candidate.title}</span>
+                        <span className="setup-import-where">{status(candidate)}</span>
+                        <input
+                          type="checkbox"
+                          aria-label={`Import ${candidate.title}`}
+                          checked={on || state === 'imported'}
+                          disabled={busy || state === 'imported'}
+                          onChange={() => choose([candidate.path], !on)}
+                        />
+                      </label>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
           );
         })}
-      </ul>
+      </div>
       {/* Always there, so nothing moves as the count changes. */}
       <div className="row">
         <button

@@ -26,6 +26,12 @@ pub struct Candidate {
     pub cwd: Option<String>,
     pub title: String,
     pub modified: String,
+    /// The project the session belongs to, as Claude Code and Codex group it: the repository
+    /// its folder is in (a worktree counts as its main repository), else the folder itself.
+    /// `null` for a session run in the home folder: always sent, so the window tells it from a
+    /// daemon too old to name projects. Imports put each project's threads in a warp of this name.
+    #[serde(default)]
+    pub project: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -78,6 +84,61 @@ pub fn encode_project_path(cwd: &Path, leading_dash: bool) -> String {
         encoded = encoded.trim_start_matches('-').to_owned();
     }
     encoded
+}
+
+/// The project a folder belongs to, named as Claude Code and Codex show it: the folder of the
+/// Git repository it is in, where a linked worktree (Claude Code's and Codex's own included)
+/// counts as its main repository; else the folder's own name. `None` for the home folder and
+/// for a folder with no name, which belong to no project. Nothing above the home folder counts
+/// as the repository, so a home folder kept in Git does not swallow every session.
+pub fn project_of(cwd: &Path) -> Option<String> {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
+        .map(PathBuf::from);
+    project_under(cwd, home.as_deref())
+}
+
+fn project_under(cwd: &Path, home: Option<&Path>) -> Option<String> {
+    if home.is_some_and(|home| cwd == home) {
+        return None;
+    }
+    let root = cwd
+        .ancestors()
+        .take_while(|dir| home.is_none_or(|home| *dir != home))
+        .find_map(|dir| {
+            let git = dir.join(".git");
+            if git.is_dir() {
+                Some(dir.to_path_buf())
+            } else if git.is_file() {
+                Some(main_repository(&git).unwrap_or_else(|| dir.to_path_buf()))
+            } else {
+                None
+            }
+        })
+        .unwrap_or_else(|| cwd.to_path_buf());
+    let name = root.file_name()?.to_string_lossy();
+    let name = name.strip_suffix(".git").unwrap_or(&name);
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The main repository of a linked worktree, from its `.git` file: `gitdir:` names the
+/// worktree's folder in the main repository's Git directory, whose `commondir` leads back to it.
+fn main_repository(git_file: &Path) -> Option<PathBuf> {
+    let text = fs_err::read_to_string(git_file).ok()?;
+    let gitdir = text
+        .lines()
+        .find_map(|line| line.strip_prefix("gitdir:"))?
+        .trim();
+    let gitdir = git_file.parent()?.join(gitdir);
+    let common = fs_err::read_to_string(gitdir.join("commondir")).ok()?;
+    let common = gitdir.join(common.trim());
+    let common = common.canonicalize().unwrap_or(common);
+    if common.file_name().is_some_and(|name| name == ".git") {
+        common.parent().map(Path::to_path_buf)
+    } else {
+        Some(common)
+    }
 }
 
 pub fn discover(roots: &Roots, cwd: &Path) -> Vec<Candidate> {
@@ -155,6 +216,7 @@ pub fn discover_recent(roots: &Roots, limit: usize) -> Vec<Candidate> {
                 source,
                 modified: modified(&path),
                 path: path.to_string_lossy().into_owned(),
+                project: project_of(Path::new(&cwd)),
                 cwd: Some(cwd),
                 title: named(&names, imported.id.as_deref()).unwrap_or(imported.title),
             })
@@ -326,6 +388,7 @@ fn discover_codex(sessions: &Path, cwd: &Path, names: &HashMap<String, String>) 
                 source: Source::Codex,
                 modified: modified(&path),
                 path: path.to_string_lossy().into_owned(),
+                project: project_of(Path::new(&session_cwd)),
                 cwd: Some(session_cwd),
                 title,
             })
@@ -358,15 +421,15 @@ fn discover_dir(dir: &Path, source: Source, cwd: &Path, recursive: bool) -> Vec<
             if imported.items.is_empty() {
                 return None;
             }
+            let session_cwd = imported
+                .cwd
+                .unwrap_or_else(|| cwd.to_string_lossy().into_owned());
             Some(Candidate {
                 source,
                 modified: modified(&path),
                 path: path.to_string_lossy().into_owned(),
-                cwd: Some(
-                    imported
-                        .cwd
-                        .unwrap_or_else(|| cwd.to_string_lossy().into_owned()),
-                ),
+                project: project_of(Path::new(&session_cwd)),
+                cwd: Some(session_cwd),
                 title: imported.title,
             })
         })
@@ -1327,5 +1390,42 @@ mod tests {
         let path = Path::new("/Users/ada/code/mono.repo");
         assert_eq!(encode_project_path(path, false), "Users-ada-code-mono-repo");
         assert_eq!(encode_project_path(path, true), "-Users-ada-code-mono-repo");
+    }
+
+    #[test]
+    fn project_is_the_repository_a_session_ran_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        // A repository, a folder deep inside it, and a linked worktree kept elsewhere, as
+        // Claude Code and Codex make them.
+        let repo = home.join("code/chief-of-staff");
+        let deep = repo.join("crates/core");
+        fs_err::create_dir_all(&deep).unwrap();
+        fs_err::create_dir_all(repo.join(".git/worktrees/fix")).unwrap();
+        fs_err::write(repo.join(".git/worktrees/fix/commondir"), "../..\n").unwrap();
+        let worktree = home.join(".claude/worktrees/fix");
+        fs_err::create_dir_all(&worktree).unwrap();
+        fs_err::write(
+            worktree.join(".git"),
+            format!("gitdir: {}\n", repo.join(".git/worktrees/fix").display()),
+        )
+        .unwrap();
+        // A plain folder, and the home folder kept in Git.
+        let plain = home.join("notes");
+        fs_err::create_dir_all(&plain).unwrap();
+        fs_err::create_dir_all(home.join(".git")).unwrap();
+
+        let project = |path: &Path| project_under(path, Some(&home));
+        assert_eq!(project(&repo).as_deref(), Some("chief-of-staff"));
+        assert_eq!(project(&deep).as_deref(), Some("chief-of-staff"));
+        assert_eq!(project(&worktree).as_deref(), Some("chief-of-staff"));
+        assert_eq!(project(&plain).as_deref(), Some("notes"));
+        assert_eq!(project(&home), None);
+
+        // A worktree whose main repository is gone is its own project.
+        let orphan = home.join("orphan");
+        fs_err::create_dir_all(&orphan).unwrap();
+        fs_err::write(orphan.join(".git"), "gitdir: /nowhere/.git/worktrees/x\n").unwrap();
+        assert_eq!(project(&orphan).as_deref(), Some("orphan"));
     }
 }

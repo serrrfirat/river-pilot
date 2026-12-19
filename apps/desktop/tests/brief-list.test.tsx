@@ -115,7 +115,7 @@ it('lists active briefs newest first with Warp, Thread, Title, and Time columns,
   expect(titles()).toEqual(['Code documents', 'Hourly brief 10:00', 'Hourly brief 09:00']);
   // Briefs header matches PlanList's `.index-heading` icon + h1 format.
   const pageHeader = container.querySelector('.brief-list > .index-heading');
-  expect(pageHeader?.querySelector('h1')?.textContent).toBe('Briefs');
+  expect(pageHeader?.querySelector('h1')?.textContent).toBe('Artifacts');
   expect(pageHeader?.querySelector('h1 > svg.brief-index-icon')).not.toBeNull();
   const columnLabels = [...container.querySelectorAll<HTMLButtonElement>('th button')].map(
     (b) => b.querySelector('span')?.textContent,

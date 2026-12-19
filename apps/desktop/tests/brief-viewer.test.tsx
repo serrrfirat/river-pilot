@@ -229,7 +229,7 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
   await act(async () => firstRow.click());
   expect(container.querySelectorAll('.editor-tab')).toHaveLength(1);
   expect(container.querySelectorAll('.editor-tab.brief-tab')).toHaveLength(0);
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(history.getState().current.title).toBe('Morning brief');
   // The view toggle sits in the brief's own bar, left of its icons; no row of its own shows.
   expect(
@@ -252,13 +252,13 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
     unread: false,
   });
 
-  // BriefBar uses icons (no Mark unread, no r2/r3 revision badge) + Back to briefs + Move to new tab.
+  // BriefBar uses icons (no Mark unread, no r2/r3 revision badge) + Back to artifacts + Move to new tab.
   const bar = container.querySelector('.brief-bar')!;
   expect(bar.querySelector('.warp-tag')?.textContent).toBe('Devbox Infrastructure');
   expect(bar.querySelector('.brief-bar-position')?.textContent).toBe('1 / 3');
   expect(bar.textContent).not.toContain('r2');
   expect(bar.textContent).not.toContain('Mark unread');
-  expect(bar.querySelector('button[aria-label="Back to briefs"]')).not.toBeNull();
+  expect(bar.querySelector('button[aria-label="Back to artifacts"]')).not.toBeNull();
   expect(bar.querySelector('button[aria-label="Link to chat"]')).not.toBeNull();
   expect(bar.querySelector('button[aria-label="Archive"]')).not.toBeNull();
   expect(bar.querySelector('button[aria-label="Move to new tab"]')).not.toBeNull();
@@ -283,7 +283,7 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
   // Stepping Next stays inside the Briefs tab (no new tab created, replaces history entry).
   const backCountBefore = history.getState().back.length;
   await act(async () =>
-    bar.querySelector<HTMLButtonElement>('button[aria-label="Next brief"]')!.click(),
+    bar.querySelector<HTMLButtonElement>('button[aria-label="Next artifact"]')!.click(),
   );
   expect(container.querySelectorAll('.editor-tab')).toHaveLength(1);
   expect(container.querySelector('.brief-bar-position')?.textContent).toBe('2 / 3');
@@ -314,15 +314,15 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
   });
   expect(container.querySelector('.brief-bar-position')?.textContent).toBe('1 / 3');
 
-  // Clicking Back to briefs returns straight to the Briefs list and keeps the tab titled "Briefs".
+  // Clicking Back to artifacts returns straight to the Briefs list and keeps the tab titled "Briefs".
   act(() =>
     container
-      .querySelector<HTMLButtonElement>('.brief-bar button[aria-label="Back to briefs"]')!
+      .querySelector<HTMLButtonElement>('.brief-bar button[aria-label="Back to artifacts"]')!
       .click(),
   );
   expect(container.querySelector('.brief-list:not([hidden])')).not.toBeNull();
   expect(container.querySelector('.brief-bar')).toBeNull();
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
 
   // Re-open in-place and click Move to new tab -> opens standalone tab, keeps Briefs tab titled "Briefs",
   // and replaces the in-place history entry so Back returns to the list rather than reopening in-place.
@@ -335,17 +335,17 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
   );
   expect(document.getElementById(`tab-plan:${brief1.id}`)).not.toBeNull();
   expect(document.getElementById(`tab-plan:${brief1.id}`)?.textContent).toBe('Morning brief');
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(history.getState().back.length).toBe(backLenBeforeMove);
-  // Standalone brief tab hides Back to briefs, Move to new tab, and Previous/Next cycling,
+  // Standalone brief tab hides Back to artifacts, Move to new tab, and Previous/Next cycling,
   // exposes a "Go to Briefs" button, and makes the Warp badge clickable to open the Warp captain.
   const standaloneBar = container.querySelector('.workspace-panel:not([hidden]) .brief-bar')!;
-  expect(standaloneBar.querySelector('button[aria-label="Back to briefs"]')).toBeNull();
+  expect(standaloneBar.querySelector('button[aria-label="Back to artifacts"]')).toBeNull();
   expect(standaloneBar.querySelector('button[aria-label="Move to new tab"]')).toBeNull();
-  expect(standaloneBar.querySelector('button[aria-label="Previous brief"]')).toBeNull();
-  expect(standaloneBar.querySelector('button[aria-label="Next brief"]')).toBeNull();
+  expect(standaloneBar.querySelector('button[aria-label="Previous artifact"]')).toBeNull();
+  expect(standaloneBar.querySelector('button[aria-label="Next artifact"]')).toBeNull();
   expect(standaloneBar.querySelector('.brief-bar-position')).toBeNull();
-  expect(standaloneBar.querySelector('button[aria-label="Go to Briefs"]')).not.toBeNull();
+  expect(standaloneBar.querySelector('button[aria-label="Go to Artifacts"]')).not.toBeNull();
 
   // Keyboard `[` / `]` does NOT cycle a standalone specific brief tab.
   await act(async () => {
@@ -365,7 +365,7 @@ it('opens briefs in-place inside the Briefs tab (Gmail-style), supports icon act
 
   // Clicking "Go to Briefs" switches cleanly to the main Briefs tab.
   act(() =>
-    standaloneBar.querySelector<HTMLButtonElement>('button[aria-label="Go to Briefs"]')!.click(),
+    standaloneBar.querySelector<HTMLButtonElement>('button[aria-label="Go to Artifacts"]')!.click(),
   );
   expect(document.getElementById('tab-briefs')?.getAttribute('aria-selected')).toBe('true');
   expect(container.querySelector('.brief-list:not([hidden])')).not.toBeNull();
@@ -493,7 +493,7 @@ it('preserves originating filtered Briefs list state on Back and advances or ret
   expect(activeFilter?.textContent).toContain('Unread');
 });
 
-it('shows Back to briefs even when an in-place brief is unavailable, and keeps workspace/navigation keys distinct', async () => {
+it('shows Back to artifacts even when an in-place brief is unavailable, and keeps workspace/navigation keys distinct', async () => {
   vi.mocked(workflow).mockImplementation((_threadId, operation) => {
     if (operation === 'plan') return Promise.reject(new Error('Brief not found'));
     if (operation === 'plans') return Promise.resolve({ plans: [] });
@@ -529,7 +529,7 @@ it('shows Back to briefs even when an in-place brief is unavailable, and keeps w
   );
 
   const backButton = container.querySelector<HTMLButtonElement>(
-    '.brief-bar button[aria-label="Back to briefs"]',
+    '.brief-bar button[aria-label="Back to artifacts"]',
   );
   expect(backButton).not.toBeNull();
   act(() => backButton!.click());
@@ -575,7 +575,7 @@ it('shows Back to briefs even when an in-place brief is unavailable, and keeps w
     ),
   );
   const goToBriefs = container.querySelector<HTMLButtonElement>(
-    '.brief-bar button[aria-label="Go to Briefs"]',
+    '.brief-bar button[aria-label="Go to Artifacts"]',
   );
   expect(goToBriefs).not.toBeNull();
   act(() => goToBriefs!.click());
@@ -636,7 +636,7 @@ it('opens a brief directly in a new standalone tab from the row Open in new tab 
       .click(),
   );
   expect(document.getElementById(`tab-plan:${brief1.id}`)?.textContent).toBe('Morning brief');
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
 });
 
 it('preserves unsaved source-editor edits when clicking Move to new tab before the 250 ms draft timer fires', async () => {
@@ -914,18 +914,18 @@ it('keeps the Briefs tab titled "Briefs" while seeding persistent BriefBar immed
   // the main Briefs tab stays titled "Briefs" while the persistent BriefBar shows the brief title immediately.
   await act(async () => container.querySelector<HTMLElement>('.file-list-entry')!.click());
 
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   const bar = container.querySelector('.brief-bar')!;
   expect(bar).not.toBeNull();
-  expect(bar.querySelector('button[aria-label="Back to briefs"]')).not.toBeNull();
+  expect(bar.querySelector('button[aria-label="Back to artifacts"]')).not.toBeNull();
   expect(bar.querySelector('.brief-bar-title')?.textContent).toBe('Morning brief');
   expect(bar.querySelector('.brief-bar-position')?.textContent).toBe('1 / 3');
   expect(bar.querySelector('.warp-tag')?.textContent).toBe('Devbox Infrastructure');
   expect(bar.querySelector('.brief-bar-owner')?.textContent).toContain('Kernel Bench');
   expect(
-    bar.querySelector<HTMLButtonElement>('button[aria-label="Previous brief"]')!.disabled,
+    bar.querySelector<HTMLButtonElement>('button[aria-label="Previous artifact"]')!.disabled,
   ).toBe(true);
-  expect(bar.querySelector<HTMLButtonElement>('button[aria-label="Next brief"]')!.disabled).toBe(
+  expect(bar.querySelector<HTMLButtonElement>('button[aria-label="Next artifact"]')!.disabled).toBe(
     false,
   );
   expect(container.textContent).toContain('Loading brief…');
@@ -940,7 +940,7 @@ it('keeps the Briefs tab titled "Briefs" while seeding persistent BriefBar immed
   // and only then marks the unread brief as read.
   await act(async () => pendingPlans.get(brief1.id)!.resolve({ ...brief1 }));
   expect(container.querySelector('.brief-bar')).toBe(bar);
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(container.textContent).not.toContain('Loading brief…');
   expect(container.textContent).not.toContain('Loading plan…');
   expect(workflow).toHaveBeenCalledWith('worker', 'set_brief_state', {
@@ -950,14 +950,16 @@ it('keeps the Briefs tab titled "Briefs" while seeding persistent BriefBar immed
 
   // Returning to the list and opening cold brief2 in a new tab uses brief2's title on frame 1
   // while the Briefs tab remains titled "Briefs".
-  act(() => bar.querySelector<HTMLButtonElement>('button[aria-label="Back to briefs"]')!.click());
+  act(() =>
+    bar.querySelector<HTMLButtonElement>('button[aria-label="Back to artifacts"]')!.click(),
+  );
   await act(async () =>
     container
       .querySelector<HTMLButtonElement>('button[aria-label="Open Earlier brief in new tab"]')!
       .click(),
   );
   expect(document.getElementById(`tab-plan:${brief2.id}`)?.textContent).toBe('Earlier brief');
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
 });
 
 it('rapid cycling A -> B -> C while B is pending keeps BriefBar mounted, never marks unseen B read, and ignores stale B resolution over C', async () => {
@@ -1010,10 +1012,10 @@ it('rapid cycling A -> B -> C while B is pending keeps BriefBar mounted, never m
 
   // Step A -> B while B is held pending.
   await act(async () =>
-    barNode.querySelector<HTMLButtonElement>('button[aria-label="Next brief"]')!.click(),
+    barNode.querySelector<HTMLButtonElement>('button[aria-label="Next artifact"]')!.click(),
   );
   expect(container.querySelector('.brief-bar')).toBe(barNode);
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(barNode.querySelector('.brief-bar-title')?.textContent).toBe('Earlier brief');
   expect(barNode.querySelector('.brief-bar-position')?.textContent).toBe('2 / 3');
   expect(container.textContent).toContain('Loading brief…');
@@ -1024,7 +1026,7 @@ it('rapid cycling A -> B -> C while B is pending keeps BriefBar mounted, never m
     window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', bubbles: true }));
   });
   expect(container.querySelector('.brief-bar')).toBe(barNode);
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(barNode.querySelector('.brief-bar-title')?.textContent).toBe('Oldest active brief');
   expect(barNode.querySelector('.brief-bar-position')?.textContent).toBe('3 / 3');
 
@@ -1034,7 +1036,7 @@ it('rapid cycling A -> B -> C while B is pending keeps BriefBar mounted, never m
 
   await act(async () => gates.get(brief2.id)!.resolve({ ...unreadBrief2 }));
   expect(container.querySelector('.brief-bar')).toBe(barNode);
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(barNode.querySelector('.brief-bar-title')?.textContent).toBe('Oldest active brief');
   expect(barNode.querySelector('.brief-bar-position')?.textContent).toBe('3 / 3');
   expect(container.querySelector('.plan-preview')?.textContent).toContain('Oldest');
@@ -1048,10 +1050,10 @@ it('rapid cycling A -> B -> C while B is pending keeps BriefBar mounted, never m
   // Stepping back to B hits the cache warmed by B's late response with zero loading state
   // and now marks B read since its body is rendered and visible.
   await act(async () =>
-    barNode.querySelector<HTMLButtonElement>('button[aria-label="Previous brief"]')!.click(),
+    barNode.querySelector<HTMLButtonElement>('button[aria-label="Previous artifact"]')!.click(),
   );
   expect(container.querySelector('.brief-bar')).toBe(barNode);
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(barNode.querySelector('.brief-bar-title')?.textContent).toBe('Earlier brief');
   expect(container.textContent).not.toContain('Loading brief…');
   expect(container.querySelector('.plan-preview')?.textContent).toContain('Earlier');
@@ -1133,7 +1135,7 @@ it('proactively prefetches adjacent cold briefs so stepping Next renders full bo
   const brief2CallsBefore = planCalls.filter((id) => id === brief2.id).length;
   await act(async () => gates.get(brief2.id)!.resolve({ ...brief2 }));
   await act(async () =>
-    container.querySelector<HTMLButtonElement>('button[aria-label="Next brief"]')!.click(),
+    container.querySelector<HTMLButtonElement>('button[aria-label="Next artifact"]')!.click(),
   );
   expect(container.textContent).not.toContain('Loading brief…');
   expect(container.querySelector('.plan-preview')?.textContent).toContain('Earlier');
@@ -1212,7 +1214,7 @@ it('refreshes a newer brief revision in the background without flashing a loadin
   expect(container.textContent).not.toContain('Loading brief…');
   expect(container.textContent).not.toContain('Loading plan…');
   expect(container.querySelector('.plan-preview')?.textContent).toContain('Revision two body');
-  expect(document.getElementById('tab-briefs')?.textContent).toBe('Briefs');
+  expect(document.getElementById('tab-briefs')?.textContent).toBe('Artifacts');
   expect(container.querySelector('.brief-bar-title')?.textContent).toBe('Morning brief v3');
 
   // Once rev-3 resolves, the preview updates seamlessly in place.
@@ -1266,7 +1268,7 @@ it('keeps a stable BriefBar shell and brief-specific loading copy when opening a
     ),
   );
 
-  expect(container.querySelector('.brief-bar button[aria-label="Go to Briefs"]')).not.toBeNull();
+  expect(container.querySelector('.brief-bar button[aria-label="Go to Artifacts"]')).not.toBeNull();
   expect(container.textContent).toContain('Loading brief…');
   expect(container.textContent).not.toContain('Loading plan…');
 });
@@ -1525,7 +1527,7 @@ it('downloads a brief from the toolbar and from the menu of its tab while anothe
   });
   const download = [
     ...document.querySelectorAll<HTMLButtonElement>('.editor-tab-menu [role="menuitem"]'),
-  ].find((button) => button.textContent?.trim() === 'Download brief')!;
+  ].find((button) => button.textContent?.trim() === 'Download artifact')!;
   await act(async () => download.click());
   await vi.waitFor(() => expect(savedNames()).toEqual([name, name]));
 });

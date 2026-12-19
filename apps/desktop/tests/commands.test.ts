@@ -65,7 +65,7 @@ it('leaves out the keys of text boxes and the palette itself', () => {
   ])
     expect(ids).not.toContain(id);
   const openBriefs = commands.find((each) => each.id === 'open_briefs');
-  expect(openBriefs).toMatchObject({ title: 'Open Briefs', group: 'Go', enabled: true });
+  expect(openBriefs).toMatchObject({ title: 'Open Artifacts', group: 'Go', enabled: true });
 });
 
 it('enables a command only when the window can run it', () => {

@@ -1,0 +1,267 @@
+/* The Artifacts library as tiles (`ArtifactGallery.tsx`). */
+
+.artifact-gallery {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 24px;
+  display: grid;
+  /* Two tiles across a sidebar; in a full pane, tiles wide enough to read a page's headings. */
+  grid-template-columns: repeat(auto-fill, minmax(clamp(168px, 22%, 260px), 1fr));
+  gap: 20px 14px;
+}
+
+.artifact-tile {
+  min-width: 0;
+}
+
+.artifact-tile-open {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.artifact-tile-open:focus-visible {
+  outline: none;
+}
+
+/* The page, drawn small. */
+.artifact-tile-page {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--canvas);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 5%, transparent);
+  transition:
+    border-color 150ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.artifact-tile-open:hover .artifact-tile-page {
+  border-color: color-mix(in srgb, var(--text) 22%, var(--border));
+  box-shadow: 0 6px 18px -6px color-mix(in srgb, var(--text) 18%, transparent);
+  transform: translateY(-1px);
+}
+
+.artifact-tile-open:active .artifact-tile-page {
+  transform: translateY(0);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.artifact-tile-open:focus-visible .artifact-tile-page {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.artifact-tile-frame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: var(--artifact-page);
+  height: calc(var(--artifact-page) * 10 / 16);
+  border: 0;
+  transform: scale(var(--artifact-scale));
+  transform-origin: 0 0;
+  pointer-events: none;
+  background: var(--canvas);
+  transition: opacity 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Until its page has drawn, a frame stays out of sight, so a dark tile never flashes white. */
+.artifact-tile-page[data-state='loading'] .artifact-tile-frame {
+  opacity: 0;
+}
+
+/* While the page is read: the outline of a page, not a spinner. */
+.artifact-tile-page[data-state='loading']::before,
+.artifact-tile-page[data-state='loading']::after {
+  content: '';
+  position: absolute;
+  left: 9%;
+  border-radius: 3px;
+  background: var(--hover);
+  animation: artifact-tile-wait 1.4s ease-in-out infinite alternate;
+}
+
+.artifact-tile-page[data-state='loading']::before {
+  top: 14%;
+  width: 46%;
+  height: 9%;
+}
+
+.artifact-tile-page[data-state='loading']::after {
+  top: 32%;
+  width: 82%;
+  height: 34%;
+  animation-delay: 120ms;
+}
+
+@keyframes artifact-tile-wait {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* A Markdown artifact, or one whose page could not be read: its opening as text. */
+.artifact-tile-text {
+  position: absolute;
+  inset: 0;
+  display: block;
+  padding: 9% 9% 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+  white-space: pre-line;
+  mask-image: linear-gradient(to bottom, #000 62%, transparent);
+}
+
+.artifact-tile-text strong {
+  display: block;
+  margin-bottom: 0.6em;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.25;
+  font-weight: 600;
+  white-space: normal;
+  text-wrap: balance;
+}
+
+.artifact-tile-caption {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 0 2px;
+}
+
+.artifact-tile-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.artifact-tile-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.artifact-tile-unread {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--unread);
+}
+
+.artifact-tile-open:has(.artifact-tile-unread) .artifact-tile-title {
+  font-weight: 600;
+}
+
+.artifact-tile-meta {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.artifact-tile-meta time {
+  flex: none;
+}
+
+.artifact-tile-owner {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artifact-tile-owner::before {
+  content: '·';
+  margin-right: 6px;
+}
+
+/* Gallery or list: the same segmented control as the library's filters. */
+.artifact-view-switch {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  margin-top: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.artifact-view-switch button {
+  display: grid;
+  place-items: center;
+  padding: 4px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.artifact-view-switch button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.artifact-view-switch button.active {
+  color: var(--text);
+  background: var(--canvas);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.artifact-view-switch svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.35;
+  stroke-linecap: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artifact-tile-page,
+  .artifact-tile-frame {
+    transition: none;
+  }
+  .artifact-tile-open:hover .artifact-tile-page {
+    transform: none;
+  }
+  .artifact-tile-page[data-state='loading']::before,
+  .artifact-tile-page[data-state='loading']::after {
+    animation: none;
+  }
+}
+
+/* In a sidebar the search keeps room to type, and the filters wrap below it. */
+.brief-list .index-filters {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.brief-list .file-list-search {
+  flex: 1 1 220px;
+}

@@ -2159,6 +2159,12 @@ async fn execute_inner(
             if !agent && input["humanCreated"] == true {
                 settings["userModelAt"] = json!(crate::store::utc_now());
             }
+            let warp = input["warp"]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty());
+            let mut warps_changed = false;
+            let mut moved = Vec::new();
             let mut calls = std::collections::HashMap::new();
             // Saved after the store lock drops: each one re-records its call's
             // item through the normal event path.
@@ -2206,7 +2212,27 @@ async fn execute_inner(
                     ),
                     json!({"source": source, "path": path, "model": imported.model}),
                 )?;
-                Ok(json!(thread))
+                // The project it belonged to in Claude Code or Codex becomes its warp: one of
+                // this daemon's own by that name, else a new one. Part of the import, so a
+                // retry of one that stopped here makes the thread and its place again.
+                let Some(project) = warp else {
+                    return Ok(json!(thread));
+                };
+                let wanted = project.to_lowercase();
+                let (created, assigned) = store.atomically("import_warp", |store| {
+                    let existing = store.warps()?.into_iter().find(|warp| {
+                        warp.shared_host.is_none() && warp.name.to_lowercase() == wanted
+                    });
+                    let created = existing.is_none();
+                    let warp = match existing {
+                        Some(warp) => warp,
+                        None => store.create_warp(project)?,
+                    };
+                    Ok((created, store.assign_warp(id, Some(&warp.id))?))
+                })?;
+                warps_changed = created;
+                moved = assigned;
+                Ok(json!(store.thread(id)?))
             })();
             // A thread whose history did not all land is no import: it goes, and a retry makes it
             // whole.
@@ -2219,6 +2245,12 @@ async fn execute_inner(
                     return Err(error);
                 }
             };
+            if warps_changed {
+                crate::warps::emit_warps(core)?;
+            }
+            if !moved.is_empty() {
+                crate::warps::emit_threads(core, &moved)?;
+            }
             for viewed in &imported_images {
                 crate::agent::record_viewed_image(core, id, viewed)?;
             }
@@ -2436,13 +2468,21 @@ async fn execute_inner(
             core.emit("river-pilot-open-document", id)?;
             plan_result(plan, agent)
         }
-        "create_brief" => plan_result(
-            state
-                .store
-                .lock()
-                .with_journal_actor(actor, |store| store.create_brief(id, input.clone()))?,
-            agent,
-        ),
+        "create_brief" => {
+            // An agent's new brief opens in its thread's pane beside the chat, as a new plan
+            // does; one the user saves from a reply is opened by the window that saved it.
+            let brief = state.store.lock().with_journal_actor(actor, |store| {
+                let brief = store.create_brief(id, input.clone())?;
+                if agent && let Some(artifact) = brief["id"].as_str() {
+                    store.patch(json!({"id": id, "document": format!("artifact:{artifact}")}))?;
+                }
+                Ok(brief)
+            })?;
+            if agent {
+                core.emit("river-pilot-open-document", id)?;
+            }
+            plan_result(brief, agent)
+        }
         "update_brief" => {
             let (brief, edit_image_refs) =
                 state.store.lock().with_journal_actor(actor, |store| {

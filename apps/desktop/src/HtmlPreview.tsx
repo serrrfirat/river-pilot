@@ -2942,12 +2942,12 @@ export function HtmlPreview({
             {syntheticBrief && target ? (
               question.linkedResolutions?.length ? (
                 <>
-                  Allow this brief to answer decisions and send replies to{' '}
+                  Allow this artifact to answer decisions and send replies to{' '}
                   <ThreadReference id={target.threadId} label={titles[target.threadId]} />?
                 </>
               ) : (
                 <>
-                  Allow this brief to send replies to{' '}
+                  Allow this artifact to send replies to{' '}
                   <ThreadReference id={target.threadId} label={titles[target.threadId]} />?
                 </>
               )
@@ -2960,7 +2960,7 @@ export function HtmlPreview({
             role="img"
             tabIndex={0}
             aria-label="About page replies"
-            data-tooltip={`${here.name} runs sandboxed and offline: it cannot reach the web, your files, or River Pilot. It can send replies to this thread when you click or press a key inside it. Each reply shows "From ${here.name}" in the chat, and the agent is told it came from the page. Your choice is remembered for this ${syntheticBrief ? 'brief' : 'file'} in this thread across ${syntheticBrief ? 'brief' : 'file'} edits, thread switches, and restarts until you change it with the replies icon.`}
+            data-tooltip={`${here.name} runs sandboxed and offline: it cannot reach the web, your files, or River Pilot. It can send replies to this thread when you click or press a key inside it. Each reply shows "From ${here.name}" in the chat, and the agent is told it came from the page. Your choice is remembered for this ${syntheticBrief ? 'artifact' : 'file'} in this thread across ${syntheticBrief ? 'artifact' : 'file'} edits, thread switches, and restarts until you change it with the replies icon.`}
           >
             i
           </span>

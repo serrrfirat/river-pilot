@@ -1378,12 +1378,17 @@ it('opens custom ContentContextMenu on plain and selected text in PlanPane, Brie
     await act(async () => {});
     const briefPara = container.querySelector('.plan-preview .markdown p')!;
     expect((await rightClick(briefPara)).defaultPrevented).toBe(true);
-    expect(menuLabels()).toEqual(['Copy brief', 'Download brief']);
+    expect(menuLabels()).toEqual(['Copy artifact', 'Download artifact']);
     await dismissMenu();
 
     const briefPhrase = selectPhrase('research finding', container.querySelector('.plan-preview')!);
     expect((await rightClick(briefPhrase)).defaultPrevented).toBe(true);
-    expect(menuLabels()).toEqual(['Copy', 'Quote in message', 'Copy brief', 'Download brief']);
+    expect(menuLabels()).toEqual([
+      'Copy',
+      'Quote in message',
+      'Copy artifact',
+      'Download artifact',
+    ]);
     await dismissMenu();
 
     // 3. Unified DocumentReader: plain text -> Copy document; code -> Copy code + Copy document;

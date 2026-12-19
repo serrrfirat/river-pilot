@@ -270,13 +270,17 @@ function subject(
     case 'create_brief':
       return {
         verb: tense('Writing', 'Wrote'),
-        object: str(a.title) || 'brief',
+        object: str(a.title) || 'artifact',
         detail: str(a.summary),
       };
     case 'update_brief':
-      return { verb: tense('Revising', 'Revised'), object: str(a.title) || 'brief', detail: '' };
+      return { verb: tense('Revising', 'Revised'), object: str(a.title) || 'artifact', detail: '' };
     case 'read_brief':
-      return { verb: tense('Reading', 'Read'), object: a.id ? 'brief' : 'briefs', detail: '' };
+      return {
+        verb: tense('Reading', 'Read'),
+        object: a.id ? 'artifact' : 'artifacts',
+        detail: '',
+      };
     case 'delegate':
       return {
         verb: tense('Delegating', 'Delegated'),

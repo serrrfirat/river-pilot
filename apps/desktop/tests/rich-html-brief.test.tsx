@@ -826,7 +826,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
     });
     expect(container.querySelector('iframe.html-preview')).toBeNull();
     const editor = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief HTML"]',
+      'textarea[aria-label="Artifact HTML"]',
     );
     expect(editor).not.toBeNull();
     expect(editor?.value).toContain('<!DOCTYPE html>');
@@ -838,7 +838,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
       setter.call(editor!, 'temporary partial edit');
       editor!.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    expect(container.querySelector('textarea[aria-label="Brief HTML"]')).toBe(editor);
+    expect(container.querySelector('textarea[aria-label="Artifact HTML"]')).toBe(editor);
     expect(viewToggles().map((b) => b.textContent)).toEqual(['Preview']);
 
     // Restore HTML source, then switch back to Preview.
@@ -876,7 +876,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
       viewToggles()[0].click();
     });
     const editor = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief HTML"]',
+      'textarea[aria-label="Artifact HTML"]',
     );
     expect(editor?.value).toContain('<!DOCTYPE html>');
   });
@@ -918,7 +918,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
         viewToggles()[0].click();
       });
       const editor = container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Brief HTML"]',
+        'textarea[aria-label="Artifact HTML"]',
       );
       expect(editor?.value).toContain('<!DOCTYPE html>');
     } finally {
@@ -957,7 +957,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
       viewToggles()[0].click();
     });
     const editor = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief HTML"]',
+      'textarea[aria-label="Artifact HTML"]',
     )!;
     const editedHtml = `${SAMPLE_HTML_BRIEF}\n<!-- edited -->`;
     await act(async () => {
@@ -1016,7 +1016,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
       viewToggles()[0].click();
     });
     const editor2 = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief HTML"]',
+      'textarea[aria-label="Artifact HTML"]',
     )!;
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
@@ -1186,7 +1186,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
         viewToggles()[0].click();
       });
       const editor = container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Brief Markdown"]',
+        'textarea[aria-label="Artifact Markdown"]',
       )!;
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
       await act(async () => {
@@ -1299,7 +1299,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
         editorBtn.click();
       });
       const editorA = container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Brief Markdown"]',
+        'textarea[aria-label="Artifact Markdown"]',
       )!;
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
       await act(async () => {
@@ -1324,7 +1324,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
 
       // Type Draft B in the reopened pane while the old pane's recovery save is pending.
       const editorB = container.querySelector<HTMLTextAreaElement>(
-        'textarea[aria-label="Brief Markdown"]',
+        'textarea[aria-label="Artifact Markdown"]',
       )!;
       await act(async () => {
         setter.call(editorB, '# Draft B typed after reopen');
@@ -1396,7 +1396,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
       editorBtn.click();
     });
     const editor = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief Markdown"]',
+      'textarea[aria-label="Artifact Markdown"]',
     )!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     await act(async () => {
@@ -2839,7 +2839,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
     });
     expect(submitOutbox).not.toHaveBeenCalled();
     const consentStripe = container.querySelector('.html-preview-permission');
-    expect(consentStripe?.textContent).toContain('Allow this brief to send replies to');
+    expect(consentStripe?.textContent).toContain('Allow this artifact to send replies to');
     expect(consentStripe?.textContent).toContain(remoteOwner.title);
 
     // Clicking Always approves this brief, sends to remoteOwner on vm-mojing, echoes nonce,
@@ -3904,7 +3904,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
       sourceToggle.click();
     });
     const sourceArea = container.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief HTML"]',
+      'textarea[aria-label="Artifact HTML"]',
     )!;
     const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
     await act(async () => {
@@ -3979,7 +3979,7 @@ describe('Briefs pane Rich HTML rendering, theme sync, toggle, links, and invari
   });
 });
 describe('Settings toggle for Rich HTML briefs', () => {
-  it('renders under Agent -> Briefs, patches config.briefs.richHtml, and hides on older daemons', async () => {
+  it('renders under Agent -> Artifacts, patches config.briefs.richHtml, and hides on older daemons', async () => {
     await act(async () => {
       root.render(
         <Settings
@@ -3987,7 +3987,7 @@ describe('Settings toggle for Rich HTML briefs', () => {
           configPath="/fixture/config.toml"
           updates={updates}
           chatgpt={{ status: null, phase: null, error: '', act: vi.fn() }}
-          section={{ page: 'agent', group: 'Briefs' }}
+          section={{ page: 'agent', group: 'Artifacts' }}
           close={vi.fn()}
           fail={vi.fn()}
         />,
@@ -3999,10 +3999,10 @@ describe('Settings toggle for Rich HTML briefs', () => {
     );
     expect(toggle).not.toBeNull();
     expect(toggle?.checked).toBe(false);
-    expect(container.textContent).toContain('Rich HTML briefs');
-    expect(container.textContent).toContain('self-contained HTML briefs');
+    expect(container.textContent).toContain('Rich HTML artifacts');
+    expect(container.textContent).toContain('self-contained HTML pages');
     expect(container.textContent).toContain(
-      'Let HTML previews and Rich HTML briefs reply to threads',
+      'Let HTML previews and artifacts reply to threads',
     );
 
     await act(async () => {

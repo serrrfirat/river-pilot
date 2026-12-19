@@ -271,21 +271,22 @@ it('chooses how the workspace pane opens, saved on the device and followed from 
     [...container.querySelectorAll('[aria-label="Files and views open as"] [role="radio"]')].map(
       (tile) => tile.getAttribute('aria-checked') === 'true',
     );
-  expect(starts()).toEqual([true, false]);
+  // With no choice made, files and views open in a sidebar beside the chat.
+  expect(starts()).toEqual([false, true]);
   await act(async () =>
     container
       .querySelectorAll<HTMLButtonElement>(
         '[aria-label="Files and views open as"] [role="radio"]',
-      )[1]
+      )[0]
       .click(),
   );
-  expect(starts()).toEqual([false, true]);
-  expect(localStorage.getItem('river-pilot-pane-start')).toBe('beside');
-  expect(sessionStorage.getItem('river-pilot-pane-placement')).toBeNull();
-  // The tab strip's button sets the same choice, and the tiles follow it.
-  await act(async () => paneStart.set('takeover'));
   expect(starts()).toEqual([true, false]);
   expect(localStorage.getItem('river-pilot-pane-start')).toBe('takeover');
+  expect(sessionStorage.getItem('river-pilot-pane-placement')).toBeNull();
+  // The tab strip's button sets the same choice, and the tiles follow it.
+  await act(async () => paneStart.set('beside'));
+  expect(starts()).toEqual([false, true]);
+  expect(localStorage.getItem('river-pilot-pane-start')).toBe('beside');
 });
 
 it('saves full-width chat tables and hides the toggle for a host that cannot store it', async () => {

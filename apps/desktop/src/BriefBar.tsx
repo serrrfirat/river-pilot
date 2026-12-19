@@ -162,14 +162,14 @@ export function BriefBar({
   const archived = brief ? briefArchived(brief) : false;
   const hasMeta = Boolean(warp || (owner && onOpenOwner) || brief?.at);
   return (
-    <div className="brief-bar" role="toolbar" aria-label="Brief controls">
+    <div className="brief-bar" role="toolbar" aria-label="Artifact controls">
       <div className="brief-bar-nav">
         {onBack && (
           <button
             type="button"
             className="brief-bar-icon"
-            aria-label="Back to briefs"
-            title="Back to briefs"
+            aria-label="Back to artifacts"
+            title="Back to artifacts"
             onClick={onBack}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -188,8 +188,8 @@ export function BriefBar({
           <button
             type="button"
             className="brief-bar-icon"
-            aria-label="Go to Briefs"
-            title="Go to Briefs"
+            aria-label="Go to Artifacts"
+            title="Go to Artifacts"
             onClick={onOpenBriefsTab}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -204,13 +204,13 @@ export function BriefBar({
           </button>
         )}
         {onStep && position && position.total > 1 && (
-          <div className="brief-bar-pager" role="group" aria-label="Browse briefs">
+          <div className="brief-bar-pager" role="group" aria-label="Browse artifacts">
             <button
               type="button"
               className="brief-bar-icon"
-              aria-label="Previous brief"
+              aria-label="Previous artifact"
               disabled={!previous}
-              title={previous ? `Previous brief ([): ${previous.title}` : 'No newer brief'}
+              title={previous ? `Previous artifact ([): ${previous.title}` : 'No newer artifact'}
               onClick={() => previous && onStep(previous)}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -230,9 +230,9 @@ export function BriefBar({
             <button
               type="button"
               className="brief-bar-icon"
-              aria-label="Next brief"
+              aria-label="Next artifact"
               disabled={!next}
-              title={next ? `Next brief (]): ${next.title}` : 'No older brief'}
+              title={next ? `Next artifact (]): ${next.title}` : 'No older artifact'}
               onClick={() => next && onStep(next)}
             >
               <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
