@@ -1,8 +1,10 @@
 package ai.river.pilot
 
 import ai.river.pilot.kit.ApkDownloadClient
+import ai.river.pilot.kit.BriefDetail
 import ai.river.pilot.kit.ConnectionState
 import ai.river.pilot.kit.DashboardStore
+import ai.river.pilot.kit.DocRef
 import ai.river.pilot.kit.DocsStore
 import ai.river.pilot.kit.Direct
 import ai.river.pilot.kit.DirectLink
@@ -11,6 +13,11 @@ import ai.river.pilot.kit.DirectRefusal
 import ai.river.pilot.kit.DirectRoute
 import ai.river.pilot.kit.EndpointFate
 import ai.river.pilot.kit.HostState
+import ai.river.pilot.kit.HostedPR
+import ai.river.pilot.kit.MergeMethod
+import ai.river.pilot.kit.PlanBuild
+import ai.river.pilot.kit.PlanDetail
+import ai.river.pilot.kit.PullRequestTarget
 import ai.river.pilot.kit.IrohDiagnostics
 import ai.river.pilot.kit.IrohEndpoints
 import ai.river.pilot.kit.IrohPath
@@ -63,6 +70,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -101,12 +109,26 @@ sealed interface AppRoute {
         override val host: String get() = key.host
     }
 
-    data class Plan(override val host: String, val id: String) : AppRoute
+    data class Plan(override val host: String, val id: String, val owner: String = host) : AppRoute
 
-    data class Brief(override val host: String, val id: String) : AppRoute
+    data class Brief(override val host: String, val id: String, val pages: List<DocRef> = listOf(DocRef(host, id))) : AppRoute {
+        val ref = pages.firstOrNull { it.host == host && it.id == id } ?: DocRef(host, id)
+        // The stack owns the body, never the saved-state Bundle or an unbounded cache.
+        internal var lastRead: BriefDetail? = null
+    }
 }
 
 enum class Appearance { System, Light, Dark }
+
+enum class PaletteChoice(@get:StringRes val label: Int) {
+    Default(R.string.palette_default),
+    RiverPilot(R.string.palette_river_pilot),
+    Sakura(R.string.palette_sakura),
+    Clearwater(R.string.palette_clearwater),
+    Genesis(R.string.palette_genesis),
+}
+
+internal val readingPercentRange = 85..130 step 5
 
 /** The unpaired computer an Add a computer flow was opened for. */
 data class PairingTarget(
@@ -158,8 +180,29 @@ class AppModel(
     private val preferences = application.getSharedPreferences("river-pilot", Context.MODE_PRIVATE)
 
     val store: ThreadStore
+    internal val alerts = ThreadAlerts(application, this, scope)
+    private val quietRoutes = routes ?: { address: RiverPilotAddress -> route(address, quiet = true) }
+
+    internal suspend fun refreshAlerts() = alerts.refresh(
+        fetch = { pair -> alerts.fetchOnce(pair, quietRoutes, timing) },
+        release = { iroh.releaseAll() },
+    )
+
     val dashboard = DashboardStore()
-    val docs = DocsStore()
+    val docs = DocsStore(preferences.getString("brief-marks", null)) { marks ->
+        preferences.edit { putString("brief-marks", marks) }
+    }
+    var selectedPR by mutableStateOf<HostedPR?>(null)
+
+    // Confirmed actions live beyond the screen that submitted them.
+    fun buildPlan(plan: PlanDetail, confirmed: PlanBuild) {
+        scope.launch { docs.build(store, plan, confirmed) }
+    }
+
+    fun mergePR(confirmed: PullRequestTarget, method: MergeMethod) {
+        scope.launch { dashboard.merge(confirmed, method, store) }
+    }
+
     // Requested locale to installed speech tag; null means checked but not installed.
     internal val dictationSupport = mutableStateMapOf<String, String?>()
     val updates =
@@ -258,7 +301,7 @@ class AppModel(
                 try {
                     unpairOnce(
                         removing,
-                        routes ?: { address -> route(address, quiet = true) },
+                        quietRoutes,
                         Dispatchers.Default.limitedParallelism(1),
                         timing,
                     )
@@ -376,6 +419,48 @@ class AppModel(
         preferences.edit { putString("appearance", value.name) }
     }
 
+    var palette by mutableStateOf(PaletteChoice.entries.firstOrNull { it.name == preferences.getString("palette", null) } ?: PaletteChoice.Default)
+        private set
+    var pureBlack by mutableStateOf(preferences.getBoolean("pureBlack", false))
+        private set
+    var readingPercent by mutableIntStateOf(preferences.getInt("readingPercent", 100).takeIf { it in readingPercentRange } ?: 100)
+        private set
+
+    fun choosePalette(value: PaletteChoice) {
+        palette = value
+        preferences.edit { putString("palette", value.name) }
+    }
+
+    fun choosePureBlack(value: Boolean) {
+        pureBlack = value
+        preferences.edit { putBoolean("pureBlack", value) }
+    }
+
+    fun chooseReadingPercent(value: Int) {
+        require(value in readingPercentRange)
+        readingPercent = value
+        preferences.edit { putInt("readingPercent", value) }
+    }
+
+    var cacheClearJob by mutableStateOf<Job?>(null)
+        private set
+    var cacheClearFailed by mutableStateOf(false)
+        private set
+
+    // A confirmed clear must finish even if the row scrolls away or Settings closes.
+    fun clearSavedCache() {
+        if (cacheClearJob?.isActive == true) return
+        cacheClearFailed = false
+        cacheClearJob = scope.launch {
+            try {
+                store.clearSavedCache()
+            } catch (problem: IOException) {
+                store.error.value = problem.message
+                cacheClearFailed = true
+            }
+        }
+    }
+
     /** Settings covers every other screen, so opening a thread closes it. */
     var showSettings by mutableStateOf(false)
     /** Whether the Add a computer pairing screen is shown (from Settings or an unpaired thread). */
@@ -452,12 +537,20 @@ class AppModel(
         }
     }
 
-    var sidebarNeedsYou by mutableStateOf(preferences.getBoolean("sidebarNeedsYou", false))
+    var collapsedWarps by mutableStateOf(preferences.getStringSet("collapsedWarps", null).orEmpty())
         private set
 
-    fun filterSidebar(needsYou: Boolean) {
-        sidebarNeedsYou = needsYou
-        preferences.edit { putBoolean("sidebarNeedsYou", needsYou) }
+    fun toggleWarp(sectionId: String) {
+        collapsedWarps = if (sectionId in collapsedWarps) collapsedWarps - sectionId else collapsedWarps + sectionId
+        preferences.edit { putStringSet("collapsedWarps", collapsedWarps) }
+    }
+
+    var showRequestPill by mutableStateOf(preferences.getBoolean("showRequestPill", true))
+        private set
+
+    fun chooseRequestPill(show: Boolean) {
+        showRequestPill = show
+        preferences.edit { putBoolean("showRequestPill", show) }
     }
 
     var foldIdleThreads by mutableStateOf(preferences.getBoolean(FOLD_IDLE_THREADS, true))
@@ -554,6 +647,7 @@ class AppModel(
                 },
                 io = Dispatchers.IO,
             )
+        store.threadStarts.pairedDevice = { pairingFor(it)?.device }
         store.onHostSynced = { scheduleAutoDirectPair() }
         drafts = QuestionDrafts(store, scope)
         multiRelay?.let { relay ->
@@ -893,6 +987,7 @@ class AppModel(
         val remaining = pairings.filterNot { it.hostId == hostId }
         pairingsStore.saveAll(remaining)
         pairings = remaining
+        alerts.forget(target)
         if (remaining.isEmpty()) {
             directPairErrors.clear()
             showSettings = false
@@ -1015,6 +1110,7 @@ class AppModel(
                 val remaining = pairings.filterNot { it.hostId == hostId }
                 pairingsStore.saveAll(remaining)
                 pairings = remaining
+                alerts.forget(existing)
                 if (remaining.isEmpty()) {
                     directPairErrors.clear()
                     showSettings = false
@@ -1082,6 +1178,7 @@ class AppModel(
         if (next != pairings) {
             pairingsStore.saveAll(next)
             pairings = next
+            if (replaced != null) alerts.forget(replaced) else alerts.reconcile()
             replaced?.let { before ->
                 if (before != welcomed) stopUsing(before, next)
             }
@@ -1105,8 +1202,17 @@ class AppModel(
     }
 
     private fun pruneRoutesFor(hostId: String) {
+        if (selectedPR?.hostId == hostId || selectedPR?.threadKey?.host == hostId) selectedPR = null
+        dashboard.forget(hostId)
         for (tab in paths.keys.toList()) {
-            paths[tab] = paths[tab].orEmpty().filterNot { it.host == hostId }
+            paths[tab] = paths[tab].orEmpty().mapNotNull { route ->
+                when {
+                    route.host == hostId -> null
+                    route is AppRoute.Brief && route.pages.any { it.host == hostId } ->
+                        route.copy(pages = route.pages.filterNot { it.host == hostId }).also { it.lastRead = route.lastRead }
+                    else -> route
+                }
+            }
         }
     }
 
@@ -1175,6 +1281,7 @@ class AppModel(
     fun start() {
         if (started) return
         started = true
+        alerts.foreground()
         store.start()
         updates.start()
         // The app's launch: one try at each River Pilot still being told it was forgotten.
@@ -1206,6 +1313,7 @@ class AppModel(
      */
     internal fun backgrounded() {
         backgrounded = true
+        alerts.background()
         cancelDirectPair(requeueAuto = true)
         freshness.backgrounded(SystemClock.elapsedRealtime())
         updates.onBackgrounded()
@@ -1218,6 +1326,7 @@ class AppModel(
                 if (pairingState is PairingState.Pairing) return@launch
                 if (relay.pause()) {
                     iroh.releaseAll(keep = relay.activePairingEndpoints())
+                    alerts.paused()
                 }
             }
     }
@@ -1231,6 +1340,7 @@ class AppModel(
         // An offline language may have been installed while the app was in the background.
         if (backgrounded) dictationSupport.filterValues { it == null }.keys.forEach(dictationSupport::remove)
         backgrounded = false
+        alerts.foreground()
         pauseJob?.cancel()
         pauseJob = null
         networkChanges.foregrounded()
@@ -1264,6 +1374,13 @@ class AppModel(
             target.hostName?.let { putString("pairingTargetHostName", it) }
         }
         for ((tab, stack) in paths) {
+            putStringArrayList("owners_${tab.name}", ArrayList(stack.map {
+                when (it) {
+                    is AppRoute.Plan -> it.owner
+                    is AppRoute.Brief -> it.ref.owner
+                    is AppRoute.Thread -> it.host
+                }
+            }))
             putStringArrayList(
                 "routes_${tab.name}",
                 ArrayList(
@@ -1280,19 +1397,28 @@ class AppModel(
     }
 
     internal fun restoreNavigation(state: Bundle) {
+        // Activity recreation retains the application model. Keep the open reader and
+        // its frozen page order without parceling document bodies or an entire library.
+        val retained = paths.toMap()
         paths.clear()
         for (tab in AppTab.entries) {
             val typed = state.getStringArrayList("routes_${tab.name}")
             if (typed != null) {
+                val owners = state.getStringArrayList("owners_${tab.name}")
                 paths[tab] =
-                    typed.chunked(3).mapNotNull { parts ->
-                        val kind = parts.getOrNull(0) ?: return@mapNotNull null
-                        val host = parts.getOrNull(1) ?: return@mapNotNull null
-                        val id = parts.getOrNull(2) ?: return@mapNotNull null
+                    typed.chunked(3).mapIndexedNotNull { index, parts ->
+                        val kind = parts.getOrNull(0) ?: return@mapIndexedNotNull null
+                        val host = parts.getOrNull(1) ?: return@mapIndexedNotNull null
+                        val id = parts.getOrNull(2) ?: return@mapIndexedNotNull null
+                        val owner = owners?.getOrNull(index) ?: host
                         when (kind) {
                             "thread" -> AppRoute.Thread(ThreadKey(host, id))
-                            "plan" -> AppRoute.Plan(host, id)
-                            "brief" -> AppRoute.Brief(host, id)
+                            "plan" -> AppRoute.Plan(host, id, owner)
+                            "brief" -> {
+                                val ref = DocRef(host, id, owner)
+                                (retained[tab]?.getOrNull(index) as? AppRoute.Brief)?.takeIf { it.ref == ref }
+                                    ?: AppRoute.Brief(host, id, listOf(ref))
+                            }
                             else -> null
                         }
                     }
@@ -1357,20 +1483,33 @@ class AppModel(
         return false
     }
 
+    /** A sidebar selection replaces the detail pane. Links inside that pane still push. */
+    internal fun selectThread(key: ThreadKey) {
+        paths[selectedTab] = listOf(AppRoute.Thread(key))
+    }
+
     fun open(key: ThreadKey) {
         openRoute(AppRoute.Thread(key))
     }
 
-    fun openPlan(hostId: String, id: String) {
-        openRoute(AppRoute.Plan(hostId, id))
+    fun openPlan(hostId: String, id: String, owner: String = hostId) {
+        openRoute(AppRoute.Plan(hostId, id, owner))
     }
 
-    fun openBrief(hostId: String, id: String) {
-        openRoute(AppRoute.Brief(hostId, id))
+    fun openBrief(hostId: String, id: String, pages: List<DocRef> = listOf(DocRef(hostId, id))) {
+        openRoute(AppRoute.Brief(hostId, id, pages))
+    }
+
+    /** Replace the reader so Back returns to the grid, not every previously read page. */
+    internal fun pageBrief(route: AppRoute.Brief, index: Int) {
+        val next = route.pages.getOrNull(index) ?: return
+        if (currentRoute != route) return
+        paths[selectedTab] = paths[selectedTab].orEmpty().dropLast(1) + route.copy(host = next.host, id = next.id)
     }
 
     private fun openRoute(destination: AppRoute) {
         if (currentRoute != destination) paths[selectedTab] = paths[selectedTab].orEmpty() + destination
+        selectedPR = null
         showSettings = false
         closeAddComputer()
     }
@@ -1382,6 +1521,13 @@ class AppModel(
     fun select(tab: AppTab) {
         if (selectedTab == tab) paths.remove(tab)
         selectedTab = tab
+    }
+
+    /** The Threads list owns move progress and Undo, even for a chat opened from another tab. */
+    internal fun showThreadListAfterMove() {
+        if (selectedTab != AppTab.Threads) back()
+        paths.remove(AppTab.Threads)
+        selectedTab = AppTab.Threads
     }
 
     fun chooseOrderingHost(id: String) {
@@ -1436,7 +1582,10 @@ class AppModel(
 }
 
 class RiverPilotApplication : Application() {
-    private val lazyModel = lazy { AppModel(this).also { it.start() } }
+    // Share endpoint ownership, but only the activity starts the live store and its outbox.
+    private val shared = lazy { AppModel(this) }
+    internal val refreshModel: AppModel get() = modelOverride ?: shared.value
+    private val lazyModel = lazy { shared.value.also { it.start() } }
     internal var modelOverride: AppModel? = null
     val model: AppModel get() = modelOverride ?: lazyModel.value
 

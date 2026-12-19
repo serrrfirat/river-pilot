@@ -18,7 +18,7 @@ use river_pilot_harness::{
     dialect::Dialect,
     responses::{
         CLIENT_REQUIRED, Completion, EventSink, ModelEntry, Request, RequestError,
-        SHARING_REQUIRED, StreamEvent, TERMS_REQUIRED,
+        SHARING_REQUIRED, StreamEvent, TERMS_REQUIRED, TRACE_SHARING_REQUIRED,
     },
     tools::BoxFuture,
 };
@@ -71,6 +71,11 @@ pub trait Account: SessionAuth {
     }
     /// What the account is called where the user signs in.
     fn label(&self) -> String;
+    /// Models known not to work on this sign-in's fixed catalog. A provider
+    /// that lists its own models remains authoritative for its account.
+    fn excludes_fixed_model(&self, _: &str) -> bool {
+        false
+    }
     /// Whether `pinned` can pin this account: whether Tab suggestions
     /// (`crate::next_message`) may use it. An account that cannot is never
     /// offered for them.
@@ -445,23 +450,21 @@ pub(crate) fn sync_session_source(
     }
 }
 
-/// Publishes `notice` only if `scope_key`'s explicit epoch is still
-/// `expected_epoch` (and, when `refusal` is provided for a refusal/pause
-/// notice, that specific `refusal_generation` is still active and neither
-/// recovered nor superseded by a newer refusal), checked atomically under
-/// the canonical `account_epochs -> notices -> SharedBackoff` lock order.
+/// Returns true if the notice was published. The account epoch and any
+/// refusal must still be current: neither recovered nor superseded. Check
+/// both under the `account_epochs -> notices -> SharedBackoff` lock order.
 fn show_status_notice_for_epoch(
     core: &Core,
     scope_key: &str,
     expected_epoch: u64,
     refusal: Option<(&SharedBackoff, Option<u64>)>,
     notice: crate::errors::Notice,
-) {
+) -> bool {
     {
         let entries = core.state.catalog.account_epochs.lock();
         let current_epoch = entries.get(scope_key).map_or(1, |entry| entry.epoch);
         if current_epoch != expected_epoch {
-            return;
+            return false;
         }
         let mut notices = core.state.notices.lock();
         if let Some((backoff, refusal_generation)) = refusal {
@@ -470,12 +473,13 @@ fn show_status_notice_for_epoch(
                 None => backoff.has_unrecovered_refusal(),
             };
             if !still_current {
-                return;
+                return false;
             }
         }
         crate::errors::insert_notice_locked(&mut notices, notice);
     }
     crate::errors::emit_notices(core);
+    true
 }
 
 /// Withdraws any status notice for `notice_tag` only if `scope_key`'s explicit
@@ -854,7 +858,21 @@ impl Catalog {
         } else {
             Vec::new()
         };
-        Ok(offered(provider, listing))
+        Ok(self.offered(provider, listing))
+    }
+
+    fn excludes_fixed(&self, provider: &Provider, id: &str) -> bool {
+        !provider.models.listed()
+            && provider
+                .account()
+                .and_then(|name| self.accounts.get(name))
+                .is_some_and(|account| account.excludes_fixed_model(id))
+    }
+
+    fn offered(&self, provider: &Provider, listing: Vec<ModelEntry>) -> Vec<ModelEntry> {
+        let mut entries = offered(provider, listing);
+        entries.retain(|entry| !self.excludes_fixed(provider, &entry.id));
+        entries
     }
 
     /// `models` as far as it is known without asking anyone: the last
@@ -863,7 +881,7 @@ impl Catalog {
     fn known_models(&self, provider: &Provider) -> Option<Vec<ModelEntry>> {
         self.accounts.require_ready(provider).ok()?;
         if !provider.models.listed() {
-            return Some(offered(provider, Vec::new()));
+            return Some(self.offered(provider, Vec::new()));
         }
         let slot = self.listings.lock().get(&listing_key(provider)).cloned()?;
         let models = slot.cached.read().as_ref()?.models.clone();
@@ -1087,14 +1105,25 @@ impl Catalog {
             return Ok(Some(name.to_owned()));
         }
         let ids = self.listed(config).await?;
+        // Exact references take precedence over nicknames even when the
+        // provider has stopped offering them. Never turn one into a sibling
+        // model or the same ID on a different billing account.
+        if let Some((provider, id)) = self
+            .excluded_route(config, name, Asking::Listed, tokio::time::Instant::now())
+            .await
+        {
+            return Ok(Some(format!("{}/{id}", provider.id)));
+        }
         if ids.is_empty() {
             warn!(%name, "no provider listed models; using the name as given");
             return Ok(Some(name.to_owned()));
         }
         let order = order(config);
-        let reviewer = prefer_reviewer
-            .then(|| reviewer_in(&config.review.model, &ids, &order).ok())
-            .flatten();
+        let reviewer = if prefer_reviewer {
+            self.listed_reviewer(config, &ids, &order).await.ok()
+        } else {
+            None
+        };
         resolve_in(name, &ids, &order, reviewer.as_deref())
     }
 
@@ -1197,13 +1226,13 @@ impl Catalog {
         }
     }
 
-    /// The model new threads take by default: `defaultModel` while a
-    /// configured provider serves it, or while a provider that might could
-    /// not be asked, else the one `recommended` picks. A default nothing
-    /// serves, such as the built-in one with only a hosted sign-in set up,
-    /// would fail every turn. `asking` lists providers not listed yet; else
-    /// only what is known already counts, and it never waits.
+    /// A listing can be incomplete after a restart. Only substitute a
+    /// recommendation for the built-in default or a deployment handle,
+    /// never for a model the user chose.
     pub async fn served_default(&self, config: &Config, asking: Asking) -> String {
+        if config.default_model_explicit && !handle_reference(config, &config.default_model) {
+            return config.default_model.clone();
+        }
         self.served_default_before(
             config,
             asking,
@@ -1212,6 +1241,64 @@ impl Catalog {
         .await
     }
 
+    /// Resolve a cold default after the first listing, not as a nickname.
+    /// Before that listing the host may know only the installer seed.
+    pub(crate) async fn default_for_create(&self, config: &Config) -> Result<String> {
+        let model = &config.default_model;
+        let qualified = crate::provider::split(&config.providers, model).is_some();
+        if config.default_model_explicit && qualified && !handle_reference(config, model) {
+            return Ok(model.clone());
+        }
+        let ids = self.listed(config).await?;
+        if config.default_model_explicit
+            && let Some((provider, id)) = self
+                .excluded_route(config, model, Asking::Listed, tokio::time::Instant::now())
+                .await
+        {
+            return Ok(format!("{}/{id}", provider.id));
+        }
+        let selected = self.served_default(config, Asking::Listed).await;
+        if selected != *model || qualified {
+            return Ok(selected);
+        }
+        Ok(config
+            .providers
+            .iter()
+            .map(|provider| format!("{}/{model}", provider.id))
+            .find(|reference| ids.contains(reference))
+            .unwrap_or_else(|| model.clone()))
+    }
+
+    /// A bare ID routes in provider order. Removing a model from one
+    /// subscription must not redirect its threads to a later API key.
+    async fn excluded_route<'a>(
+        &self,
+        config: &'a Config,
+        model: &'a str,
+        asking: Asking,
+        deadline: tokio::time::Instant,
+    ) -> Option<(&'a Provider, &'a str)> {
+        if let Some((provider, id)) = crate::provider::split(&config.providers, model) {
+            return self.excludes_fixed(provider, id).then_some((provider, id));
+        }
+        let index = config
+            .providers
+            .iter()
+            .position(|p| self.excludes_fixed(p, model))?;
+        for earlier in self.usable(&config.providers[..index]) {
+            if self
+                .offers_before(earlier, asking, deadline)
+                .await
+                .is_ok_and(|entries| entries.iter().any(|entry| entry.id == model))
+            {
+                return None;
+            }
+        }
+        Some((&config.providers[index], model))
+    }
+
+    /// A served alternative for automatic selection or for the composer
+    /// to offer when the configured model is unavailable.
     async fn served_default_before(
         &self,
         config: &Config,
@@ -1219,6 +1306,45 @@ impl Catalog {
         deadline: tokio::time::Instant,
     ) -> String {
         let default = &config.default_model;
+        if let Some((provider, id)) = self.excluded_route(config, default, asking, deadline).await {
+            // A provider earlier in the routing order might serve this ID.
+            // Defer automatic selection until the first listing has finished.
+            if asking == Asking::Known
+                && crate::provider::split(&config.providers, default).is_none()
+                && self
+                    .usable(&config.providers)
+                    .into_iter()
+                    .take_while(|p| p.id != provider.id)
+                    .any(|p| self.known_models(p).is_none())
+            {
+                return default.clone();
+            }
+            if let Some(pick) = self
+                .recommended_before(std::slice::from_ref(provider), asking, deadline)
+                .await
+            {
+                return pick;
+            }
+            // A disconnected subscription must not suppress a configured
+            // local runtime, or silently switch a saved choice to an API key.
+            if !config.default_model_explicit && default == id {
+                for local in config.providers.iter().filter(|p| {
+                    matches!(p.credential, river_pilot_harness::Credential::None)
+                        && crate::provider::is_loopback_url(&p.base_url)
+                }) {
+                    if asking == Asking::Known && self.known_models(local).is_none() {
+                        return default.clone();
+                    }
+                    if let Some(pick) = self
+                        .recommended_before(std::slice::from_ref(local), asking, deadline)
+                        .await
+                    {
+                        return pick;
+                    }
+                }
+            }
+            return format!("{}/{id}", provider.id);
+        }
         // A deployment handle is never the default to keep, however it
         // came to be saved (`crate::app::is_deployment_handle`).
         let served = if handle_reference(config, default) {
@@ -1226,8 +1352,14 @@ impl Catalog {
         } else {
             self.serves_before(config, default, asking, deadline).await
         };
-        if served == Some(false)
-            && let Some(recommended) = self.recommended_before(config, asking, deadline).await
+        if (served == Some(false)
+            || (served.is_none()
+                && asking == Asking::Listed
+                && !config.default_model_explicit
+                && crate::provider::split(&config.providers, default).is_none()))
+            && let Some(recommended) = self
+                .recommended_before(&config.providers, asking, deadline)
+                .await
         {
             return recommended;
         }
@@ -1244,7 +1376,7 @@ impl Catalog {
     ) -> Result<Vec<ModelEntry>> {
         match asking {
             Asking::List => self.models_before(provider, false, deadline).await,
-            Asking::Known => self.known_models(provider).context("not listed yet"),
+            Asking::Known | Asking::Listed => self.known_models(provider).context("not listed yet"),
         }
     }
 
@@ -1321,7 +1453,7 @@ impl Catalog {
     /// listed.
     pub async fn recommended(&self, config: &Config, asking: Asking) -> Option<String> {
         self.recommended_before(
-            config,
+            &config.providers,
             asking,
             tokio::time::Instant::now() + LISTING_TIMEOUT,
         )
@@ -1330,11 +1462,11 @@ impl Catalog {
 
     async fn recommended_before(
         &self,
-        config: &Config,
+        providers: &[Provider],
         asking: Asking,
         deadline: tokio::time::Instant,
     ) -> Option<String> {
-        let usable = self.usable(&config.providers);
+        let usable = self.usable(providers);
         let first_run: Vec<&Provider> = usable
             .iter()
             .copied()
@@ -1357,6 +1489,7 @@ impl Catalog {
                     .map(|models| {
                         models
                             .into_iter()
+                            .filter(|entry| entry.chat.tools != Some(false))
                             .map(|entry| entry.id)
                             .filter(|id| crate::app::is_chat_model(id))
                             .collect::<Vec<_>>()
@@ -1380,10 +1513,22 @@ impl Catalog {
         }
         let all = || listings.iter().flatten();
         let recommended = all().find_map(|(provider, models)| {
-            let preset = crate::provider::preset(&provider.preset)?;
-            models
-                .contains(&preset.recommended_model)
-                .then(|| format!("{}/{}", provider.id, preset.recommended_model))
+            // The migration bridge writes the session but not a preset ID.
+            let chatgpt =
+                provider.account() == Some(crate::oauth::CHATGPT) && !provider.models.listed();
+            let preset = crate::provider::preset(if chatgpt {
+                crate::oauth::CHATGPT
+            } else {
+                &provider.preset
+            })?;
+            let pick = &preset.recommended_model;
+            if models.contains(pick) {
+                Some(format!("{}/{}", provider.id, pick))
+            } else if chatgpt && self.excludes_fixed(provider, pick) {
+                models.first().map(|id| format!("{}/{id}", provider.id))
+            } else {
+                None
+            }
         });
         // Only a provider whose preset names a pick of its own looks to the
         // others': a gateway of one's own keeps the model its check
@@ -1433,11 +1578,27 @@ impl Catalog {
 
     /// The model a `role: "reviewer"` spawn with no `model` gets: `[review] model`.
     pub async fn reviewer(&self, config: &Config) -> Result<String> {
-        reviewer_in(
-            &config.review.model,
-            &self.listed(config).await?,
-            &order(config),
-        )
+        self.listed_reviewer(config, &self.listed(config).await?, &order(config))
+            .await
+    }
+
+    async fn listed_reviewer(
+        &self,
+        config: &Config,
+        ids: &[String],
+        order: &[&str],
+    ) -> Result<String> {
+        let name = config.review.model.trim();
+        if let Some((provider, id)) = self
+            .excluded_route(config, name, Asking::Listed, tokio::time::Instant::now())
+            .await
+        {
+            bail!(
+                "[review] model: {}/{id} is unavailable. Choose a listed reviewer model with its provider.",
+                provider.id
+            );
+        }
+        reviewer_in(name, ids, order)
     }
 
     /// A reviewer's effort, configured or inherited from the thread that
@@ -1487,6 +1648,12 @@ impl Catalog {
             Some(found) => found,
             None => self.provider_for(config, reference).await?,
         };
+        if self.excludes_fixed(provider, model) {
+            bail!(
+                "{} does not offer {model}. Choose another model.",
+                provider.display_name()
+            );
+        }
         let owned_by = if !provider.owner_dialects.is_empty() {
             self.models(provider, false)
                 .await
@@ -1533,6 +1700,9 @@ impl Catalog {
         }
         let mut errors = Vec::new();
         for provider in &config.providers {
+            if self.excludes_fixed(provider, model) {
+                return Ok((provider, model));
+            }
             match self.models(provider, false).await {
                 Ok(models) if models.iter().any(|entry| entry.id == model) => {
                     return Ok((provider, model));
@@ -1582,6 +1752,9 @@ pub enum Asking {
     List,
     /// Only what is known already: never waits on a provider.
     Known,
+    /// The first listing finished. Use the providers that answered even
+    /// when another failed, without issuing a second round of requests.
+    Listed,
 }
 
 /// The provider `reference`'s first segment names, when it reads as
@@ -1635,7 +1808,19 @@ fn offered(provider: &Provider, listing: Vec<ModelEntry>) -> Vec<ModelEntry> {
         .filter(|entry| !open_router || entry.chat.supported != Some(false))
         .filter(|entry| provider.models.keeps(&entry.id, entry.owned_by.as_deref()))
         .collect();
-    for id in &provider.models.fixed {
+    // Old presets and the migration bridge copied this exact catalog into
+    // config. Refresh it in memory only; leave custom lists and URLs alone.
+    let fixed = if provider.account() == Some(crate::oauth::CHATGPT)
+        && provider.api == Api::Responses
+        && !provider.models.listed()
+        && provider.models.fixed == ["gpt-6.2-astra", "gpt-6-astra", "gpt-5.5", "gpt-5.5-mini"]
+        && let Some(preset) = crate::provider::preset(crate::oauth::CHATGPT)
+    {
+        &preset.providers[0].models.fixed
+    } else {
+        &provider.models.fixed
+    };
+    for id in fixed {
         if !models.iter().any(|entry| entry.id == *id) {
             models.push(ModelEntry {
                 id: id.clone(),
@@ -1942,7 +2127,7 @@ fn shortest_nickname<'a>(id: &'a str, listed: &[String], preferred: Option<&str>
 }
 
 pub async fn check_connection(core: &Core) -> Result<Value> {
-    check_providers(core, &RoutedClient::new(core.clone()).quiet()).await
+    check_providers(core, &RoutedClient::new(core.clone()).for_probe()).await
 }
 
 /// Whether any provider answers inference: the default model new threads
@@ -1951,6 +2136,16 @@ pub async fn check_connection(core: &Core) -> Result<Value> {
 async fn check_providers(core: &Core, client: &dyn ResponsesClient) -> Result<Value> {
     let config = core.state.config.lock().clone();
     let catalog = &core.state.catalog;
+    // Let each listing race the default, but send only the first check for
+    // each resolved provider/model pair. Neither has to wait for the other.
+    let seen = Mutex::new(std::collections::HashSet::new());
+    let once = &async |provider: &Provider, model: String| {
+        if !seen.lock().insert(model.clone()) {
+            return Ok(None);
+        }
+        probe(client, &model).await?;
+        Ok(Some((provider.id.clone(), model)))
+    };
     let mut checks = FuturesUnordered::new();
     let config = &config;
     checks.push(Box::pin(async move {
@@ -1963,14 +2158,14 @@ async fn check_providers(core: &Core, client: &dyn ResponsesClient) -> Result<Va
                 bail!("The default model {default:?} is a deployment handle, not a model");
             }
             let route = catalog.route(config, &default).await?;
-            probe(client, &route.reference()).await?;
-            Ok((route.provider.id.clone(), route.reference()))
+            once(&route.provider, route.reference()).await
         })
         .await
         .context("Connection check timed out after 12 seconds")
         .and_then(|result| result);
         ("default".to_owned(), result)
-    }) as BoxFuture<'_, (String, Result<(String, String)>)>);
+    })
+        as BoxFuture<'_, (String, Result<Option<(String, String)>>)>);
     for provider in &config.providers {
         checks.push(Box::pin(async move {
             // Kept under the no-artificial-limits rule (confirmed by the
@@ -1978,9 +2173,7 @@ async fn check_providers(core: &Core, client: &dyn ResponsesClient) -> Result<Va
             // run again.
             let result = timeout(Duration::from_secs(12), async {
                 // Another model than the default this provider's name
-                // gives, which the default's own check probes; waiting on
-                // nothing but this provider's listing, even when that
-                // probes one model twice.
+                // gives, waiting on nothing but this provider's listing.
                 let models = catalog.models(provider, false).await?;
                 let skipped = crate::provider::split(&config.providers, &config.default_model)
                     .filter(|(named, _)| named.id == provider.id)
@@ -1991,8 +2184,7 @@ async fn check_providers(core: &Core, client: &dyn ResponsesClient) -> Result<Va
                     .find(|entry| Some(entry.id.as_str()) != skipped)
                     .map(|entry| format!("{}/{}", provider.id, entry.id))
                     .context("No usable model was listed")?;
-                probe(client, &model).await?;
-                Ok((provider.id.clone(), model))
+                once(provider, model).await
             })
             .await
             .context("Connection check timed out after 12 seconds")
@@ -2003,7 +2195,8 @@ async fn check_providers(core: &Core, client: &dyn ResponsesClient) -> Result<Va
     let mut errors = Vec::new();
     while let Some((check, result)) = checks.next().await {
         match result {
-            Ok((provider, model)) => {
+            Ok(None) => continue,
+            Ok(Some((provider, model))) => {
                 *catalog.answered.lock() = Some(model.clone());
                 return Ok(json!({"provider": provider, "model": model}));
             }
@@ -2066,22 +2259,32 @@ pub(crate) async fn availability_within(
     // there is, without asking its listing (`Catalog::route`): that
     // provider may serve a model it does not list, and only it can say,
     // once it is signed in.
-    let routed = crate::provider::split(&config.providers, model)
-        .map(|(provider, _)| provider)
+    let routed = catalog
+        .excluded_route(config, model, Asking::List, deadline)
+        .await
+        .or_else(|| crate::provider::split(&config.providers, model))
         .or(match config.providers.as_slice() {
-            [only] => Some(only),
+            [only] => Some((only, model)),
             _ => None,
         });
-    let refused = if let Some(provider) = routed {
+    let refused = if let Some((provider, id)) = routed {
         // Attempt one-shot automatic recovery for a persisted `requires_reauth`
         // session within the shared availability deadline before checking readiness.
         let _ =
             tokio::time::timeout_at(deadline, catalog.accounts.try_recover(provider, false)).await;
         let refused = catalog.accounts.require_ready(provider).err();
-        if refused.is_none() {
-            let served = catalog
-                .serves_before(config, model, Asking::List, deadline)
-                .await;
+        if refused.is_none()
+            && !catalog.usable(std::slice::from_ref(provider)).is_empty()
+            && !catalog.excludes_fixed(provider, id)
+        {
+            // An exact reference kept across starts can be tried without
+            // blocking the send behind a background catalog refresh.
+            let asking = if catalog.listed_before(config, model) {
+                Asking::Known
+            } else {
+                Asking::List
+            };
+            let served = catalog.serves_before(config, model, asking, deadline).await;
             return json!({"available": served.filter(|served| *served)});
         }
         refused
@@ -2261,7 +2464,7 @@ pub struct RoutedClient {
     window: u64,
     thread_id: Option<String>,
     allow_thread_overflow: bool,
-    notify: bool,
+    probing: bool,
     cached: Mutex<Option<CachedClient>>,
     #[cfg(test)]
     presets_override: Option<Vec<crate::provider::Preset>>,
@@ -2313,7 +2516,7 @@ impl RoutedClient {
             window: 0,
             thread_id: None,
             allow_thread_overflow: false,
-            notify: true,
+            probing: false,
             cached: Mutex::new(None),
             #[cfg(test)]
             presets_override: None,
@@ -2356,11 +2559,10 @@ impl RoutedClient {
         self
     }
 
-    /// Suppresses Needs-you notices while still returning every error to the
-    /// caller: used by onboarding connectivity probes (`check_connection`) so
-    /// a background check while setup is open never leaves a stale card behind.
-    pub fn quiet(mut self) -> Self {
-        self.notify = false;
+    /// Background checks in Welcome wait for the account's sharing choice
+    /// and report failures to setup without leaving a Needs-you card behind.
+    fn for_probe(mut self) -> Self {
+        self.probing = true;
         self
     }
 
@@ -2650,7 +2852,7 @@ impl ResponsesClient for RoutedClient {
                 let accounts = &self.core.state.catalog.accounts;
                 accounts.try_recover(&route.provider, false).await;
                 if let Err(error) = accounts.require_ready(&route.provider) {
-                    if self.notify
+                    if !self.probing
                         && let Some(name) = route.provider.account()
                         && let Some(account) = accounts.get(name)
                         && let Some(notice) = sign_in_notice(
@@ -2676,6 +2878,9 @@ impl ResponsesClient for RoutedClient {
                     scope_key,
                     epoch,
                 } = self.client_for(route, &effective_model)?;
+                if self.probing && !crate::sharing::can_probe(&self.core, &route.provider) {
+                    bail!("Waiting for the provider’s data sharing settings");
+                }
                 let routed = routed_request(
                     request,
                     settings.model_id.unwrap_or(route.model.clone()),
@@ -2749,7 +2954,7 @@ impl ResponsesClient for RoutedClient {
                             refusal_generation,
                         }) = error.downcast_ref()
                         {
-                            if self.notify {
+                            if !self.probing {
                                 show_status_notice_for_epoch(
                                     &self.core,
                                     &scope_key,
@@ -2771,20 +2976,28 @@ impl ResponsesClient for RoutedClient {
                             refusal_generation,
                         }) = error.downcast_ref()
                         {
-                            if self.notify {
-                                show_status_notice_for_epoch(
+                            if !self.probing {
+                                let card = refusal_card(
+                                    &provider,
+                                    &route.provider,
+                                    code,
+                                    message,
+                                    url.as_deref(),
+                                );
+                                let offers_sharing = card.sharing.is_some();
+                                let shown = show_status_notice_for_epoch(
                                     &self.core,
                                     &scope_key,
                                     epoch,
                                     Some((&backoff, *refusal_generation)),
-                                    refusal_card(
-                                        &provider,
-                                        &route.provider,
-                                        code,
-                                        message,
-                                        url.as_deref(),
-                                    ),
+                                    card,
                                 );
+                                if shown && offers_sharing {
+                                    return Err(RequestError::Terminal(
+                                        "Review data sharing before you try again.".into(),
+                                    )
+                                    .into());
+                                }
                             }
                             if code == CLIENT_REQUIRED {
                                 return Err(RequestError::Refused {
@@ -2825,7 +3038,7 @@ impl ResponsesClient for RoutedClient {
                                 allow_overflow = false;
                                 continue;
                             }
-                            if self.notify {
+                            if !self.probing {
                                 // Only attach overflow CTA metadata on primary thread turns
                                 // (never on auxiliary callers like memory dream, title
                                 // generation, next-message, or connection checks).
@@ -3015,6 +3228,10 @@ fn refusal_card(
     message: &str,
     url: Option<&str>,
 ) -> crate::errors::Notice {
+    let code = match code {
+        TRACE_SHARING_REQUIRED => SHARING_REQUIRED,
+        other => other,
+    };
     let sharing = (code == SHARING_REQUIRED)
         .then(|| crate::sharing::offered_by(provider))
         .flatten();

@@ -5,7 +5,7 @@ import ai.river.pilot.BuildConfig
 import ai.river.pilot.R
 import ai.river.pilot.kit.ConnectionState
 import ai.river.pilot.kit.Action
-import ai.river.pilot.kit.ItemKind
+import ai.river.pilot.kit.NeedFilter
 import ai.river.pilot.kit.Need
 import ai.river.pilot.kit.NeedCard
 import ai.river.pilot.kit.NeedsInbox
@@ -18,13 +18,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import ai.river.pilot.kit.ConnectionFailure
+import ai.river.pilot.kit.DirectPairing
+import ai.river.pilot.kit.IrohDiagnostics
+import ai.river.pilot.kit.IrohPath
+import ai.river.pilot.kit.PairingConnectionStatus
+import ai.river.pilot.kit.PairingLink
 import ai.river.pilot.kit.RiverPilotAddress
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -32,6 +38,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -50,6 +59,12 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
+import ai.river.pilot.kit.HostState
+import ai.river.pilot.kit.Item
+import ai.river.pilot.kit.NeedsList
+import ai.river.pilot.kit.ThreadKey
+import ai.river.pilot.kit.InboxNeed
+import ai.river.pilot.kit.ItemKind
 import ai.river.pilot.kit.ThreadStore
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,13 +80,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.launch
-import java.io.IOException
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
-import kotlinx.coroutines.CancellationException
 
 @Composable
 internal fun Caption(
@@ -84,22 +96,51 @@ internal fun Caption(
 
 internal val pagePadding = PaddingValues(horizontal = RiverPilotMetrics.pageMargin, vertical = 8.dp)
 
-/**
- * What waits on the user on every host, oldest first: pending questions and approvals, then the
- * rest of each host's Needs you list (pull requests, actions and decisions), then what was dismissed.
- */
+/** Keep review on the same request across live updates, not the same list index. */
 @Composable
-fun QuestionsScreen(model: AppModel) {
+fun QuestionsScreen(model: AppModel, selected: String?, select: (String?) -> Unit) {
     val store = model.store
     val hosts by store.hosts.collectAsStateWithLifecycle()
     val needs by store.needs.collectAsStateWithLifecycle()
     val currentNeeds by store.needsCurrent.collectAsStateWithLifecycle()
     val connection by store.connection.collectAsStateWithLifecycle()
+    QuestionsContent(
+        hosts, needs, currentNeeds, connection, selected, select,
+        onRefresh = store::resync,
+        onOpen = model::open,
+        retain = { RetainInboxTranscript(store, it) },
+        preview = { thread, pending, close -> InboxPeek(model, thread, pending, close) },
+        review = { row, current -> RequestBody(model, row, current) },
+        dismissed = { card, current -> NeedCardView(model, card, current, showHost = hosts.size > 1) },
+    )
+}
+
+@Composable
+internal fun QuestionsContent(
+    hosts: List<HostState>,
+    needs: Map<String, NeedsList>,
+    currentNeeds: Set<String>,
+    connection: ConnectionState,
+    selected: String?,
+    select: (String?) -> Unit,
+    onRefresh: (String?) -> Unit,
+    onOpen: (ThreadKey) -> Unit,
+    retain: @Composable (ThreadKey) -> Unit,
+    preview: @Composable (ThreadKey, Item?, () -> Unit) -> Unit,
+    review: @Composable (InboxNeed, Boolean) -> Unit,
+    dismissed: @Composable (NeedCard, Boolean) -> Unit,
+    initialFilter: NeedFilter = NeedFilter.All,
+    initialPeek: InboxNeed? = null,
+    initialChipOffset: Int = 0,
+    initiallyShowDismissed: Boolean = false,
+) {
     val inbox = remember(hosts, needs) { NeedsInbox.of(hosts, needs) }
+    val byHost = remember(hosts) { hosts.associateBy { it.id } }
+    val connected = connection == ConnectionState.Open
     val cut = remember(hosts, needs) {
         hosts.mapNotNull { host -> needs[host.id]?.takeIf { it.total > it.needs.size }?.let { host to it } }
     }
-    var showDismissed by rememberSaveable { mutableStateOf(false) }
+    var showDismissed by rememberSaveable { mutableStateOf(initiallyShowDismissed) }
     val missing = remember(hosts, currentNeeds, connection) {
         hosts.filter { host ->
             connection != ConnectionState.Open || !host.hasCurrentSnapshot ||
@@ -107,8 +148,53 @@ fun QuestionsScreen(model: AppModel) {
         }
     }
     val unavailable = remember(missing) { missing.mapTo(HashSet()) { it.id } }
-    Refreshable(onRefresh = { store.resync() }) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    var filter by rememberSaveable { mutableStateOf(initialFilter) }
+    var peek by remember { mutableStateOf(initialPeek) }
+    val chipScroll = rememberScrollState(initialChipOffset)
+    val rows = remember(inbox, filter) { inbox.filtered(filter) }
+    val ids = remember(rows) { rows.map { it.id } }
+    var previous by remember { mutableStateOf(ids) }
+    val focus = selected?.let { NeedsInbox.advance(it, previous, ids) }
+    SideEffect {
+        previous = ids
+        if (focus != selected) select(focus)
+    }
+    val list = key(filter) { rememberLazyListState() }
+    val index = ids.indexOf(focus)
+    val focused = rows.getOrNull(index)
+    val cutApproval = focused?.takeIf { it.filter == NeedFilter.Approvals && it.item?.textBytes != null }?.threadKey
+    // A transcript has one owner in the store. Share it between Peek and a cut approval.
+    for (thread in setOfNotNull(peek?.threadKey, cutApproval)) key(thread) {
+        retain(thread)
+    }
+    peek?.let { shown ->
+        // Keep the preview on its original thread even if a request resolves while it is open.
+        val pending =
+            rows
+                .firstOrNull { it.id == shown.id && it.threadKey == shown.threadKey }
+                ?.item
+                ?.takeIf { it.kind == ItemKind.Question && shown.threadKey.host !in unavailable }
+        preview(shown.threadKey, pending) { peek = null }
+    }
+    if (focused != null) {
+        key(focused.id) {
+            val current = focused.threadKey.host !in unavailable
+            RequestReview(
+                byHost[focused.threadKey.host], connected, onOpen, focused, index, ids.size, current,
+                onList = { select(null) },
+                onStep = { offset -> ids.getOrNull(index + offset)?.let(select) },
+                onPeek = { peek = focused },
+            ) { review(focused, current) }
+        }
+        return
+    }
+    InboxList({ onRefresh(null) }, inbox, filter, chipScroll, onFilter = { filter = it }) {
+        LazyColumn(
+            Modifier.fillMaxSize().testTag("needs-list"),
+            state = list,
+            contentPadding = pagePadding,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (hosts.isEmpty()) item {
                 val message = if (connection is ConnectionState.Offline) R.string.inbox_relay_offline else R.string.inbox_no_hosts
                 Unavailable(stringResource(message), Modifier.fillParentMaxSize().testTag("inbox-unavailable"))
@@ -126,44 +212,30 @@ fun QuestionsScreen(model: AppModel) {
                         }
                         Caption(stringResource(message, host.name))
                         if ((host.error != null || waitingForNeeds) && host.online && connection == ConnectionState.Open) {
-                            TextButton(onClick = { store.resync(host.id) }) { Text(stringResource(R.string.inbox_retry)) }
+                            TextButton(onClick = { onRefresh(host.id) }) { Text(stringResource(R.string.inbox_retry)) }
                         }
                     }
                 }
             }
-            if (inbox.isEmpty && cut.isEmpty() && hosts.isNotEmpty() && missing.isEmpty()) item {
-                Unavailable(stringResource(R.string.inbox_empty), Modifier.fillParentMaxSize().testTag("inbox-empty"), stringResource(R.string.inbox_empty_detail))
+            if (rows.isEmpty() && cut.isEmpty() && hosts.isNotEmpty() && missing.isEmpty()) item {
+                if (filter != NeedFilter.All) Caption(stringResource(R.string.review_none))
+                else if (inbox.isEmpty) Unavailable(stringResource(R.string.inbox_empty), Modifier.fillParentMaxSize().testTag("inbox-empty"), stringResource(R.string.inbox_empty_detail))
             }
-            items(inbox.rows, key = { it.id }) { row ->
-                val decision = inbox.decisions[row.id]
-                Column(Modifier.testTag("inbox-${row.item.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.fillMaxWidth().clickable { model.open(row.threadKey) }) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(row.threadTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                            // When it was asked, as a message says its age: the list is oldest first.
-                            messageAge(row.item.at)?.let { Caption(it, Modifier.testTag("inbox-age-${row.item.id}")) }
-                        }
-                        if (hosts.size > 1) Caption(row.hostName)
-                    }
-                    // A decision says what it is about before it asks.
-                    if (decision != null) ThreadLinks(model, row.threadKey) { NeedDetails(decision.need) }
-                    if (row.item.kind == ItemKind.Question) {
-                        ThreadLinks(model, row.threadKey) { QuestionCard(row.item, row.hostId, store, model.drafts) }
-                    } else ApprovalCard(row.item, row.hostId, store)
-                    if (decision != null && row.hostId !in unavailable) {
-                        HostActionButton(stringResource(R.string.needs_dismiss), stringResource(R.string.needs_dismissing), "dismiss-need-${decision.need.id}") { store.act(row.hostId, decision.need.dismissal(true)) }
-                    }
-                }
+            items(rows, key = { it.id }) { row ->
+                InboxRow(
+                    byHost[row.threadKey.host], connected, onOpen, row, row.threadKey.host !in unavailable,
+                    onReview = { select(row.id) },
+                    onPeek = { peek = row },
+                )
             }
-            items(inbox.open, key = { it.id }) { card -> NeedCardView(model, card, card.hostId !in unavailable, showHost = hosts.size > 1) }
-            if (inbox.dismissed.isNotEmpty()) {
+            if (filter == NeedFilter.All && inbox.dismissed.isNotEmpty()) {
                 item(key = "dismissed") {
                     TextButton(onClick = { showDismissed = !showDismissed }, modifier = Modifier.testTag("needs-dismissed")) {
                         Text(if (showDismissed) stringResource(R.string.needs_hide_dismissed) else pluralStringResource(R.plurals.needs_dismissed, inbox.dismissed.size, inbox.dismissed.size))
                     }
                 }
                 if (showDismissed) {
-                    items(inbox.dismissed, key = { it.id }) { card -> NeedCardView(model, card, card.hostId !in unavailable, showHost = hosts.size > 1) }
+                    items(inbox.dismissed, key = { it.id }) { card -> dismissed(card, card.hostId !in unavailable) }
                 }
             }
             // A computer sends what still waits first and stops at a limit; say so rather than look complete.
@@ -188,11 +260,18 @@ private fun dueLabel(due: String): String? {
 
 /** What a Needs you item says beyond its title: what it waits for, its situation or steps, and the choice its thread would make. */
 @Composable
-private fun NeedDetails(need: Need) {
-    val waits = listOfNotNull(need.priority?.uppercase(), need.blockedOn).joinToString(" · ")
-    if (waits.isNotEmpty()) Caption(waits)
-    (need.context ?: need.body)?.takeIf { it.isNotBlank() }?.let { SelectionContainer { MarkdownView(it) } }
-    need.recommendation?.takeIf { it.isNotBlank() }?.let { Caption(stringResource(R.string.needs_recommended, it)) }
+internal fun NeedDetails(need: Need) {
+    need.blockedOn?.takeIf { it.isNotBlank() }?.let { Caption(it) }
+    val context = need.context?.takeIf { it.isNotBlank() }
+    if (context != null) SelectionContainer { MarkdownView(context) }
+    if (need.isAction || context == null) {
+        need.body
+            ?.takeIf { it.isNotBlank() && it != context }
+            ?.let { SelectionContainer { MarkdownView(it) } }
+    }
+    need.recommendation
+        ?.takeIf { it.isNotBlank() }
+        ?.let { Caption(stringResource(R.string.needs_recommended, it)) }
 }
 
 /**
@@ -200,49 +279,84 @@ private fun NeedDetails(need: Need) {
  * declared it, and what the user can do about it here. A dismissed one offers only Restore.
  */
 @Composable
-private fun NeedCardView(
+internal fun NeedCardView(
     model: AppModel,
     card: NeedCard,
     reachable: Boolean,
     showHost: Boolean,
 ) {
-    val need = card.need
     val uris = LocalUriHandler.current
+    NeedCardContent(
+        card, reachable, showHost,
+        onOpen = { model.open(card.threadKey) },
+        onLink = { link ->
+            val row = if (card.need.isPullRequest) model.dashboard.pullRequests(model.store).singleOrNull(card::matches) else null
+            if (row != null) model.selectedPR = row else uris.openUri(link)
+        },
+        onAction = { model.store.act(card.hostId, it) },
+        pullRequest = { NeedPullRequest(model, card, reachable) },
+        details = { ThreadLinks(model, card.threadKey) { NeedDetails(card.need) } },
+    )
+}
+
+@Composable
+internal fun NeedCardContent(
+    card: NeedCard,
+    reachable: Boolean,
+    showHost: Boolean,
+    onOpen: () -> Unit,
+    onLink: (String) -> Unit,
+    onAction: suspend (Action) -> Boolean,
+    pullRequest: @Composable () -> Unit,
+    details: @Composable () -> Unit,
+) {
+    val need = card.need
     var linkFailed by remember(card.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("need-${need.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Column(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.needs_open_thread)) { model.open(card.threadKey) }) {
+        if (need.dismissed) Column(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.needs_open_thread), onClick = onOpen)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(need.threadTitle.ifEmpty { stringResource(R.string.conversation_title) }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                messageAge(need.since)?.let { Caption(it) }
+                messageAge(need.since, sidebar = true)?.let { Caption(it) }
             }
             if (showHost) Caption(card.hostName)
         }
-        // What kind of thing it is, and for a pull request what its GitHub state asks for.
-        val kind = when {
-            need.isPullRequest -> R.string.needs_kind_pr
-            need.isAction -> R.string.needs_kind_action
-            need.kind == "question" -> R.string.needs_kind_question
-            need.kind == "approval" -> R.string.needs_kind_approval
-            else -> R.string.needs_kind_decision
-        }
-        Caption(listOfNotNull(stringResource(kind), need.action, need.due?.let { dueLabel(it) }).joinToString(" · "))
-        Text(need.title, style = MaterialTheme.typography.bodyLarge)
+        // Only dismissed cards lack the review header. Keep the PR status paired with its label.
+        val kind =
+            when {
+                need.isPullRequest && !need.action.isNullOrBlank() -> R.string.needs_kind_pr
+                !need.dismissed -> null
+                need.isPullRequest -> R.string.needs_kind_pr
+                need.isAction -> R.string.needs_kind_action
+                need.kind == "question" -> R.string.needs_kind_question
+                need.kind == "approval" -> R.string.needs_kind_approval
+                else -> R.string.needs_kind_decision
+            }
+        val detail =
+            listOfNotNull(
+                kind?.let { stringResource(it) },
+                need.action?.takeIf { it.isNotBlank() },
+                need.due?.let { dueLabel(it) },
+            )
+        if (detail.isNotEmpty()) Caption(detail.joinToString(" · "))
+        Text(need.title, style = MaterialTheme.typography.titleMedium)
         if (need.dismissed) {
-            HostActionButton(stringResource(R.string.needs_restore), stringResource(R.string.needs_restoring), "restore-need-${need.id}", reachable) { model.store.act(card.hostId, need.dismissal(false)) }
+            HostActionButton(stringResource(R.string.needs_restore), stringResource(R.string.needs_restoring), "restore-need-${need.id}", reachable) { onAction(need.dismissal(false)) }
             return@Column
         }
-        ThreadLinks(model, card.threadKey) { NeedDetails(need) }
+        if (need.isPullRequest) pullRequest()
+        details()
         if (need.memory) Caption(stringResource(R.string.needs_memory))
         if (need.legacy) Caption(stringResource(R.string.needs_legacy))
         if (linkFailed) Caption(stringResource(R.string.needs_browser_failed), color = MaterialTheme.colorScheme.error)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            need.link?.let { link ->
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            (if (need.isPullRequest) need.pullRequestLink else need.link)?.let { link ->
+                val modifier = if (need.canComplete) Modifier.fillMaxWidth() else Modifier
                 TextButton(
-                    modifier = Modifier.testTag("open-need-${need.id}"),
+                    modifier = modifier.testTag("open-need-${need.id}"),
                     onClick = {
                         linkFailed =
                             try {
-                                uris.openUri(link)
+                                onLink(link)
                                 false
                             } catch (failure: IllegalArgumentException) {
                                 true
@@ -250,14 +364,30 @@ private fun NeedCardView(
                     },
                 ) { Text(stringResource(if (need.isPullRequest) R.string.conversation_open_pr else R.string.needs_open_link)) }
             }
-            if (need.canComplete) {
-                HostActionButton(stringResource(R.string.settings_done), stringResource(R.string.needs_marking_done), "complete-need-${need.id}", reachable) {
-                    model.store.act(card.hostId, Action.CompleteNeed(need.threadId, need.id, need.version))
+            // A decision from before decisions carried a question is settled in its thread.
+            if (!need.legacy) {
+                HostActionButton(
+                    stringResource(R.string.needs_dismiss),
+                    stringResource(R.string.needs_dismissing),
+                    "dismiss-need-${need.id}",
+                    reachable,
+                    modifier = if (need.canComplete) Modifier.weight(1f) else Modifier,
+                    style = if (need.canComplete) HostActionStyle.Outlined else HostActionStyle.Text,
+                ) {
+                    onAction(need.dismissal(true))
                 }
             }
-            // A decision from before decisions carried a question is settled in its thread, as on the desktop.
-            if (!need.legacy) {
-                HostActionButton(stringResource(R.string.needs_dismiss), stringResource(R.string.needs_dismissing), "dismiss-need-${need.id}", reachable) { model.store.act(card.hostId, need.dismissal(true)) }
+            if (need.canComplete) {
+                HostActionButton(
+                    stringResource(R.string.settings_done),
+                    stringResource(R.string.needs_marking_done),
+                    "complete-need-${need.id}",
+                    reachable,
+                    modifier = Modifier.weight(1f),
+                    style = HostActionStyle.Filled,
+                ) {
+                    onAction(Action.CompleteNeed(need.threadId, need.id, need.version))
+                }
             }
         }
     }
@@ -282,167 +412,222 @@ fun SettingsScreen(
         AddComputerScreen(model, onBack = model::closeAddComputer)
         return
     }
-    BackHandler(enabled = advanced) { advanced = false }
+    SettingsScaffold(advanced, onBack = { advanced = false }, onDone = onDone) { modifier ->
+        if (advanced) {
+            AdvancedSettings(model, modifier)
+        } else {
+            SettingsForm(
+                model,
+                modifier,
+                formScroll,
+                onAddComputer = model::openAddComputer,
+                onAdvanced = { advanced = true },
+                onLicenses = { showLicenses = true },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SettingsScaffold(
+    advanced: Boolean,
+    onBack: () -> Unit,
+    onDone: () -> Unit,
+    content: @Composable (Modifier) -> Unit,
+) {
+    BackHandler(enabled = advanced, onBack = onBack)
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
                 expandedHeight = RiverPilotMetrics.topBarHeight,
                 title = { Text(stringResource(if (advanced) R.string.settings_advanced else R.string.settings_title), style = MaterialTheme.typography.titleMedium) },
                 navigationIcon = {
-                    if (advanced) IconButton(onClick = { advanced = false }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.inbox_back)) }
+                    if (advanced) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.inbox_back)) }
                 },
                 actions = { if (!advanced) TextButton(onClick = onDone) { Text(stringResource(R.string.settings_done)) } },
             )
         },
-    ) { padding ->
-        if (!advanced) {
-            SettingsForm(
-                model,
-                Modifier.padding(padding),
-                formScroll,
-                onAddComputer = model::openAddComputer,
-                onAdvanced = { advanced = true },
-                onLicenses = { showLicenses = true },
-            )
-            return@Scaffold
+    ) { padding -> content(Modifier.padding(padding)) }
+}
+
+@Composable
+private fun AdvancedSettings(model: AppModel, modifier: Modifier) {
+    val context = LocalContext.current
+    val store = model.store
+    val hosts by store.hosts.collectAsStateWithLifecycle()
+    val connection by store.connection.collectAsStateWithLifecycle()
+    val lastFailure by store.lastFailure.collectAsStateWithLifecycle()
+    val pairingStatuses by model.pairingStatuses.collectAsStateWithLifecycle()
+    val irohPaths by model.irohPaths.collectAsStateWithLifecycle()
+    val error by store.error.collectAsStateWithLifecycle()
+    val dashboardErrors by model.dashboard.errors.collectAsStateWithLifecycle()
+    AdvancedSettingsContent(
+        modifier = modifier,
+        pairedList = model.pairings,
+        connection = connection,
+        lastFailure = lastFailure,
+        pairingStatuses = pairingStatuses,
+        irohPaths = irohPaths,
+        endpointDiagnostics = model::endpointDiagnostics,
+        diagnostics = listOfNotNull(model.startupError, error) + hosts.mapNotNull { it.error } + dashboardErrors.toSortedMap().values,
+        now = System.currentTimeMillis(),
+        onCopy = {
+            context.getSystemService(ClipboardManager::class.java)
+                ?.setPrimaryClip(ClipData.newPlainText("River Pilot diagnostics", model.diagnosticsReport()))
+        },
+        onReconnect = {
+            model.reconnect()
+            store.resync()
+        },
+        storage = { SavedConversations(model) },
+    )
+}
+
+@Composable
+internal fun AdvancedSettingsContent(
+    modifier: Modifier,
+    pairedList: List<DirectPairing>,
+    connection: ConnectionState,
+    lastFailure: ConnectionFailure?,
+    pairingStatuses: Map<String, PairingConnectionStatus>,
+    irohPaths: Map<String, IrohPath>,
+    endpointDiagnostics: (String) -> IrohDiagnostics?,
+    diagnostics: List<String>,
+    now: Long,
+    onCopy: () -> Unit,
+    onReconnect: () -> Unit,
+    storage: @Composable () -> Unit,
+) {
+    var copiedDiagnostics by remember { mutableStateOf(false) }
+    LaunchedEffect(copiedDiagnostics) {
+        if (copiedDiagnostics) {
+            kotlinx.coroutines.delay(1_500)
+            copiedDiagnostics = false
         }
-        val context = LocalContext.current
-        val store = model.store
-        val hosts by store.hosts.collectAsStateWithLifecycle()
-        val connection by store.connection.collectAsStateWithLifecycle()
-        val lastFailure by store.lastFailure.collectAsStateWithLifecycle()
-        val pairingStatuses by model.pairingStatuses.collectAsStateWithLifecycle()
-        val irohPaths by model.irohPaths.collectAsStateWithLifecycle()
-        val error by store.error.collectAsStateWithLifecycle()
-        val dashboardErrors by model.dashboard.errors.collectAsStateWithLifecycle()
-        val now = System.currentTimeMillis()
-        var copiedDiagnostics by remember { mutableStateOf(false) }
-        LaunchedEffect(copiedDiagnostics) {
-            if (copiedDiagnostics) {
-                kotlinx.coroutines.delay(1_500)
-                copiedDiagnostics = false
+    }
+    LazyColumn(
+        modifier.fillMaxSize(),
+        contentPadding = pagePadding,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item { storage() }
+        if (pairedList.isEmpty()) {
+            item { Heading("River Pilot") }
+            item { ConnectionField(connection) }
+            lastFailure?.let { failure ->
+                item { Field("Last failure", "${timeAgo(failure.atMillis, now)}: ${failure.reason}") }
             }
-        }
-        LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            val pairedList = model.pairings
-            item { SavedConversations(model) }
-            if (pairedList.isEmpty()) {
-                item { Heading("River Pilot") }
-                item {
+        } else {
+            for (pairing in pairedList) {
+                val status = pairingStatuses[pairing.hostId]
+                val endpointDiag = endpointDiagnostics(pairing.hostId)
+                item(key = "heading-${pairing.hostId}") { Heading(pairing.hostName) }
+                pairing.pinned?.let { pinned ->
+                    item(key = "addr-${pairing.hostId}") { Field("Address", address(pinned.url)) }
+                }
+                pairing.iroh?.let { iroh ->
+                    item(key = "ep-${pairing.hostId}") { Field("Endpoint", iroh.endpointId.take(16) + "…") }
+                    item(key = "path-${pairing.hostId}") {
+                        Field("Path", irohPaths[iroh.endpointId]?.description ?: "Not connected over Iroh")
+                    }
+                    item(key = "relay-${pairing.hostId}") {
+                        Field("Relay", endpointDiag?.homeRelay ?: "none")
+                    }
+                    endpointDiag?.lastError?.let { lastErr ->
+                        item(key = "diag-err-${pairing.hostId}") { Field("Last error", lastErr) }
+                    }
+                }
+                item(key = "conn-${pairing.hostId}") { ConnectionField(status?.state ?: connection) }
+                status?.lastFailure?.let { f ->
+                    item(key = "fail-${pairing.hostId}") { Field("Last failure", "${timeAgo(f.atMillis, now)}: ${f.reason}") }
+                }
+                item(key = "enc-${pairing.hostId}") {
                     Field(
-                        "Connection",
-                        when (val state = connection) {
-                            ConnectionState.Connecting -> "connecting"
-                            ConnectionState.Open -> "connected"
-                            is ConnectionState.Offline -> "offline — ${state.reason}"
+                        "Encryption",
+                        when (pairing.address) {
+                            is RiverPilotAddress.Pinned -> "TLS, pinned to this River Pilot’s certificate"
+                            is RiverPilotAddress.Iroh -> "QUIC with TLS 1.3, to this River Pilot’s endpoint key"
                         },
                     )
                 }
-                lastFailure?.let { failure ->
-                    item { Field("Last failure", "${timeAgo(failure.atMillis, now)}: ${failure.reason}") }
-                }
-            } else {
-                for (pairing in pairedList) {
-                    val status = pairingStatuses[pairing.hostId]
-                    val state = status?.state ?: connection
-                    val failure = status?.lastFailure
-                    val endpointDiag = model.endpointDiagnostics(pairing.hostId)
-                    item(key = "heading-${pairing.hostId}") { Heading(pairing.hostName) }
-                    pairing.pinned?.let { pinned ->
-                        item(key = "addr-${pairing.hostId}") { Field("Address", address(pinned.url)) }
-                    }
-                    pairing.iroh?.let { iroh ->
-                        item(key = "ep-${pairing.hostId}") { Field("Endpoint", iroh.endpointId.take(16) + "…") }
-                        item(key = "path-${pairing.hostId}") {
-                            Field("Path", irohPaths[iroh.endpointId]?.description ?: "Not connected over Iroh")
-                        }
-                        item(key = "relay-${pairing.hostId}") {
-                            Field("Relay", endpointDiag?.homeRelay ?: "none")
-                        }
-                        endpointDiag?.lastError?.let { lastErr ->
-                            item(key = "diag-err-${pairing.hostId}") { Field("Last error", lastErr) }
-                        }
-                    }
-                    item(key = "conn-${pairing.hostId}") {
-                        Field(
-                            "Connection",
-                            when (state) {
-                                ConnectionState.Connecting -> "connecting"
-                                ConnectionState.Open -> "connected"
-                                is ConnectionState.Offline -> "offline — ${state.reason}"
-                            },
-                        )
-                    }
-                    failure?.let { f ->
-                        item(key = "fail-${pairing.hostId}") { Field("Last failure", "${timeAgo(f.atMillis, now)}: ${f.reason}") }
-                    }
-                    item(key = "enc-${pairing.hostId}") {
-                        Field(
-                            "Encryption",
-                            when (pairing.address) {
-                                is RiverPilotAddress.Pinned -> "TLS, pinned to this River Pilot’s certificate"
-                                is RiverPilotAddress.Iroh -> "QUIC with TLS 1.3, to this River Pilot’s endpoint key"
-                            },
-                        )
-                    }
-                }
-                item(key = "copy-diagnostics") {
-                    TextButton(
-                        onClick = {
-                            runCatching {
-                                context.getSystemService(ClipboardManager::class.java)
-                                    ?.setPrimaryClip(ClipData.newPlainText("River Pilot diagnostics", model.diagnosticsReport()))
-                                copiedDiagnostics = true
-                            }
-                        },
-                        modifier = Modifier.testTag("copy-diagnostics"),
-                    ) {
-                        Text(
-                            stringResource(
-                                if (copiedDiagnostics) R.string.settings_diagnostics_copied
-                                else R.string.settings_copy_diagnostics,
-                            ),
-                        )
-                    }
-                }
             }
-
-            val diagnostics = listOfNotNull(model.startupError, error) + hosts.mapNotNull { it.error } + dashboardErrors.toSortedMap().values
-            item(key = "diagnostics-heading") { Heading("Diagnostics") }
-            if (diagnostics.isEmpty()) {
-                item(key = "diagnostics-empty") {
-                    Caption(stringResource(R.string.settings_diagnostics_empty))
-                }
-            } else {
-                items(diagnostics) { line -> SelectionContainer { Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) } }
-            }
-            item(key = "diagnostics-reconnect") {
+            item(key = "copy-diagnostics") {
                 TextButton(
                     onClick = {
-                        model.reconnect()
-                        store.resync()
+                        runCatching {
+                            onCopy()
+                            copiedDiagnostics = true
+                        }
                     },
-                    modifier = Modifier.testTag("advanced-reconnect"),
-                ) { Text(stringResource(R.string.settings_reconnect)) }
+                    modifier = Modifier.testTag("copy-diagnostics"),
+                ) {
+                    Text(
+                        stringResource(
+                            if (copiedDiagnostics) R.string.settings_diagnostics_copied
+                            else R.string.settings_copy_diagnostics,
+                        ),
+                    )
+                }
             }
-
-            item { Heading("Build") }
-            item { Field("Version", BuildConfig.VERSION_NAME) }
         }
+
+        item(key = "diagnostics-heading") { Heading("Diagnostics") }
+        if (diagnostics.isEmpty()) {
+            item(key = "diagnostics-empty") {
+                Caption(stringResource(R.string.settings_diagnostics_empty))
+            }
+        } else {
+            items(diagnostics) { line -> SelectionContainer { Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) } }
+        }
+        item(key = "diagnostics-reconnect") {
+            TextButton(
+                onClick = onReconnect,
+                modifier = Modifier.testTag("advanced-reconnect"),
+            ) { Text(stringResource(R.string.settings_reconnect)) }
+        }
+
+        item { Heading("Build") }
+        item { Field("Version", BuildConfig.VERSION_NAME) }
     }
 }
 
 @Composable
+private fun ConnectionField(state: ConnectionState) {
+    Field(
+        "Connection",
+        when (state) {
+            ConnectionState.Connecting -> "connecting"
+            ConnectionState.Open -> "connected"
+            is ConnectionState.Offline -> "offline — ${state.reason}"
+        },
+    )
+}
+
+@Composable
 private fun SavedConversations(model: AppModel) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var size by remember { mutableStateOf<Long?>(null) }
-    var clearing by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    suspend fun readSize() {
+    val pending by model.store.pending.collectAsStateWithLifecycle()
+    val waiting = pending.values.sumOf { it.size }
+    val clearJob = model.cacheClearJob
+    var size by remember(model, clearJob) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(model, clearJob) {
+        clearJob?.join()
         size = model.store.savedCacheBytes()
     }
-    LaunchedEffect(model) { readSize() }
+    SavedConversationsContent(size, waiting, clearJob?.isActive == true, model.cacheClearFailed, model::clearSavedCache)
+}
+
+@Composable
+internal fun SavedConversationsContent(
+    size: Long?,
+    waiting: Int,
+    clearing: Boolean,
+    failed: Boolean,
+    onClear: () -> Unit,
+    initiallyConfirming: Boolean = false,
+) {
+    val context = LocalContext.current
+    var confirming by rememberSaveable { mutableStateOf(initiallyConfirming) }
     Column {
         Heading(stringResource(R.string.settings_saved_conversations))
         size?.let {
@@ -455,27 +640,35 @@ private fun SavedConversations(model: AppModel) {
                 ),
             )
         }
+        Column(Modifier.testTag("outbox-count").semantics(mergeDescendants = true) {}) {
+            Field(stringResource(R.string.settings_waiting_to_send), waiting.toString())
+        }
         TextButton(
-            enabled = !clearing && (size ?: 0L) > 0,
-            onClick = {
-                clearing = true
-                scope.launch {
-                    try {
-                        model.store.clearSavedCache()
-                        readSize()
-                        failed = false
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (problem: IOException) {
-                        model.store.error.value = problem.message
-                        failed = true
-                    } finally {
-                        clearing = false
-                    }
-                }
-            },
+            modifier = Modifier.testTag("clear-cache"),
+            enabled = (size ?: 0L) > 0,
+            onClick = { confirming = true },
         ) { Text(stringResource(if (clearing) R.string.settings_clearing else R.string.settings_clear_cache)) }
         Caption(stringResource(if (failed) R.string.settings_clear_failed else R.string.settings_cache_explanation))
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(stringResource(R.string.settings_clear_cache_title)) },
+            text = { Text(stringResource(R.string.settings_clear_cache_detail, waiting)) },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("clear-cache-confirm"),
+                    enabled = (size ?: 0L) > 0,
+                    onClick = {
+                        confirming = false
+                        onClear()
+                    },
+                ) { Text(stringResource(R.string.settings_clear_cache), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.common_cancel)) }
+            },
+        )
     }
 }
 
@@ -525,11 +718,21 @@ internal fun PairingOffline(
 @Composable
 fun OfferedLinkDialog(
     model: AppModel,
-    link: ai.river.pilot.kit.PairingLink,
+    link: PairingLink,
 ) {
+    OfferedLinkContent(
+        link = link,
+        // The link this dialog shows, not whichever link is offered when the button is tapped.
+        onPair = { model.acceptOfferedLink(link) },
+        onDismiss = { model.offeredLink = null },
+    )
+}
+
+@Composable
+internal fun OfferedLinkContent(link: PairingLink, onPair: () -> Unit, onDismiss: () -> Unit) {
     val name = link.displayName("this River Pilot")
     AlertDialog(
-        onDismissRequest = { model.offeredLink = null },
+        onDismissRequest = onDismiss,
         title = { Text("Pair with $name?") },
         text = {
             Text(
@@ -541,9 +744,8 @@ fun OfferedLinkDialog(
                     "Pair only with a code you just made in River Pilot’s Settings → Phones on your own computer.",
             )
         },
-        // The link this dialog shows, not whichever link is offered when the button is tapped.
-        confirmButton = { TextButton(onClick = { model.acceptOfferedLink(link) }, modifier = Modifier.testTag("offered-pair")) { Text("Pair") } },
-        dismissButton = { TextButton(onClick = { model.offeredLink = null }) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = onPair, modifier = Modifier.testTag("offered-pair")) { Text("Pair") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

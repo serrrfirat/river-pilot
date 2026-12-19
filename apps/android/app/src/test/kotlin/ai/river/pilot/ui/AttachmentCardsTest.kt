@@ -5,10 +5,12 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -45,6 +47,28 @@ class AttachmentCardsTest {
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
         return out.toByteArray()
+    }
+
+    @Test
+    fun attachmentTagsKeepDesktopLabelsAndDoNotReplaceProse() {
+        val files =
+            listOf(
+                Attachment("/att/p.png", "original.png", "image/png"),
+                Attachment("/att/memo.md", "memo.md", "text/markdown"),
+                Attachment("/att/memo", "notes", "text/plain"),
+            )
+        compose.setContent {
+            RiverPilotTheme {
+                MarkdownView(
+                    "See [the memo](</att/memo.md>).\n\n[Image 1](</att/p.png>)",
+                    attachments = files,
+                )
+            }
+        }
+        compose.onNodeWithText("See the memo.").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Image 1").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("notes").assertCountEquals(1)
+        compose.onNodeWithText("original.png").assertDoesNotExist()
     }
 
     @Test
@@ -251,7 +275,12 @@ class AttachmentCardsTest {
             }
             compose.waitUntil(5_000) {
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
-                runCatching { compose.onNodeWithText("Lightweight Preview").assertIsDisplayed() }
+                // The image decoder can finish after the Markdown preview is already visible.
+                runCatching {
+                        compose.onNodeWithText("Lightweight Preview").assertIsDisplayed()
+                        compose.onNodeWithTag("picture").assertIsDisplayed()
+                        compose.onNodeWithTag("sent-video").assertIsDisplayed()
+                    }
                     .isSuccess
             }
             assertEquals(0, fullImageCalls.get())
@@ -345,6 +374,7 @@ class AttachmentCardsTest {
             )
         val fullImageCalls = java.util.concurrent.atomic.AtomicInteger(0)
         val previewCalls = java.util.concurrent.atomic.AtomicInteger(0)
+        val pendingImage = java.util.concurrent.atomic.AtomicReference<String>()
         val pngBase64 = java.util.Base64.getEncoder().encodeToString(samplePngBytes())
         val socket =
             object : ai.river.pilot.kit.WebSocketConnection {
@@ -363,7 +393,7 @@ class AttachmentCardsTest {
                             )
                         "read_image" -> {
                             fullImageCalls.incrementAndGet()
-                            frames.trySend(
+                            pendingImage.set(
                                 """{"type":"result","id":$id,"host":"old-mac","result":{"path":"/att/legacy.png","url":"data:image/png;base64,$pngBase64"}}"""
                             )
                         }
@@ -420,14 +450,26 @@ class AttachmentCardsTest {
             assertEquals(0, previewCalls.get())
             compose.onNodeWithTag("attachment-card").assertIsDisplayed().performClick()
 
-            // Pressing the fallback card fetches the image via `read_image`, keeps the full-screen
-            // image open until dismissed, and promotes the inline thumbnail underneath.
+            // Hold the response until the loading dialog is visible. Closing it before decoding
+            // completes would cancel thumbnail promotion.
             compose.waitUntil(5_000) {
                 org.robolectric.shadows.ShadowLooper.idleMainLooper()
-                fullImageCalls.get() == 1 &&
-                    runCatching { compose.onNodeWithTag("picture-whole").assertIsDisplayed() }
-                        .isSuccess
+                pendingImage.get() != null
             }
+            compose.onNodeWithTag("picture-whole").assertIsDisplayed()
+            compose.onNodeWithTag("picture").assertDoesNotExist()
+            frames.trySend(checkNotNull(pendingImage.get())).getOrThrow()
+            compose.waitUntil(5_000) {
+                org.robolectric.shadows.ShadowLooper.idleMainLooper()
+                runCatching {
+                        compose
+                            .onNodeWithTag("picture-whole")
+                            .assertIsDisplayed()
+                            .assertContentDescriptionEquals(legacyImg.name)
+                    }
+                    .isSuccess
+            }
+            assertEquals(1, fullImageCalls.get())
             compose.onNodeWithTag("picture-whole").performClick()
             compose.waitForIdle()
             compose.onNodeWithTag("picture").assertIsDisplayed()

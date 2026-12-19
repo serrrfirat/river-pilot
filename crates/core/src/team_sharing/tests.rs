@@ -572,7 +572,7 @@ async fn local_only_revert_fail_on_search_peer_sync_briefs_and_sharing() -> Resu
             },
             None,
         )?;
-        assert_eq!(user_version(&store)?, 6);
+        assert_eq!(user_version(&store)?, 9);
     }
 
     // Enable core OSS `local_only` flag via Action::SetFlag without any extension module owning it.
@@ -969,7 +969,8 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     assert_eq!(user_version(&store)?, 2);
     assert!(store.requests(&tid, RequestState::Queued)?.is_empty());
 
-    // Enqueue ExternalTeam request -> bumps user_version to 6 atomically with camelCase fields.
+    // Enqueue ExternalTeam request -> bumps user_version to 9 atomically with camelCase fields
+    // (blocking rollback to pre-Team 2..=5 and pre-reply-delivery 2..=8 binaries until delivered).
     let (msg1, _) = store.enqueue_request(
         &tid,
         "External ask 1".into(),
@@ -978,7 +979,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         ext_caller.clone(),
         None,
     )?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     let raw_req: String =
         store
             .conn
@@ -1025,7 +1026,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
 
     drop(store);
     let mut store = Store::open(root.path())?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     assert_eq!(store.current_caller(&tid)?, Some(ext_caller.clone()));
     // Resume preserves Caller::ExternalTeam (never falls back to Caller::User).
     let (resumed_msg, _) = store.enqueue_resume(&tid, Uuid::new_v4().to_string())?;
@@ -1034,7 +1035,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     assert_eq!(queued[0].id, resumed_msg.id);
     assert_eq!(queued[0].caller, ext_caller);
 
-    // Activate an artifact_shares row (fence = 5) alongside ExternalTeam (fence = 6).
+    // Activate an artifact_shares row (fence = 5) alongside ExternalTeam (fence = 9).
     store.conn.execute(
         "INSERT INTO artifact_shares(
             id, host, thread_id, provider, source_key, target_kind, target_ref,
@@ -1045,8 +1046,8 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     store.sync_flag_schema_version()?;
     assert_eq!(
         user_version(&store)?,
-        6,
-        "ExternalTeam fence 6 must dominate artifact_shares fence 5"
+        9,
+        "ExternalTeam fence 9 must dominate artifact_shares fence 5"
     );
 
     // Settle the active + resume ExternalTeam requests by finishing the turn.
@@ -1067,12 +1068,16 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     }))?;
     store.event(&json!({"kind": "status", "threadId": tid, "status": "idle"}))?;
 
-    // CRITICAL: artifact_shares::fence = 5 MUST be preserved after ExternalTeam settles,
-    // human_attention at idle MUST stay false, and request_status preserves completed outcome!
+    // Settled reply remains fenced at 9 while `externalReplyDelivered = false`, then drops to
+    // artifact_shares fence 5 (never clobbering to 2) once delivered!
+    assert_eq!(user_version(&store)?, 9);
+    for u in store.undelivered_external_replies()? {
+        store.mark_external_reply_delivered(&u.local_request_id)?;
+    }
     assert_eq!(
         user_version(&store)?,
         5,
-        "settling ExternalTeam must return to artifact_shares fence 5, never clobber to 2"
+        "delivering ExternalTeam reply must return to artifact_shares fence 5, never clobber to 2"
     );
     assert_eq!(store.current_caller(&tid)?, Some(ext_caller.clone()));
     assert!(!store.human_recipient(&tid)?);
@@ -1123,7 +1128,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
             ext_caller.clone(),
             None,
         )?;
-        assert_eq!(user_version(&store)?, 6);
+        assert_eq!(user_version(&store)?, 9);
         store.claim_queued(&tid, Some(&msg.id))?;
         store.event(&json!({
             "kind": "modelItem",
@@ -1136,13 +1141,12 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         store.event(&end_event)?;
         assert_eq!(store.current_caller(&tid)?, Some(ext_caller.clone()));
         if can_resume {
-            // While interrupted & resumable, `user_version` MUST STAY 6 so a
-            // pre-Team (`2..=5`) binary cannot open and auto-resume the
-            // rewritten row as `Caller::Thread { thread: "" }`!
+            // While interrupted & resumable, `user_version` MUST STAY 9 so older binaries
+            // cannot open and auto-resume the rewritten row as `Caller::Thread { thread: "" }`!
             assert_eq!(
                 user_version(&store)?,
-                6,
-                "{label} resumable interruption must stay fenced at user_version=6"
+                9,
+                "{label} resumable interruption must stay fenced at user_version=9"
             );
             assert!(pre_team_open(root.path()).is_err());
             let (resumed, _) = store.enqueue_resume(&tid, Uuid::new_v4().to_string())?;
@@ -1153,19 +1157,23 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
                 q[0].caller, ext_caller,
                 "resume after {label} must preserve Caller::ExternalTeam, never elevate to User"
             );
-            assert_eq!(user_version(&store)?, 6);
+            assert_eq!(user_version(&store)?, 9);
             store.delete_queued(&tid, &resumed.id)?;
             // Thread is still disconnected -> remains fenced until canceled or completed.
-            assert_eq!(user_version(&store)?, 6);
+            assert_eq!(user_version(&store)?, 9);
             store.cancel_external_team_requests_for_thread(&tid)?;
             assert_eq!(user_version(&store)?, 2);
             assert!(pre_team_open(root.path()).is_ok());
         } else {
-            // Non-resumable settlement (`killed` / stopped) drops fence to 2 cleanly.
+            // Non-resumable settlement (`killed` / stopped) holds fence 9 until its failure notice delivers.
+            assert_eq!(user_version(&store)?, 9);
+            for u in store.undelivered_external_replies()? {
+                store.mark_external_reply_delivered(&u.local_request_id)?;
+            }
             assert_eq!(
                 user_version(&store)?,
                 2,
-                "{label} non-resumable settlement must drop fence"
+                "{label} non-resumable settlement must drop fence once delivered"
             );
             assert!(pre_team_open(root.path()).is_ok());
             assert_eq!(store.request_status(&tid, &msg.id)?["outcome"], "stopped");
@@ -1202,11 +1210,11 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         store.cancel_external_team_requests_for_share("share-revoked")?,
         1
     );
-    // Still `running` -> stays fenced at 6 until the turn stops!
-    assert_eq!(user_version(&store)?, 6);
+    // Still `running` -> stays fenced at 9 until the turn stops!
+    assert_eq!(user_version(&store)?, 9);
     assert!(pre_team_open(root.path()).is_err());
     store.event(&json!({"kind": "status", "threadId": tid, "status": "disconnected"}))?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     let resume_err = store
         .enqueue_resume(&tid, Uuid::new_v4().to_string())
         .expect_err("canceled external request must refuse resume");
@@ -1257,9 +1265,9 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     }))?;
     store.event(&json!({"kind": "status", "threadId": tid, "status": "running", "turn": true}))?;
     // Outage/disconnect settles the row (rewriting caller -> thread + preserving externalTeamCaller)
-    // AND keeps `user_version == 6` while resumable so pre-Team recovery cannot hijack it.
+    // AND keeps `user_version == 9` while resumable so older recovery cannot hijack it.
     store.event(&json!({"kind": "status", "threadId": tid, "status": "disconnected"}))?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     assert!(pre_team_open(root.path()).is_err());
     assert!(
         store.has_external_team_requests(&tid)?,
@@ -1332,7 +1340,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     }))?;
     store.event(&json!({"kind": "status", "threadId": tid, "status": "running", "turn": true}))?;
     store.event(&json!({"kind": "status", "threadId": tid, "status": "disconnected"}))?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     assert!(
         crate::migrate::team_state(root.path())?
             .iter()
@@ -1429,7 +1437,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         ext_caller.clone(),
         None,
     )?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     assert!(
         crate::migrate::team_state(root.path())?
             .iter()
@@ -1471,7 +1479,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         },
         None,
     )?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     assert!(
         crate::team_sharing::revoke_share_and_cancel_requests(
             root.path(),
@@ -1482,7 +1490,7 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
     );
     assert_eq!(user_version(&store)?, 2);
 
-    // Explicit settle helper & queued cancellation drop user_version from 6 -> 2.
+    // Explicit settle helper & queued cancellation drop user_version from 9 -> 2.
     let (msg_a, _) = store.enqueue_request(
         &tid,
         "Queued A".into(),
@@ -1499,17 +1507,17 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         ext_caller.clone(),
         None,
     )?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     assert!(store.settle_external_team_request(&tid, &msg_a.id)?);
     assert_eq!(
         user_version(&store)?,
-        6,
-        "second ExternalTeam row still active -> stays at v6"
+        9,
+        "second ExternalTeam row still active -> stays at v9"
     );
     store.delete_queued(&tid, &msg_b.id)?;
     assert_eq!(user_version(&store)?, 2);
 
-    // Thread retirement clears queued ExternalTeam requests and drops user_version 6 -> 2.
+    // Thread retirement schedules retirement notice (holding v9) and drops to 2 once delivered.
     let _ = store.enqueue_request(
         &tid,
         "Queued before retire".into(),
@@ -1518,11 +1526,15 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
         ext_caller.clone(),
         None,
     )?;
-    assert_eq!(user_version(&store)?, 6);
+    assert_eq!(user_version(&store)?, 9);
     let mut t = store.thread(&tid)?;
     t.placement = Placement::Retired;
     store.save_thread(&t)?;
     store.settle_retired_requests(&tid)?;
+    assert_eq!(user_version(&store)?, 9);
+    for u in store.undelivered_external_replies()? {
+        store.mark_external_reply_delivered(&u.local_request_id)?;
+    }
     assert_eq!(user_version(&store)?, 2);
 
     // Restore thread and add a normal Caller::User request; pre-Team deserializer opens cleanly
@@ -1575,6 +1587,33 @@ async fn external_team_caller_user_version_6_fence_and_rollback_proof() -> Resul
                 .any(|p| p.contains("requests_external_team_resumable")),
             "production RESUMABLE_EXTERNAL_TEAM_FENCE_SQL must use requests_external_team_resumable partial index: {plan_resumable:?}"
         );
+        // Ordinary request history with zero undelivered external replies must still hit
+        // the `requests_external_team_undelivered` partial index (never scanning `requests`).
+        let mut st = Store::open(root.path())?;
+        let (ord_msg, _) = st.enqueue_request(
+            &tid,
+            "ordinary user ask".into(),
+            Vec::new(),
+            Vec::new(),
+            Caller::User,
+            None,
+        )?;
+        st.delete_queued(&tid, &ord_msg.id)?;
+        let plan_undeliv: Vec<String> = st
+            .conn
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                crate::team_sharing::UNDELIVERED_EXTERNAL_REPLY_FENCE_SQL
+            ))?
+            .query_map([], |r| r.get::<_, String>(3))?
+            .collect::<rusqlite::Result<_>>()?;
+        assert!(
+            plan_undeliv
+                .iter()
+                .any(|p| p.contains("requests_external_team_undelivered")),
+            "production UNDELIVERED_EXTERNAL_REPLY_FENCE_SQL must use requests_external_team_undelivered partial index: {plan_undeliv:?}"
+        );
+        drop(st);
     }
 
     // Verify `validate_thread_flag` refuses setting `local_only` on already-published
@@ -1981,8 +2020,8 @@ async fn choke_point_refuses_revoked_external_work_across_move_stop_all_retire_a
             t.queue_paused = true;
             store.save_thread(&t)?;
             store.event(&json!({"kind": "status", "threadId": tid, "status": "idle"}))?;
-            // While interrupted_by_all is live and un-revoked, rollback fence MUST stay 6!
-            assert_eq!(user_version(&store)?, 6);
+            // While interrupted_by_all is live and un-revoked, rollback fence MUST stay 9!
+            assert_eq!(user_version(&store)?, 9);
             assert!(store.has_external_team_requests(&tid)?);
             assert!(
                 crate::migrate::team_state(root.path())?
@@ -2061,16 +2100,16 @@ async fn choke_point_refuses_revoked_external_work_across_move_stop_all_retire_a
                 &json!({"kind": "status", "threadId": tid, "status": "running", "turn": true}),
             )?;
             store.event(&json!({"kind": "status", "threadId": tid, "status": "disconnected"}))?;
-            // Retire the interrupted thread: fence MUST stay 6 (no retire->restore downgrade hole!).
+            // Retire the interrupted thread: fence MUST stay 9 (no retire->restore downgrade hole!).
             let mut t = store.thread(&tid)?;
             t.placement = Placement::Retired;
             store.save_thread(&t)?;
-            assert_eq!(user_version(&store)?, 6);
+            assert_eq!(user_version(&store)?, 9);
             // Restore the thread.
             let mut t = store.thread(&tid)?;
             t.placement = Placement::Active;
             store.save_thread(&t)?;
-            assert_eq!(user_version(&store)?, 6);
+            assert_eq!(user_version(&store)?, 9);
             msg
         };
         // Pause writes on the share -> choke point refuses resume and settles canceled.
@@ -2623,6 +2662,14 @@ async fn property_no_external_work_runs_after_revocation_under_any_op_order() ->
 /// is the sole call site of `count_admission`.
 #[tokio::test(flavor = "multi_thread")]
 async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point() -> Result<()> {
+    if !run_isolated_shared_ws_test(
+        "team_sharing::tests::exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point",
+        "RIVER_PILOT_TEST_EXHAUSTIVE_ADMISSION_CHILD",
+    )
+    .await?
+    {
+        return Ok(());
+    }
     // 1. Peer wake (`Agent::wake_peer` -> `start_admitted` -> `admit_turn`) on
     //    a Delegating thread with an active external request after DB-only revoke:
     //    must refuse with `admissions == 0` and settle `'canceled'`.
@@ -2918,7 +2965,7 @@ async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point
             store.event(
                 &json!({"kind": "status", "threadId": tid_post, "status": "disconnected"}),
             )?;
-            assert_eq!(user_version(&store)?, 6);
+            assert_eq!(user_version(&store)?, 9);
             // Scheduled timer recovery (`enqueue_scheduled` on settled failed/disconnected
             // external thread) MUST STILL inherit `Caller::ExternalTeam` (NOT Caller::User)!
             let timer_msg = store.enqueue_reminder(
@@ -3157,22 +3204,37 @@ async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point
             )?;
             msg
         };
-        // Active external turn: explicitly allowlisted read-only tools
-        // (`read_thread`, `read_brief`, `read_file`, `view_image`) are
-        // permitted while share is valid; writes, shell, subprocess search,
-        // compaction, skills, PR tools, and every other unlisted tool are denied!
+        // Active external turn in a confined external session (`session_external = true`):
+        // explicitly allowlisted tools (`read_thread`, `read_brief`, `read_file`,
+        // `view_image`, `edit_file`, `write_file`) are permitted while share is
+        // valid (mutating tools require kernel no-exec support under W2); shell,
+        // subprocess search, compaction, skills, PR tools, and every other
+        // unlisted tool are denied, and an unconfined session
+        // (`session_external = false`) cannot run mutating tools!
+        let kernel_no_exec_ok =
+            river_pilot_harness::environment::kernel_no_exec_supported().is_ok();
         for allowed in super::EXTERNAL_TEAM_ALLOWED_TOOLS {
-            assert!(
-                crate::agent::external_team_tool_gate(&core, &tid, allowed).is_none(),
-                "allowlisted tool {allowed} should be permitted on active valid external share"
+            let mutating = super::is_external_team_mutating_tool(allowed);
+            let gate = crate::agent::external_team_tool_gate_for_session_async(
+                &core, &tid, allowed, true, None,
+            )
+            .await;
+            assert_eq!(
+                gate.is_none(),
+                !mutating || kernel_no_exec_ok,
+                "allowlisted tool {allowed} gate mismatch: {gate:?}"
             );
+            if mutating {
+                assert!(
+                    crate::agent::external_team_tool_gate(&core, &tid, allowed).is_some(),
+                    "mutating tool {allowed} must be denied without a confined external session"
+                );
+            }
         }
         for denied in [
             "compact",
             "bash",
             "search",
-            "edit_file",
-            "write_file",
             "skill_use",
             "team_share",
             "pr_status",
@@ -3447,13 +3509,16 @@ async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point
                 &tid_steer,
                 "read_thread",
                 true,
+                None,
             )
             .is_some_and(|r| r.contains("revoked")),
             "session-bound external host must refuse read_thread after owner steer + revoke"
         );
         assert!(
-            crate::agent::external_team_tool_gate_for_session(&core, &tid_steer, "bash", true)
-                .is_some_and(|r| r.contains("not allowed")),
+            crate::agent::external_team_tool_gate_for_session(
+                &core, &tid_steer, "bash", true, None,
+            )
+            .is_some_and(|r| r.contains("not allowed")),
             "session-bound external host must refuse non-allowlisted tools after owner steer + revoke"
         );
         core.state.agent.shutdown();
@@ -3680,8 +3745,8 @@ async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point
         );
         assert_eq!(
             user_version(&store)?,
-            6,
-            "failed recovery of an external request must stay fenced at user_version=6"
+            9,
+            "failed recovery of an external request must stay fenced at user_version=9"
         );
     }
 
@@ -3721,7 +3786,7 @@ async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point
             1
         );
         store.event(&json!({"kind": "status", "threadId": tid, "status": "disconnected"}))?;
-        assert_eq!(user_version(&store)?, 6);
+        assert_eq!(user_version(&store)?, 9);
         assert!(!crate::migrate::team_state(root.path())?.is_empty());
         drop(store);
         let _ = crate::migrate::forget_team(root.path())?;
@@ -4523,7 +4588,7 @@ async fn exhaustive_all_turn_and_tool_admission_entry_points_enforce_choke_point
                 store.thread(&tid_tick_rev)?.sleep.is_some(),
                 "sanity check: failed persistent thread must have armed recovery timer"
             );
-            assert_eq!(user_version(&store)?, 6);
+            assert_eq!(user_version(&store)?, 9);
             let _ = crate::team_sharing::revoke_share_and_cancel_requests(
                 root.path(),
                 &mut store,
@@ -6188,7 +6253,7 @@ async fn w2_windows_checkout_risky_git_config_reason_fails_closed_on_shared_repo
     Ok(())
 }
 
-async fn run_isolated_shared_ws_test(exact_name: &str, flag: &str) -> Result<bool> {
+pub(super) async fn run_isolated_shared_ws_test(exact_name: &str, flag: &str) -> Result<bool> {
     if std::env::var_os(flag).is_some() {
         return Ok(true);
     }

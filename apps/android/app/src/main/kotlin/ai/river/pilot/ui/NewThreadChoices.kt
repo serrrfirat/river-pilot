@@ -1,0 +1,569 @@
+package ai.river.pilot.ui
+
+import ai.river.pilot.R
+import ai.river.pilot.kit.HostState
+import ai.river.pilot.kit.ModelList
+import ai.river.pilot.kit.NewThreadOptions
+import ai.river.pilot.kit.QueuedThread
+import ai.river.pilot.kit.RemoteFolder
+import ai.river.pilot.kit.cleanHostDisplayName
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal sealed interface NewMessagePanel {
+    data object Computers : NewMessagePanel
+
+    data class ChangeComputer(val target: String) : NewMessagePanel
+
+    data object Warps : NewMessagePanel
+
+    data object Recent : NewMessagePanel
+
+    data class Browse(val folder: RemoteFolder, val firstIndex: Int = 0) : NewMessagePanel
+
+    data object Models : NewMessagePanel
+}
+
+@Composable
+private fun ComputerFolder(host: HostState, selected: String? = null) {
+    var recent by remember(host.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(host.id, host.snapshot != null, selected) {
+        if (selected == null)
+            recent =
+                withContext(Dispatchers.Default) {
+                    host.snapshot
+                        ?.threads
+                        .orEmpty()
+                        .asSequence()
+                        .filter { it.cwd.isNotBlank() }
+                        .maxByOrNull { it.lastUsedAt.orEmpty() }
+                        ?.cwd
+                }
+    }
+    Text(
+        selected ?: recent?.let { stringResource(R.string.destination_recent, it) } ?: host.id,
+        modifier = if (recent != null) Modifier.testTag("computer-recent-${host.id}") else Modifier,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+internal fun ComputerChoice(
+    hosts: List<HostState>,
+    options: NewThreadOptions?,
+    attempted: Boolean,
+    enabled: Boolean,
+    initialPanel: NewMessagePanel? = null,
+    onChoose: (String) -> Unit,
+) {
+    val id = options?.host
+    var expanded by remember { mutableStateOf(initialPanel == NewMessagePanel.Computers) }
+    var changing by
+        remember(id) { mutableStateOf((initialPanel as? NewMessagePanel.ChangeComputer)?.target) }
+    val shown = hosts.firstOrNull { it.id == id }
+    changing?.let { target ->
+        val next = hosts.firstOrNull { it.id == target }
+        AlertDialog(
+            onDismissRequest = { changing = null },
+            title = {
+                Text(
+                    stringResource(
+                        R.string.destination_change_to,
+                        cleanHostDisplayName(next?.name) ?: target,
+                    )
+                )
+            },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        if (attempted)
+                            "The first computer may already have started this thread. Switching resets the options and starts a separate thread when you send."
+                        else "Switching resets the warp, folder, worktree and model choices."
+                    )
+                    if (next != null) ComputerFolder(next)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    modifier = Modifier.testTag("confirm-computer-change"),
+                    enabled = enabled && next != null,
+                    onClick = {
+                        changing = null
+                        onChoose(target)
+                    },
+                ) {
+                    Text("Change computer")
+                }
+            },
+            dismissButton = { TextButton(onClick = { changing = null }) { Text("Cancel") } },
+        )
+    }
+    Box {
+        TextButton(
+            onClick = { expanded = true },
+            enabled = enabled,
+            modifier = Modifier.testTag("new-thread-computer"),
+        ) {
+            Text(
+                cleanHostDisplayName(shown?.name) ?: id ?: "Choose a computer",
+                Modifier.weight(1f, false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Computer")
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            for (host in hosts) {
+                DropdownMenuItem(
+                    text = {
+                        val name = cleanHostDisplayName(host.name) ?: host.id
+                        Column {
+                            Text(if (host.hasCurrentSnapshot) name else "$name · Offline")
+                            ComputerFolder(host, if (host.id == id) options?.cwd else null)
+                        }
+                    },
+                    trailingIcon = {
+                        if (host.id == id)
+                            Icon(Icons.Filled.Check, stringResource(R.string.destination_current))
+                    },
+                    enabled = enabled,
+                    modifier = Modifier.testTag("new-thread-computer-${host.id}"),
+                    onClick = {
+                        expanded = false
+                        if (host.id != id) {
+                            if (attempted || id != null && options != NewThreadOptions(id))
+                                changing = host.id
+                            else onChoose(host.id)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun FolderChoice(
+    listFolder: suspend (String, String?) -> RemoteFolder,
+    host: HostState,
+    options: NewThreadOptions,
+    enabled: Boolean,
+    online: Boolean,
+    onChoose: (NewThreadOptions) -> Unit,
+    initialPanel: NewMessagePanel?,
+) {
+    var folder by
+        remember(host.id) {
+            mutableStateOf(
+                initialPanel?.takeIf {
+                    it == NewMessagePanel.Recent || it is NewMessagePanel.Browse
+                }
+            )
+        }
+    // Only an explicit cwd is known in advance. The computer resolves implicit paths at start.
+    val fallback =
+        stringResource(
+            if (options.warp == null) R.string.destination_default_folder
+            else R.string.destination_warp_folder
+        )
+    TextButton(
+        onClick = { folder = NewMessagePanel.Recent },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().testTag("new-thread-folder"),
+    ) {
+        Text(
+            stringResource(R.string.conversation_destination),
+            Modifier.padding(end = 8.dp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(options.cwd ?: fallback, Modifier.weight(1f))
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            stringResource(R.string.destination_folder),
+        )
+    }
+    if (folder != null)
+        FolderPicker(
+            listFolder,
+            host,
+            options.cwd,
+            fallback,
+            online,
+            folder as? NewMessagePanel.Browse,
+            onDismiss = { folder = null },
+        ) { path ->
+            onChoose(options.copy(cwd = path))
+            folder = null
+        }
+}
+
+@Composable
+internal fun CreationChoices(
+    modelPicker: @Composable (NewThreadOptions, () -> Unit) -> Unit,
+    initialPanel: NewMessagePanel?,
+    host: HostState,
+    options: NewThreadOptions,
+    enabled: Boolean,
+    online: Boolean,
+    onChoose: (NewThreadOptions) -> Unit,
+    attach: @Composable () -> Unit,
+) {
+    var models by remember(host.id) { mutableStateOf(initialPanel == NewMessagePanel.Models) }
+    val settings = options.settings
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            attach()
+            if (settings != null || online && host.snapshot?.capabilities?.modelSettings == true) {
+                TextButton(
+                    onClick = { models = true },
+                    enabled = enabled && online,
+                    modifier = Modifier.weight(1f, false).testTag("new-thread-model"),
+                ) {
+                    Text(
+                        settings?.let {
+                            listOfNotNull(
+                                    it.model,
+                                    it.effort.ifBlank { null },
+                                    it.contextWindow?.let(ModelList::windowLabel),
+                                )
+                                .joinToString(" · ")
+                        } ?: "Default model",
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (settings != null)
+                    TextButton(onClick = { onChoose(options.withModel(null)) }, enabled = enabled) {
+                        Text("Use default")
+                    }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(
+                    stringResource(R.string.destination_worktree),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    stringResource(R.string.destination_worktree_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val switchLabel = stringResource(R.string.destination_worktree)
+            Switch(
+                checked = options.createWorktree,
+                onCheckedChange = { onChoose(options.copy(createWorktree = it, branch = "")) },
+                enabled = enabled,
+                modifier =
+                    Modifier.testTag("new-thread-worktree").semantics {
+                        contentDescription = switchLabel
+                    },
+            )
+        }
+        if (options.createWorktree) {
+            RiverPilotTextField(
+                options.branch,
+                { onChoose(options.copy(branch = it)) },
+                "Branch (optional)",
+                Modifier.fillMaxWidth().testTag("new-thread-branch"),
+                enabled = enabled,
+                maxLines = 1,
+            )
+        }
+    }
+    if (models) modelPicker(options) { models = false }
+}
+
+/** Keep recency within each group, but put exact folder names ahead of path matches. */
+internal fun recentFolderMatches(recent: List<String>, query: String): List<String> {
+    val term = query.trim()
+    if (term.isEmpty()) return recent.take(12)
+    val (exact, other) =
+        recent
+            .filter { it.contains(term, ignoreCase = true) }
+            .partition {
+                it.trimEnd('/', '\\')
+                    .substringAfterLast('/')
+                    .substringAfterLast('\\')
+                    .equals(term, ignoreCase = true)
+            }
+    return exact + other
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderPicker(
+    listFolder: suspend (String, String?) -> RemoteFolder,
+    host: HostState,
+    initial: String?,
+    fallback: String,
+    online: Boolean,
+    browser: NewMessagePanel.Browse?,
+    onDismiss: () -> Unit,
+    onChoose: (String?) -> Unit,
+) {
+    var browsing by remember(host.id) { mutableStateOf(browser != null) }
+    val computer = cleanHostDisplayName(host.name) ?: host.id
+    var query by remember(host.id) { mutableStateOf("") }
+    var recent by remember(host.id) { mutableStateOf<List<String>>(emptyList()) }
+    val matches = remember(recent, query) { recentFolderMatches(recent, query) }
+    // Take one list per picker session, including the first snapshot on a cold connection.
+    LaunchedEffect(host.id, host.snapshot != null) {
+        recent =
+            withContext(Dispatchers.Default) {
+                host.snapshot
+                    ?.threads
+                    .orEmpty()
+                    .sortedByDescending { it.lastUsedAt }
+                    .map { it.cwd }
+                    .filter { it.isNotBlank() }
+                    .distinct()
+            }
+    }
+    val list = rememberLazyListState()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState =
+            rememberBottomSheetState(
+                SheetValue.Hidden,
+                setOf(SheetValue.Hidden, SheetValue.Expanded),
+            ),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().padding(horizontal = RiverPilotMetrics.pageMargin),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    computer,
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (browsing)
+                    TextButton(onClick = { browsing = false }) {
+                        Text(stringResource(R.string.destination_recents))
+                    }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) }
+            }
+            if (browsing) {
+                FolderBrowser(listFolder, host.id, initial, online, browser, onChoose)
+                return@Column
+            }
+            RiverPilotTextField(
+                query,
+                {
+                    query = it
+                    list.requestScrollToItem(0)
+                },
+                stringResource(R.string.folder_search_recent),
+                Modifier.fillMaxWidth().testTag("recent-folder-search"),
+            )
+            LazyColumn(
+                Modifier.fillMaxWidth().heightIn(max = 400.dp),
+                state = list,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (query.isBlank()) {
+                    item {
+                        TextButton(
+                            onClick = { onChoose(null) },
+                            modifier = Modifier.testTag("folder-reset"),
+                        ) {
+                            Text(fallback)
+                            if (initial == null)
+                                Icon(
+                                    Icons.Filled.Check,
+                                    stringResource(R.string.destination_current),
+                                )
+                        }
+                        TextButton(
+                            onClick = { browsing = true },
+                            enabled = online,
+                            modifier = Modifier.fillMaxWidth().testTag("folder-browse"),
+                        ) {
+                            Text(
+                                stringResource(R.string.destination_browse, computer),
+                                Modifier.weight(1f),
+                            )
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                        }
+                    }
+                }
+                if (matches.isNotEmpty())
+                    item {
+                        Text(
+                            stringResource(R.string.destination_recents),
+                            modifier = Modifier.testTag("recent-folders"),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                else if (query.isNotBlank())
+                    item { Text(stringResource(R.string.folder_no_matches)) }
+                items(matches) { used -> TextButton(onClick = { onChoose(used) }) { Text(used) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderBrowser(
+    listFolder: suspend (String, String?) -> RemoteFolder,
+    host: String,
+    initial: String?,
+    online: Boolean,
+    browser: NewMessagePanel.Browse?,
+    onChoose: (String) -> Unit,
+) {
+    var path by remember(host) { mutableStateOf(browser?.folder?.path ?: initial) }
+    var attempt by remember { mutableIntStateOf(0) }
+    var folder by
+        remember(host, path, attempt, online) {
+            mutableStateOf(browser?.folder?.takeIf { online && path == it.path })
+        }
+    var failed by remember(host, path, attempt, online) { mutableStateOf(false) }
+    LaunchedEffect(host, path, attempt, online) {
+        if (!online || folder != null) return@LaunchedEffect
+        try {
+            folder = listFolder(host, path)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            failed = true
+        }
+    }
+    val current = folder
+    if (current == null) {
+        if (!online) Text(stringResource(R.string.destination_offline))
+        else if (failed) {
+            Text(
+                "Couldn’t list this folder. Check the path or update River Pilot on this computer."
+            )
+            TextButton(onClick = { attempt++ }) { Text("Try again") }
+            if (path != null)
+                TextButton(onClick = { path = null }) { Text("Browse default folder") }
+        } else Text("Loading folders…")
+        return
+    }
+    // Keep the returned path and its confirmation together, outside the scrolling children.
+    Text(
+        current.path,
+        Modifier.fillMaxWidth()
+            .heightIn(max = 84.dp)
+            .verticalScroll(rememberScrollState())
+            .testTag("folder-path"),
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        TextButton(
+            onClick = { path = current.parent },
+            enabled = current.parent != null,
+            modifier = Modifier.weight(1f).testTag("folder-up"),
+        ) {
+            Text(stringResource(R.string.destination_up))
+        }
+        TextButton(
+            onClick = { onChoose(current.path) },
+            modifier = Modifier.weight(1f).testTag("folder-confirm"),
+        ) {
+            Text(stringResource(R.string.destination_use_folder))
+        }
+    }
+    LazyColumn(
+        Modifier.fillMaxWidth().heightIn(max = 400.dp).testTag("folder-children"),
+        state = rememberLazyListState(if (browser?.folder == current) browser.firstIndex else 0),
+    ) {
+        items(current.entries) { entry ->
+            TextButton(onClick = { path = entry.path }, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    if (entry.isGitRepo) "${entry.name} · Git" else entry.name,
+                    Modifier.weight(1f),
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    stringResource(R.string.destination_open_folder),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun QueuedStart(
+    row: QueuedThread,
+    computer: String,
+    busy: Boolean,
+    retry: (String) -> Unit,
+    discard: (String) -> Unit,
+) {
+    val start = row.start
+    Column(Modifier.testTag("queued-thread-${start.id}")) {
+        Text(
+            start.prompt.ifBlank { start.attachments.joinToString { it.name } },
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val status =
+            when {
+                busy -> "Updating…"
+                row.failed -> "Not confirmed · Retry or discard"
+                else -> "Waiting for connection"
+            }
+        Text("$computer · $status", style = MaterialTheme.typography.bodySmall)
+        Row {
+            TextButton(enabled = !busy, onClick = { retry(start.id) }) { Text("Retry") }
+            TextButton(enabled = !busy, onClick = { discard(start.id) }) { Text("Discard") }
+        }
+    }
+}

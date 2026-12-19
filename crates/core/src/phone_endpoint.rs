@@ -180,6 +180,9 @@ pub(crate) struct EndpointNeeds {
     /// Keep the endpoint up for outbound `river-pilot/ssh/1` dialing (configured
     /// `[[dial]]` routes or an active probe/reach lease).
     pub(crate) ssh_outbound: bool,
+    /// Serve `river-pilot/team/1` (`TeamProtocol`) while shares, paired peers,
+    /// or an active pairing offer exist and team sharing is not turned off.
+    pub(crate) team: bool,
 }
 
 impl EndpointNeeds {
@@ -763,10 +766,101 @@ pub fn host_endpoint_status() -> HostEndpointStatus {
     HostEndpointStatus::from_endpoint_state(&effective)
 }
 
+/// In-flight lease over the active unified Iroh endpoint's outbound dialer for
+/// `river-pilot/team/1`, participating in `ActiveEndpoint`'s `InFlightGuard`
+/// drain and `shutdown` cancellation before `endpoint.shut(close).await`.
+pub(crate) struct TeamDialLease {
+    pub(crate) dialer: Dialer,
+    shutdown: Option<ShutdownSignal>,
+    _in_flight: Option<InFlightGuard>,
+}
+
+impl TeamDialLease {
+    pub(crate) fn standalone(dialer: Dialer) -> Self {
+        Self {
+            dialer,
+            shutdown: None,
+            _in_flight: None,
+        }
+    }
+
+    pub(crate) async fn wait_shutdown(&mut self) {
+        match &mut self.shutdown {
+            Some(sig) => sig.wait().await,
+            None => std::future::pending().await,
+        }
+    }
+}
+
+/// Acquires an in-flight outbound [`TeamDialLease`] for `river-pilot/team/1`,
+/// or `None` when the unified endpoint is not running or is shutting down.
+pub(crate) fn dialer_for_team() -> Option<TeamDialLease> {
+    let active = CONTROL.active.lock().clone()?;
+    let in_flight = InFlightGuard::enter(&active);
+    if active.is_shutting_down() {
+        return None;
+    }
+    let dialer = active.dialer.lock().clone()?;
+    Some(TeamDialLease {
+        dialer,
+        shutdown: Some(active.shutdown_signal()),
+        _in_flight: Some(in_flight),
+    })
+}
+
+async fn wait_until<T>(limit: Duration, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+    let deadline = tokio::time::Instant::now() + limit;
+    loop {
+        if let Some(v) = f() {
+            return Some(v);
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// Waits up to `limit` for the unified endpoint to expose an outbound team dialer and Ready info.
+pub(crate) async fn wait_for_team_dialer(limit: Duration) -> Option<TeamDialLease> {
+    wait_until(limit, || {
+        team_endpoint_info().and_then(|_| dialer_for_team())
+    })
+    .await
+}
+
+/// Waits up to `limit` for the unified endpoint to report `(id, relays, addrs)`.
+pub(crate) async fn wait_for_team_endpoint_info(
+    limit: Duration,
+) -> Option<(EndpointId, Vec<String>, Vec<String>)> {
+    wait_until(limit, team_endpoint_info).await
+}
+
+/// Returns `(endpoint_id, relays, direct_addrs)` for team pairing offers while the
+/// unified Iroh endpoint is `Ready`.
+pub(crate) fn team_endpoint_info() -> Option<(EndpointId, Vec<String>, Vec<String>)> {
+    let slot = CONTROL.state.lock();
+    let EndpointState::Ready {
+        id, relays, addrs, ..
+    } = &slot.state
+    else {
+        return None;
+    };
+    Some((
+        id.parse().ok()?,
+        relays.iter().map(|r| r.url.clone()).collect(),
+        addrs.clone(),
+    ))
+}
+
 /// Whether the unified Iroh endpoint is currently `Ready` with an active
 /// outbound dialer.
 pub fn is_ready() -> bool {
-    CONTROL.active.lock().is_some() && host_endpoint_status().state == "ready"
+    let slot = CONTROL.state.lock();
+    let wanted = CONTROL.wanted.borrow();
+    slot.revision == wanted.revision
+        && matches!(slot.state, EndpointState::Ready { .. })
+        && CONTROL.active.lock().is_some()
 }
 
 /// Waits up to `wait` for the unified Iroh endpoint to become `Ready` (or
@@ -1520,7 +1614,16 @@ pub(crate) async fn supervise(core: Core) {
             endpoint.shut(close).await;
             continue;
         }
-        let effective = wanted_after_start.needs.unwrap_or(needs);
+        let effective = wanted_after_start.needs.unwrap_or(needs.clone());
+        if effective.team != needs.team
+            && !sync_team_protocol_live(&core, &endpoint, needs.team, effective.team)
+        {
+            if let Some(active) = begin_shutdown(&core) {
+                active.wait_in_flight(crate::phone_server::DRAIN).await;
+            }
+            endpoint.shut(Close::restarting()).await;
+            continue;
+        }
         let close = tokio::select! {
             // A halt or a change of settings that comes with the loss keeps
             // the close it asked for.
@@ -1594,7 +1697,7 @@ pub(crate) async fn end_underneath() -> Result<Dialer> {
 /// in-process tests, unblocking any parked test gate first.
 #[cfg(test)]
 pub(crate) fn reset_for_test() {
-    for gate in [&CALL_GATE, &PUSH_GATE, &START_GATE] {
+    for gate in [&CALL_GATE, &PUSH_GATE, &START_GATE, &PUBLISH_READY_GATE] {
         if let Some((_, resume)) = gate.lock().take() {
             resume.notify_waiters();
         }
@@ -1675,6 +1778,12 @@ pub(crate) static SHUT_GATE: LazyLock<parking_lot::Mutex<std::collections::HashM
 /// the endpoint, for a test of `phone_reset` arriving mid-start.
 #[cfg(test)]
 pub(crate) static START_GATE: parking_lot::Mutex<
+    Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
+> = parking_lot::Mutex::new(None);
+/// Holds `serve()` right before `publish_ready()`, for testing that
+/// `CONTROL.active` (outbound dialer) never becomes visible before `Ready`.
+#[cfg(test)]
+pub(crate) static PUBLISH_READY_GATE: parking_lot::Mutex<
     Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>,
 > = parking_lot::Mutex::new(None);
 /// Calls from phones that started, and that did not as their phone was gone.
@@ -1778,11 +1887,21 @@ async fn save_picked_port(core: &Core, settings: &Connections, bound: u16, revis
         return;
     }
     let (core, expected) = (core.clone(), settings.clone());
+    #[cfg(test)]
+    let _write = crate::phones::enter_background_write();
     let res = tokio::task::spawn_blocking(move || {
+        #[cfg(test)]
+        let _write = _write;
         crate::config::patch_where_sync(
             &core,
             serde_json::json!({"connections": {"port": port}}),
-            |config| config.connections.as_ref() == Some(&expected),
+            |config| {
+                #[cfg(test)]
+                if !crate::phones::phone_test_owns(&core) {
+                    return false;
+                }
+                config.connections.as_ref() == Some(&expected)
+            },
         )
     })
     .await
@@ -1879,6 +1998,10 @@ async fn start(core: &Core, needs: &EndpointNeeds, revision: u64) -> Result<Endp
             move || state.upgrade()?.control_socket.lock().clone(),
         ));
     }
+    if needs.team {
+        options = options.protocol(crate::team_sharing::TeamProtocol::for_core(core));
+        crate::team_sharing::ensure_reply_outbox_worker(core);
+    }
     #[cfg(test)]
     let options = match TEST_RELAY_ROOT.lock().clone() {
         Some(root) => options.trust_test_root(root),
@@ -1906,10 +2029,35 @@ async fn start(core: &Core, needs: &EndpointNeeds, revision: u64) -> Result<Endp
     Ok(endpoint)
 }
 
+fn sync_team_protocol_live(
+    core: &Core,
+    endpoint: &Endpoint,
+    was_team: bool,
+    want_team: bool,
+) -> bool {
+    if !was_team && want_team {
+        if let Err(error) = endpoint.add_protocol(crate::team_sharing::TeamProtocol::for_core(core))
+        {
+            warn!(error = %format!("{error:#}"), "adding TeamProtocol live failed; restarting endpoint");
+            return false;
+        }
+        crate::team_sharing::ensure_reply_outbox_worker(core);
+    } else if was_team && !want_team {
+        let close = Close::new(
+            CloseCode::TEAM_OFF,
+            "Team sharing was turned off on this computer",
+        );
+        endpoint.remove_protocol(crate::team_sharing::TEAM_ALPN, close.clone());
+        crate::team_sharing::shared_lines(&core.state.root).revoke_all(&close);
+        crate::team_sharing::clear_outbound_pool(&core.state.root);
+    }
+    true
+}
+
 /// Handles a `wanted` change observed while serving `needs` at `revision`:
-/// returns `None` when the running endpoint stays up (same revision, or adding
-/// `PhoneProtocol` live with unchanged network settings), or `Some(close)` to
-/// restart or stop it.
+/// returns `None` when the running endpoint stays up (same revision, live
+/// `river-pilot/team/1` add/remove, or adding `PhoneProtocol` live with
+/// unchanged network settings), or `Some(close)` to restart or stop it.
 #[expect(
     clippy::too_many_arguments,
     reason = "one wanted transition's live endpoint context"
@@ -1925,24 +2073,41 @@ async fn handle_wanted_change(
     started_generation: u64,
 ) -> Option<Close> {
     let Some(now_needs) = now.needs else {
+        if needs.team {
+            let close = Close::new(
+                CloseCode::TEAM_OFF,
+                "Team sharing was turned off on this computer",
+            );
+            crate::team_sharing::shared_lines(&core.state.root).revoke_all(&close);
+            crate::team_sharing::clear_outbound_pool(&core.state.root);
+        }
         return Some(if needs.phones {
             Close::new(
                 CloseCode::PHONES_OFF,
                 "Phones were turned off on this River Pilot",
             )
+        } else if needs.team && !needs.uses_ssh() {
+            Close::new(
+                CloseCode::TEAM_OFF,
+                "Team sharing was turned off on this computer",
+            )
         } else {
             Close::restarting()
         });
     };
-    // Same revision (e.g. picked port saved, or ssh_outbound toggled while
-    // already serving): keep the running endpoint as is.
+    // Same revision (e.g. picked port saved, ssh_outbound toggled, or
+    // `river-pilot/team/1` mounted/unmounted live): keep active phone/link
+    // connections untouched with zero endpoint restart.
     if now.revision == *revision {
+        if !sync_team_protocol_live(core, endpoint, needs.team, now_needs.team) {
+            return Some(Close::restarting());
+        }
         *needs = now_needs;
         return None;
     }
-    // Adding `river-pilot/phone/1` to an already-running host-link endpoint
+    // Adding `river-pilot/phone/1` to an already-running host-link/team endpoint
     // with unchanged network settings: register `PhoneProtocol` live via
-    // `set_alpns` so active host links never drop.
+    // `set_alpns` so active host links and team sessions never drop.
     if can_add_phones_live(needs, &now_needs, endpoint.port()) {
         let state = halt.borrow_and_update().clone();
         if state.close.is_some() || state.generation != started_generation {
@@ -1956,6 +2121,9 @@ async fn handle_wanted_change(
         }
         if let Err(error) = endpoint.add_protocol(build_phone_protocol(core)) {
             warn!(error = %format!("{error:#}"), "adding PhoneProtocol live failed; restarting endpoint");
+            return Some(Close::restarting());
+        }
+        if !sync_team_protocol_live(core, endpoint, needs.team, now_needs.team) {
             return Some(Close::restarting());
         }
         *revision = now.revision;
@@ -2067,7 +2235,7 @@ async fn serve(
         .iter()
         .map(ToString::to_string)
         .collect();
-    *CONTROL.active.lock() = Some(ActiveEndpoint::new(core.clone(), endpoint.dialer()));
+    let mut pending_active = Some(ActiveEndpoint::new(core.clone(), endpoint.dialer()));
     let mut addrs = endpoint.addr_changes();
     let mut relay_status = endpoint.relay_status();
     let mut reports = endpoint.net_report();
@@ -2098,6 +2266,14 @@ async fn serve(
         let network = network_of(reports.get().as_ref());
         let direct: Vec<String> = addr.ip_addrs().map(ToString::to_string).collect();
         let home_relay = addr.relay_urls().next().map(ToString::to_string);
+        #[cfg(test)]
+        {
+            let gate = PUBLISH_READY_GATE.lock().take();
+            if let Some((reached, go)) = gate {
+                reached.notify_one();
+                go.notified().await;
+            }
+        }
         let published = publish_ready(
             core,
             *revision,
@@ -2114,6 +2290,7 @@ async fn serve(
                 relays,
                 network,
             },
+            &mut pending_active,
         );
         if published {
             if needs.phones && !announced_phones {
@@ -2223,12 +2400,9 @@ fn publish_offer(id: &str) {
 /// `Ready`/`Failed` to `Starting` before `endpoint.shut(close).await` (under
 /// `CONTROL.state` lock).
 fn begin_shutdown(core: &Core) -> Option<Arc<ActiveEndpoint>> {
-    let active = CONTROL.active.lock().take();
-    if let Some(active) = &active {
-        active.begin_shutdown();
-    }
-    let (phones_changed, hosts_changed) = {
+    let (active, phones_changed, hosts_changed) = {
         let mut current = CONTROL.state.lock();
+        let active = CONTROL.active.lock().take();
         let was_phones = current.phones_serving;
         CONTROL.offer.send_replace(None);
         clear_reach();
@@ -2246,8 +2420,12 @@ fn begin_shutdown(core: &Core) -> Option<Arc<ActiveEndpoint>> {
                 .send_replace(HostEndpointStatus::from_endpoint_state(&current.state));
             true
         };
-        (changed && was_phones, changed)
+        (active, changed && was_phones, changed)
     };
+    if let Some(active) = &active {
+        active.begin_shutdown();
+    }
+    crate::team_sharing::clear_outbound_pool(&core.state.root);
     if phones_changed {
         crate::phones::changed(core);
     }
@@ -2258,9 +2436,13 @@ fn begin_shutdown(core: &Core) -> Option<Arc<ActiveEndpoint>> {
 }
 
 /// Atomically publishes `reach` direct addresses, the `wss://` `offer` (only
-/// when `phones_serving`), and `EndpointState::Ready` under `CONTROL.state`
-/// only if `revision` is still the current `CONTROL.wanted` revision. Returns
-/// `true` when published.
+/// when `phones_serving`), `EndpointState::Ready`, and (on first ready
+/// publication) `CONTROL.active` under `CONTROL.state` only if `revision` is
+/// still the current `CONTROL.wanted` revision. Returns `true` when published.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "single atomic Ready + active dialer publication under CONTROL.state"
+)]
 fn publish_ready(
     core: &Core,
     revision: u64,
@@ -2269,6 +2451,7 @@ fn publish_ready(
     id: &str,
     direct: Vec<String>,
     state: EndpointState,
+    pending_active: &mut Option<Arc<ActiveEndpoint>>,
 ) -> bool {
     let (published, phones_changed, hosts_changed) = {
         let mut current = CONTROL.state.lock();
@@ -2289,6 +2472,9 @@ fn publish_ready(
             && current.phones_serving == phones_serving
             && current.state == state
         {
+            if let Some(active) = pending_active.take() {
+                *CONTROL.active.lock() = Some(active);
+            }
             false
         } else {
             #[cfg(all(test, target_os = "linux"))]
@@ -2300,6 +2486,13 @@ fn publish_ready(
             current.revision = revision;
             current.phones_serving = phones_serving;
             current.state = state;
+            // Publish `CONTROL.active` after `current.state = Ready` and before
+            // waking `CONTROL.host_state` waiters, all under `CONTROL.state`,
+            // so callers never observe a dialer while `Starting` nor `Ready`
+            // without a dialer.
+            if let Some(active) = pending_active.take() {
+                *CONTROL.active.lock() = Some(active);
+            }
             CONTROL
                 .host_state
                 .send_replace(HostEndpointStatus::from_endpoint_state(&current.state));
@@ -2705,6 +2898,7 @@ mod tests {
             phones: true,
             ssh_inbound: true,
             ssh_outbound: false,
+            team: false,
             settings: raw_settings.clone(),
         };
         let incompatible = Connections {
@@ -2724,6 +2918,7 @@ mod tests {
                 phones: true,
                 ssh_inbound: true,
                 ssh_outbound: false,
+                team: false,
                 settings: incompatible.clone(),
             }),
             resolve_hosted,
@@ -2738,6 +2933,7 @@ mod tests {
                 phones: false,
                 ssh_inbound: true,
                 ssh_outbound: false,
+                team: false,
                 settings: incompatible.clone(),
             }),
             resolve_hosted,
@@ -2758,6 +2954,7 @@ mod tests {
                 phones: true,
                 ssh_inbound: false,
                 ssh_outbound: false,
+                team: false,
                 settings: incompatible.clone(),
             }),
             resolve_hosted,
@@ -2783,5 +2980,59 @@ mod tests {
             0,
             resolve_hosted
         ));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn active_dialer_publishes_atomically_with_ready_state() -> Result<()> {
+        let _guard = crate::phones::lock_for_test().await;
+        DIRECT_ONLY.store(true, Ordering::SeqCst);
+
+        let root = tempfile::tempdir()?;
+        let core = crate::projector_tests::core(root.path())?;
+        crate::phones::own_core_for_test(&core);
+        core.state.config.lock().connections = Some(Connections {
+            phones: Some(true),
+            relays: river_pilot_net::settings::Relays::None,
+            lookup: Some(Lookup::None),
+            listen: river_pilot_net::settings::Listen::Addresses(vec![std::net::IpAddr::V4(
+                std::net::Ipv4Addr::LOCALHOST,
+            )]),
+            port: 0,
+            port_mapping: Some(false),
+        });
+
+        let reached = Arc::new(Notify::new());
+        let go = Arc::new(Notify::new());
+        *PUBLISH_READY_GATE.lock() = Some((reached.clone(), go.clone()));
+
+        let sup = tokio::spawn(crate::phones::supervise(core.clone()));
+        crate::phones::track_test_task(sup.abort_handle());
+
+        timeout(Duration::from_secs(10), reached.notified())
+            .await
+            .context("endpoint never reached publish_ready")?;
+
+        // Before `publish_ready` commits `EndpointState::Ready`, neither
+        // `dialer_for_team()` nor `is_ready()` may expose an active endpoint.
+        let status_before = host_endpoint_status();
+        assert_eq!(status_before.state, "starting");
+        assert!(status_before.id.is_none());
+        assert!(
+            dialer_for_team().is_none(),
+            "outbound dialer must not be visible before EndpointState::Ready"
+        );
+        assert!(!is_ready());
+
+        go.notify_one();
+
+        let status = wait_for_ready(Duration::from_secs(10)).await?;
+        assert_eq!(status.state, "ready");
+        assert!(status.id.is_some());
+        assert!(dialer_for_team().is_some());
+        assert!(is_ready());
+
+        sup.abort();
+        let _ = sup.await;
+        Ok(())
     }
 }

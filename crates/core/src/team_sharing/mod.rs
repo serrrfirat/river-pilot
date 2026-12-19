@@ -8,8 +8,21 @@ mod auth_dto_tests;
 pub mod config;
 pub mod db;
 pub mod dto;
+pub mod iroh_protocol;
+#[cfg(test)]
+mod iroh_tests;
+pub mod iroh_transport;
+#[cfg(test)]
+mod iroh_transport_tests;
+pub mod metrics;
+pub mod peers_config;
+pub mod routing;
+pub mod rpcs;
 #[cfg(test)]
 mod tests;
+pub mod tool;
+#[cfg(test)]
+mod tool_rpcs_routing_tests;
 #[cfg(test)]
 mod turns_allowlist_tests;
 
@@ -25,10 +38,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::{app::Core, model::Thread};
 
-pub use self::{allowlist::*, auth::*, config::*, db::*, dto::*};
+pub use self::{
+    allowlist::*, auth::*, config::*, db::*, dto::*, iroh_protocol::*, iroh_transport::*,
+    metrics::*, peers_config::*, routing::*, tool::*,
+};
 
 pub const LOCAL_ONLY_FLAG: &str = "local_only";
 pub const EVENT: &str = "river-pilot-team-shares-changed";
+const FENCE_TASK: &str = "team_shares_active";
+const FENCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM maintenance WHERE task=?1 AND done=1)";
 
 pub fn is_local_only_flags(flags: &BTreeSet<String>) -> bool {
     flags.contains(LOCAL_ONLY_FLAG)
@@ -372,10 +390,12 @@ pub fn revoke_share_and_cancel_requests(
     share_id: &str,
 ) -> Result<Option<ShareRevocation>> {
     let _ = store.cancel_external_team_requests_for_share(share_id)?;
-    match TeamSharingDb::open_if_exists(root)? {
-        Some(mut db) => db.revoke_share(share_id),
-        None => Ok(None),
-    }
+    let Some(mut db) = TeamSharingDb::open_if_exists(root)? else {
+        return Ok(None);
+    };
+    let rev = db.revoke_share(share_id)?;
+    set_fence_durable(store, db.has_any_shares()?)?;
+    Ok(rev)
 }
 
 pub fn filter_shareable_warp_threads(threads: Vec<Thread>) -> Vec<Thread> {
@@ -614,101 +634,109 @@ pub fn authorize_external_team_thread_resume(
     authorize_external_team_turn(root, config, store, thread_id, req_id.as_deref())
 }
 
-/// Returns `6` while any unsettled `Caller::ExternalTeam` row exists in
+pub(crate) fn set_active_shares_fence(conn: &rusqlite::Connection, active: bool) -> Result<()> {
+    let q = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='maintenance')";
+    let has_m: bool = conn.query_row(q, [], |r| r.get(0))?;
+    if !has_m || conn.query_row(FENCE_SQL, [FENCE_TASK], |r| r.get::<_, bool>(0))? == active {
+        return Ok(());
+    }
+    let sql = if active {
+        "INSERT OR REPLACE INTO maintenance(task,through,done) VALUES(?1,0,1)"
+    } else {
+        "DELETE FROM maintenance WHERE task=?1"
+    };
+    crate::store::atomically_conn(conn, "team_share_fence", |c| {
+        c.execute(sql, [FENCE_TASK])?;
+        crate::store::sync_flag_schema_version_conn(c)
+    })
+}
+
+/// Returns `8` while active team shares exist (fencing pre-gate `2..=7`
+/// builds), `6` while any unsettled `Caller::ExternalTeam` row exists in
 /// `requests`, any non-quiescent current external-team request exists, or any
 /// non-purged thread / peer-outbox row persists the core `local_only` flag;
 /// else `2`.
+/// Indexed fence query matching `requests_external_team_undelivered` so `save_thread`
+/// and status sync never scan the full `requests` history.
+pub(crate) const UNDELIVERED_EXTERNAL_REPLY_FENCE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM requests WHERE json_extract(body,'$.externalReplyDelivered')=0 AND COALESCE(json_extract(body,'$.outcome'),'')!='canceled' AND COALESCE(json_extract(body,'$.externalTeamCaller.requestId'),'')!='')";
+
+/// Returns `9` while any unsettled/resumable `Caller::ExternalTeam` row or
+/// undelivered external reply (`externalReplyDelivered = false`) exists (so
+/// pre-3b-1c builds capped at `2..=8` cannot open the DB and drop replies),
+/// `8` while active team shares exist (blocking pre-Team `2..=7` builds),
+/// `6` while any non-purged thread / peer-outbox row persists `local_only`,
+/// else `2`.
 pub(crate) fn external_caller_fence(conn: &rusqlite::Connection) -> Result<i64> {
-    let has_requests: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='requests')",
-        [],
-        |row| row.get(0),
-    )?;
-    let has_threads: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='threads')",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_requests {
-        let has_ext: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM requests WHERE json_extract(body,'$.caller.kind')='external_team')",
-            [],
-            |row| row.get(0),
-        )?;
-        if has_ext {
-            return Ok(6);
-        }
-        if has_threads {
-            let has_resumable_ext: bool =
-                conn.query_row(RESUMABLE_EXTERNAL_TEAM_FENCE_SQL, [], |row| row.get(0))?;
-            if has_resumable_ext {
-                return Ok(6);
-            }
-        }
+    let q = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)";
+    let has = |t: &str| conn.query_row(q, [t], |r| r.get::<_, bool>(0));
+    let ex =
+        |sql: &str, p: &[&dyn rusqlite::ToSql]| conn.query_row(sql, p, |r| r.get::<_, bool>(0));
+    let (has_req, has_th) = (has("requests")?, has("threads")?);
+    const EXT_Q: &str = "SELECT EXISTS(SELECT 1 FROM requests WHERE json_extract(body,'$.caller.kind')='external_team')";
+    if has_req
+        && (ex(EXT_Q, &[])?
+            || ex(UNDELIVERED_EXTERNAL_REPLY_FENCE_SQL, &[])?
+            || (has_th && ex(RESUMABLE_EXTERNAL_TEAM_FENCE_SQL, &[])?))
+    {
+        return Ok(9);
     }
-    if has_threads {
-        let has_purged: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='purged_threads')",
-            [],
-            |row| row.get(0),
-        )?;
-        let has_local_only: bool = if has_purged {
-            conn.query_row(LOCAL_ONLY_THREAD_FENCE_SQL, [LOCAL_ONLY_FLAG], |row| {
-                row.get(0)
-            })?
-        } else {
-            conn.query_row(
-                "SELECT EXISTS(
-                    SELECT 1 FROM threads
-                    WHERE json_type(body,'$.flags')='array'
-                      AND json_array_length(body,'$.flags')>0
-                      AND EXISTS(
-                          SELECT 1 FROM json_each(json_extract(body,'$.flags'))
-                          WHERE value = ?1
-                      )
-                )",
-                [LOCAL_ONLY_FLAG],
-                |row| row.get(0),
-            )?
-        };
-        if has_local_only {
-            return Ok(6);
-        }
+    if has("maintenance")? && ex(FENCE_SQL, &[&FENCE_TASK])? {
+        return Ok(8);
     }
-    let has_outbox: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='peer_outbox')",
-        [],
-        |row| row.get(0),
-    )?;
-    if has_outbox {
-        let has_local_only_outbox: bool = conn.query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM peer_outbox
-                WHERE json_type(body,'$.sourceFlags')='array'
-                  AND json_array_length(body,'$.sourceFlags')>0
-                  AND EXISTS(
-                      SELECT 1 FROM json_each(json_extract(body,'$.sourceFlags'))
-                      WHERE value = ?1
-                  )
-            )",
-            [LOCAL_ONLY_FLAG],
-            |row| row.get(0),
-        )?;
-        if has_local_only_outbox {
-            return Ok(6);
-        }
+    const TH_Q: &str = "SELECT EXISTS(SELECT 1 FROM threads WHERE json_type(body,'$.flags')='array' AND json_array_length(body,'$.flags')>0 AND EXISTS(SELECT 1 FROM json_each(json_extract(body,'$.flags')) WHERE value=?1))";
+    let th_q = if has("purged_threads")? {
+        LOCAL_ONLY_THREAD_FENCE_SQL
+    } else {
+        TH_Q
+    };
+    if has_th && ex(th_q, &[&LOCAL_ONLY_FLAG])? {
+        return Ok(6);
+    }
+    const OB_Q: &str = "SELECT EXISTS(SELECT 1 FROM peer_outbox WHERE json_type(body,'$.sourceFlags')='array' AND json_array_length(body,'$.sourceFlags')>0 AND EXISTS(SELECT 1 FROM json_each(json_extract(body,'$.sourceFlags')) WHERE value=?1))";
+    if has("peer_outbox")? && ex(OB_Q, &[&LOCAL_ONLY_FLAG])? {
+        return Ok(6);
     }
     Ok(2)
 }
 
+pub(crate) fn set_fence_durable(st: &mut crate::store::Store, on: bool) -> Result<()> {
+    st.with_durable_commit(|st| set_active_shares_fence(&st.conn, on))?;
+    let _ = st.checkpoint_wal_passive(std::time::Duration::from_secs(5));
+    Ok(())
+}
+
+pub(crate) fn sync_active_shares_fence_at(root: &Path) -> Result<()> {
+    let p = root.join("threads.sqlite");
+    if p.exists() {
+        let db = TeamSharingDb::open_if_exists_read_only(root)?;
+        let active = db.map(|d| d.has_any_shares()).transpose()?.unwrap_or(false);
+        let c = crate::store::connect(&p, rusqlite::OpenFlags::default(), None)?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        set_active_shares_fence(&c, active)?;
+        let _ = c.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
+    }
+    Ok(())
+}
+
 pub(crate) fn on_clear_local_history(root: &Path, keep_host_identity: bool) -> Result<()> {
-    if !keep_host_identity {
-        return db::remove_sidecars(root);
+    let _g = rpcs::lock_share_mutations();
+    if keep_host_identity {
+        if let Some(mut db) = TeamSharingDb::open_if_exists(root)? {
+            db.clear_history_preserving_identity()?;
+        }
+    } else {
+        db::remove_sidecars(root)?;
+        remove_peers_file(root)?;
     }
-    match TeamSharingDb::open_if_exists(root)? {
-        Some(mut db) => db.clear_history_preserving_identity(),
-        None => db::remove_sidecars(root),
-    }
+    sync_active_shares_fence_at(root)?;
+    // Update-then-revoke order: clear persisted/cached authorization BEFORE revoking live lines.
+    shared_offers(root).cancel_offer();
+    shared_lines(root).revoke_all(&river_pilot_net::Close::new(
+        river_pilot_net::CloseCode::TEAM_REVOKED,
+        "Team history cleared",
+    ));
+    clear_outbound_pool(root);
+    Ok(())
 }
 
 pub(crate) fn on_thread_purged(root: &Path, thread_id: &str) -> Result<()> {
@@ -761,35 +789,11 @@ pub(crate) fn on_warp_deleted(
     let Some(share) = db.get_share_by_target(ShareTargetKind::Warp, warp_id)? else {
         return Ok(RevokedExternalTurns::default());
     };
-    let pairs: Vec<(String, String)> = store
-        .conn
-        .prepare(
-            "SELECT thread_id, id FROM requests
-             WHERE (json_extract(body,'$.caller.kind')='external_team'
-                    AND json_extract(body,'$.caller.shareId')=?1)
-                OR (json_extract(body,'$.externalTeamCaller.shareId')=?1
-                    AND COALESCE(json_extract(body,'$.outcome'),'') NOT IN ('canceled','replied','retired'))",
-        )?
-        .query_map([&share.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut affected_set = BTreeSet::new();
-    let mut running_external = Vec::new();
-    for (tid, rid) in &pairs {
-        affected_set.insert(tid.clone());
-        let matches_running = store
-            .find_thread(tid)?
-            .is_some_and(|t| t.request_id.as_deref() == Some(rid.as_str()))
-            && store.is_running_external_team_turn(tid)?;
-        if matches_running {
-            running_external.push((tid.clone(), rid.clone()));
-        }
-    }
+    let revoked = rpcs::cancel_reqs(store, &share.id, None)?;
     let _ = store.cancel_external_team_requests_for_share(&share.id)?;
     let _ = db.revoke_share(&share.id)?;
-    Ok(RevokedExternalTurns {
-        affected_threads: affected_set.into_iter().collect(),
-        running_external,
-    })
+    set_fence_durable(store, db.has_any_shares()?)?;
+    Ok(revoked)
 }
 
 /// Emits queue updates for affected threads and stops each still-running
@@ -902,7 +906,6 @@ impl Drop for UnsandboxedGitGuard {
 
 /// RAII guard held from draining in-flight unsandboxed inspections until
 /// `record_sandboxed_checkouts_atomic` finishes persisting the checkout.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct UnsandboxedGitDrainGuard {
     id: u64,
 }
@@ -987,7 +990,6 @@ fn barrier_changed_or_draining(
 /// Marks `raw_paths` (or all of `root` when empty) draining against new
 /// unsandboxed background Git inspections, invalidates pre-write snapshots,
 /// and awaits overlapping in-flight inspections without blocking unrelated repos.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) async fn fence_unsandboxed_git_and_drain_async(
     root: &Path,
     raw_paths: &[String],
@@ -1174,7 +1176,6 @@ fn expand_sandboxed_checkout_entries(raw_paths: &[String]) -> BTreeSet<String> {
 /// because every in-daemon `record_sandboxed_checkouts_atomic` call runs under
 /// `fence_unsandboxed_git_and_drain_async` (and `snapshot::restore` runs
 /// offline under `store::Exclusive`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn checkouts_already_sandboxed(root: &Path, raw_paths: &[String]) -> bool {
     let additions = expand_sandboxed_checkout_entries(raw_paths);
     if additions.is_empty() {
@@ -2173,18 +2174,27 @@ pub fn enqueue_external_turn(
                 input.external_request_id
             );
         } else {
-            let (msg, _) = store.enqueue_request(
-                input.thread_id,
-                framed,
-                Vec::new(),
-                Vec::new(),
-                crate::delegation::Caller::external_team(
-                    input.caller,
-                    input.share_id,
-                    input.external_request_id,
-                ),
-                Some(request_uuid),
-            )?;
+            // Carry external request_id on Caller only for `Request` turns; `Message` turns
+            // never expect a DeliverResult reply (dedup still uses `request_uuid` above).
+            let reply_req_id = if input.kind == ExternalContextKind::Request {
+                input.external_request_id
+            } else {
+                ""
+            };
+            let (msg, _) = store.with_durable_commit(|store| {
+                store.enqueue_request(
+                    input.thread_id,
+                    framed,
+                    Vec::new(),
+                    Vec::new(),
+                    crate::delegation::Caller::external_team(
+                        input.caller,
+                        input.share_id,
+                        reply_req_id,
+                    ),
+                    Some(request_uuid),
+                )
+            })?;
             (msg.id, true)
         }
     };
@@ -2209,10 +2219,13 @@ pub(crate) fn blocking_move_state(root: &Path) -> Result<Vec<String>> {
 }
 
 pub(crate) fn clear_blocking_move_state(root: &Path) -> Result<Vec<String>> {
-    Ok(match TeamSharingDb::open_if_exists(root)? {
+    let _g = rpcs::lock_share_mutations();
+    let cleared = match TeamSharingDb::open_if_exists(root)? {
         Some(mut db) => db.clear_move_entries()?,
         None => Vec::new(),
-    })
+    };
+    sync_active_shares_fence_at(root)?;
+    Ok(cleared)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -2234,6 +2247,12 @@ pub struct DirectoryShare {
     pub owner_id: String,
     pub target_kind: ShareTargetKind,
     pub target_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_kind: Option<AudienceKind>,
     pub host_ids: Vec<String>,
     pub permission: SharePermission,
     pub version: i64,

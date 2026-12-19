@@ -5,40 +5,89 @@ grouped by warp, with the transcript, Send, Stop, questions and approvals.
 
 It began as a port of the iOS app (`../ios`). It connects straight to your
 River Pilot with the same pairing, handshake and calls, and decodes the same frames.
-Five of its features need a computer whose River Pilot serves them, and each shows
-only on a computer that advertises it: Plans & Briefs (`documents`), the Needs you cards (`needs`), the model
-picker (`modelSettings`), attaching files (`attachments`) and Send joining the
-running turn (`steers`). What it trusts and stores is in
+The app checks what each computer supports. For example, a computer can offer
+Plans & Briefs (`documents`) without offering **Build** (`buildPlan`), or let
+Send join a running turn (`steers`) without supporting an explicit queue
+(`queueAfterTurn`). What it trusts and stores is in
 [SECURITY.md](SECURITY.md); other differences are listed
 [below](#differences-from-ios).
 
-Threads opens on the selected computer's sidebar, with its Chief of Staff pinned
-when a host identifies one. All follows the desktop's warp and family order.
-Needs you shows the families with pending requests, alerts or failures in the
-selected sidebar and placement. The sidebar menu opens **Needs you**, the inbox
-of what waits on you across all computers. Swipe a thread toward the start, or
+Threads follows the selected computer’s warp and family order. Tap the computer
+name to switch sidebars. The Chief of Staff shortcut in the header shows an unread
+dot and opens the same conversation as its list row. Tap a warp to collapse it
+or **+** to start a thread in it. The sidebar menu switches between **Active**,
+**Backlog** and **Retired**. Requests never filter the thread list.
+
+The count above the tabs opens **Needs you** across all computers. Hide it with
+**Show request count above tabs** in the sidebar menu. The menu still opens the
+inbox. The Threads badge also counts waiting threads when they outnumber open
+requests. Swipe a thread toward the start, or
 long-press it, then choose Read, Unread or Stop. Stop appears on running turns.
 
-Long-press a thread to move it to Backlog or retire it. If its computer supports
+Long-press a thread for **Peek latest**, or **Rename** if its computer advertises
+`titleEdits`. You can also move it to Backlog or retire it. If its computer supports
 `placementUndo`, the move starts immediately. Tap **Undo** above the dock or
 expand the summary to undo individual moves or the entire batch. After the bar
 closes, use **Review thread moves** in the sidebar menu. Each move stays available
 for five minutes in this app session. Outside text fields, Ctrl+Z or ⌘Z undoes
 the latest move. Older computers that support moves ask for confirmation instead.
 
-Docs shows your selected computer's Plans and Briefs as a grid of page cards,
-reading each document's start as its card comes on screen, with an illustrated
-empty state once the computer has answered. Pull requests groups open PRs by
-what happens next. Search opens on recent
-results and matches thread titles, PRs and results as you type. Returning from
-a thread or document restores the list or search that opened it.
+Open **Retired** in the sidebar menu to browse retired threads or search by title.
+Threads with only a title appear under **Earlier**. Tap **Restore** to move one
+back to Active when its computer is online and supports placement changes.
+
+Docs lists Plans and Briefs across computers or just the one you select. Each
+card loads its preview when it comes on screen. **Build** requires a supported,
+idle thread with an empty queue. Confirm the plan revision and thread before starting.
+
+Filter briefs by read status or archive them from the card menu. These marks
+stay on the phone. The reader arrows follow the list you opened, even when
+reading a brief removes it from **Unread**. Tap the source thread above the
+title or answer its pending questions below the brief. **Rich** renders text,
+cards, bars and tables without scripts, navigation or network loads. Switch to
+**Markdown** when both formats are available.
+
+Pull requests groups open PRs by what happens next. Open one to review checks,
+search a failed check’s log or continue on GitHub. When the computer supports
+merging, choose a method and confirm. A queued merge or one waiting for checks
+is distinct from a completed merge. You can copy the PR link or a check log.
+**Needs you** offers a separate merge confirmation for a ready PR with fresh status.
+
+Search opens on recent results. It matches threads, PRs, results, plans and
+briefs, including document summaries and owning thread titles. Back returns
+to the list or search that opened a thread or document.
 
 New message sends to an existing thread or starts one on a computer that advertises
-`newThreads`, optionally in a warp. Inside a thread the oldest pending request
-appears above the composer. When that request has a single question, the composer answers it. Stop is available during a running turn on a connected computer.
+`newThreads`. Choose the computer, warp, folder, worktree and model, or keep the
+defaults. You can search recent folders from thread history. While connected,
+attach files or choose **Paste image** from the attachment menu.
+If the computer is away, a queued start waits on this phone for that computer.
+Reopening an unchanged draft and retrying after a lost reply uses the original
+request and thread IDs. Changing the draft or destination starts a new request.
+
+Inside a thread, pending questions and approvals appear above the composer,
+oldest first. Use the arrows to switch requests. An expanded single question
+uses the composer for your answer. Tap its header to write a message without
+losing your answer. **Explain** asks for clarification in the thread and leaves
+the question open. **Don’t answer** dismisses it on supported computers.
+Approvals leave the message box available. Stop is available
+during a running turn on a connected computer.
 
 ## What a thread offers
 
+- **Read code.** Choose **Wrap** for long lines or **Expand** for a full-screen view.
+  Copy keeps the original line breaks.
+- **Find and revisit messages.** Choose **Find in thread** to search the loaded
+  conversation. Choose **Load earlier history** in the thread menu to search
+  farther back. Drag the handle at the edge to jump between your turns.
+  Select text and choose **Quote in chat** to append the message to your draft
+  without sending it. A pending answer stays separate.
+- **Inspect work.** Tap a work row to see recent steps in place. Expand a tool
+  to preview its arguments or request its output. The list button opens the
+  full work details.
+- **Open related work.** Tap the plan progress or pull request above the
+  conversation for details. **Plans & Briefs** in the thread menu opens the
+  document grid for that computer without switching tabs.
 - **Dictate a draft.** Tap the microphone, speak, then tap the checkmark. Or
   hold the microphone as you speak and release to finish. Slide toward the text or tap
   **Cancel dictation** to discard it. Check the text before tapping **Send**.
@@ -47,9 +96,10 @@ appears above the composer. When that request has a single question, the compose
   on the phone. River Pilot asks for microphone access only when you dictate.
 - **Send joins the running turn.** A message sent while the thread works
   reaches the agent at its next model call, as Enter does on the desktop, and
-  on an idle thread it starts a turn. The computer steers every message a phone
-  sends, whatever delivery the phone asks for, including one the phone kept to
-  deliver later. A message sent in one call that the computer does not confirm
+  on an idle thread it starts a turn. To start the next turn instead, hold
+  **Send** while a turn is running and choose the queue option. If the computer
+  loses `queueAfterTurn` support, Android keeps that choice rather than sending
+  the message into the running turn. A live steer that the computer does not confirm
   shows as not sent with Retry, and the phone never sends it again on its own.
 - **A message that waits can be changed.** Under each queued message, **Edit**
   opens its text, **Send now** sends it without waiting, and **Delete** drops
@@ -99,13 +149,12 @@ appears above the composer. When that request has a single question, the compose
 
 ## Across threads
 
-The sidebar menu has three more entries.
+The sidebar menu also offers these actions:
 
-- **Needs you** lists what waits on you on every computer, oldest first.
-  Pending questions and approvals come first, each answered in place. A
-  decision shows with its question: what it waits for, its context and the
-  choice its thread recommends. Pull requests and actions follow as cards, on a
-  computer that advertises `needs`. **Done** resolves an action. **Dismiss**
+- **Needs you** lists open requests by priority, oldest first within each
+  priority. Filter by questions, approvals, pull requests or actions. Open a
+  request to see its context, review the thread or respond. A decision and its
+  question appear together and count once. **Done** resolves an action. **Dismiss**
   moves an item under **Dismissed**, where **Restore** puts it back. The
   computer keeps both, so the desktop's board shows the same list. A memory
   proposal is settled on the desktop.
@@ -116,7 +165,17 @@ The sidebar menu has three more entries.
 
 ## Interface sizing
 
-Use the [iOS type roles and layout metrics](../ios/River Pilot/Views/Theme.swift) as
+At 840 dp or wider, drag the divider in **Threads** to resize the list beside
+the conversation. On a separating fold, the divider follows the hinge if both
+panes fit. Narrower windows show one screen at a time. Choosing another row
+keeps the previous draft.
+
+In Settings, preview the palette and text size. Text size scales relative to
+Android’s system setting. **Pure black** affects dark mode only. Check the
+**Waiting to send** count before clearing saved conversations. Clearing the
+local cache keeps queued messages and paired computers.
+
+Use the [iOS type roles and layout metrics](../ios/RiverPilot/Views/Theme.swift) as
 the reference for new screens. The [Android theme](app/src/main/kotlin/ai/river/pilot/ui/Common.kt)
 maps those roles to Material 3 Expressive with scalable text in `sp`.
 The thread composer grows from one to six lines. Its Send and Stop actions
@@ -279,6 +338,98 @@ To build a signed APK without the workflow, set `RIVER_PILOT_ANDROID_KEYSTORE_PA
 the keystore's absolute path and the other three variables to the values above,
 then run `scripts/android-release.sh <version code>`.
 
+## Android UI Lab
+
+Preview real screens with synthetic data and no pairing. Select **lab** for `:app`
+in Android Studio's Build Variants panel, or build from `apps/android` with the
+[checkout prerequisites](#from-a-checkout):
+
+```sh
+. scripts/env.sh
+./gradlew :app:assembleLab :app:testLabUnitTest :app:lintLab
+```
+
+The APK is `app/build/outputs/apk/lab/app-lab.apk`. River Pilot Lab
+(`ai.river.pilot.lab`) has its own launcher, plain application and sandbox.
+It requests no permissions. It does not start the production model, sync,
+notifications or updater. Camera, speech, files, network and host operations
+use local examples. **Copy scene** copies only the ID and display settings.
+The only preference written to disk is the set of favorite IDs.
+
+### Review a scene
+
+Open [LabPreviews.kt](app/src/lab/kotlin/ai/river/pilot/lab/LabPreviews.kt)
+for light/dark, narrow, large-type and split examples. In that directory,
+open a feature's `*Previews.kt` in Design or Split view. Each parameter provider
+loads at most seven states. The files are grouped by what you want to inspect:
+
+| Files (before `Previews.kt`) | Example IDs |
+| --- | --- |
+| Setup, Settings, Offline | `scanner`, `update-available`, `offline-chat` |
+| Threads, Inbox | `threads`, `warp-edit`, `review-pr` |
+| Conversation, Questions, Running | `chat`, `question-choice`, `queue-edit` |
+| NewWork, Search | `browse-child`, `search-docs` |
+| Docs, PullRequests | `brief`, `build-confirm`, `check-search`, `merge-rebase` |
+| Components | `thread-row`, `component-palette`, `component-attachments` |
+
+In the interactive Lab, search for **question**, open **Waiting for an answer**,
+choose an option, then tap the scene ID to change the font to 150% and the mode
+to Dark. **Done** keeps your choice; **Reset scene** restores the initial state.
+Use the arrows to step through filtered results. Back closes the current overlay
+or exits full screen before returning to the catalog. For a state that starts
+with a modal window, set **Display** from the catalog before opening it.
+On a separately provisioned test device, append the arguments from **Copy scene**
+to `adb shell am start -n ai.river.pilot.lab/ai.river.pilot.lab.LabActivity`,
+for example `--es scene question-choice --es mode Dark --ei font 150`.
+
+Studio's static renderer may not show a separate dialog, popup or sheet window.
+Check these in the Lab or the all-window captures. Viewport presets scale the
+scene, not native windows. RTL changes layout direction; long text substitutes
+longer fixture labels, not a translation of the app. Neither replaces device
+checks for real keyboard behavior, insets or accessibility services.
+
+### Capture and compare offline
+
+From `apps/android`, choose a **new** output directory per run. The native
+Robolectric runner uses API 35 at 2× density. It waits for each scene's ready
+control and writes PNGs plus `manifest.json`. No device or baseline update runs
+as part of the normal checks.
+
+```sh
+scripts/lab-capture.sh app/build/before smoke
+scripts/lab-capture.sh app/build/after smoke
+python3 scripts/lab-report.py app/build/after --before app/build/before --output app/build/review
+scripts/lab-capture.sh app/build/reference baseline sweep
+scripts/lab-capture.sh app/build/extra extras light
+scripts/lab-capture.sh app/build/reflow 'Docs & briefs' large
+scripts/lab-capture.sh app/build/stress threads,chat,question-choice stress
+```
+
+Open `app/build/review/index.html` locally. Use **Light / dark** or
+**Before / after**, filter by ID or group and enlarge a pair to compare it at
+the same zoom. Optional `--ios DIR` takes a directory with `comparison.csv`
+and the originals it names. A flat folder of PNGs has only unverified filename
+matches. Missing captures stay visible in the report.
+
+The first argument after the output selects an ID, comma-separated IDs, group,
+`smoke` (one per section), `baseline`, `extras` or `all`. The second selects
+`light`, `dark`, `reference` (both, the default), `large` (150%), `wide`
+(1,100 × 874 dp), `stress` or `sweep`. The [baseline index](app/src/testLab/resources/baseline.tsv)
+maps 143 IDs one to one to the original states. Its `large` and `wide` columns
+add 47 and 26 frames to the 286 phone renders in `baseline sweep`.
+
+### Add a state
+
+1. Add the stable ID, title and group to [SceneCatalog.kt](app/src/lab/kotlin/ai/river/pilot/lab/SceneCatalog.kt).
+   Keep the historical baseline index unchanged for additions.
+2. Initialize the state in the corresponding `*Scene.kt` using `lab/fixtures`.
+   Reuse production content, keep side effects in the production route and
+   handle every Lab action locally. Return a visible state-specific semantic tag
+   from the feature's readiness function. Reset and navigation dispose the scene.
+3. Add a parameter provider to the feature preview if the last group is full.
+   Test an interaction in `src/testLab`, run the Lab checks above and capture
+   the new ID. Keep screenshots and generated reports out of source control.
+
 ## Tests
 
 ```sh
@@ -329,8 +480,18 @@ certificate are refused.
 
 ## Differences from iOS
 
-- **No notifications.** Neither app sends or receives push notifications:
-  what waits on you shows under Needs you in Threads while the app is open.
+- **Local notifications.** Turn on **Thread notifications** in Settings to hear
+  about new requests and finished replies while the app is in the background.
+  Choose either category independently. In a thread’s menu, **Mute** silences
+  both and **Always notify** also covers turns that end without a reply. Neither
+  overrides the main switch or Android permissions. The first check establishes
+  a baseline without alerting you. Android decides when to check directly paired
+  computers, so alerts can arrive late or not at all. Notifications show no
+  message text. Tap one to open the thread after the app verifies it with its
+  computer. No push service is involved.
+- **Hub copies.** A paired computer can show a copy of an away computer’s
+  threads. The copy may be out of date. You can read it, but it cannot accept
+  actions or confirm delivery.
 - **Conversation.** Foreground assistant prose appears in transcript order.
   Tool calls, reasoning and background items fold into the working row.
 - **A turn reads as the desktop draws it.** The reply that ends a turn's work
@@ -451,5 +612,7 @@ certificate are refused.
   A saved message that carries files is kept in `outbox-2.json`, beside
   `outbox.json`. A build from before attachments reads only `outbox.json`, so
   after a downgrade it never sends such a message as a plain one under the
-  same command; it waits there for the next upgrade.
+  same command; it waits there for the next upgrade. Explicit after-turn sends
+  and messages behind them in that thread use `outbox-3.json` so older builds
+  cannot send them out of order.
 - **Android 8.0 (API 26) or newer.**
