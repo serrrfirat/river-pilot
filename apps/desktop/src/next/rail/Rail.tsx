@@ -1,4 +1,13 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import type { HumanNeed } from '../../NeedsYou';
 import type { ThreadBranch } from '../../threadTree';
 import type { Thread } from '../../types';
@@ -13,6 +22,7 @@ import {
   type Project,
 } from '../data/model';
 import { isFolded as isPanelFolded, setFolded as setPanelFolded } from '../data/panels';
+import { moveProject } from '../data/projectOrder';
 import { go, openSettings, usePlace } from '../data/route';
 import { useApp } from '../data/store';
 import { ChiefAvatar, Wordmark } from '../ui/brand';
@@ -20,6 +30,7 @@ import { Icon } from '../ui/icons';
 import { Shape } from '../ui/Shape';
 import { modelLabel } from '../ui/models';
 import { reportUnscoped } from '../../report';
+import { useCardSort } from './sortCards';
 
 /** Each project's pale hue, by its warp's colour slot, as RGB for `rgb(var(--tg) / a)`. */
 export const HUES = [
@@ -156,6 +167,15 @@ export const Rail = memo(function Rail({
   };
 
   const newThread = startThread;
+
+  // Cards move by dragging their header, or ⌥↑ ⌥↓ on a name.
+  const tree = useRef<HTMLElement>(null);
+  const keys = useMemo(() => projects.map((project) => project.key), [projects]);
+  const names = useMemo(
+    () => new Map(projects.map((project) => [project.key, project.name])),
+    [projects],
+  );
+  const sort = useCardSort(tree, keys, names, moveProject);
 
   const query = search.trim().toLowerCase();
   const found = useMemo(() => {
@@ -332,11 +352,13 @@ export const Rail = memo(function Rail({
           )}
         </div>
       ) : (
-        <nav className="rail-tree" aria-label="Threads">
+        <nav ref={tree} className="rail-tree" aria-label="Threads">
           {projects.map((project) => (
             <ProjectCard
               key={project.key}
               project={project}
+              onGrab={sort.onPointerDown}
+              onMoveKey={sort.onKeyDown}
               folded={folded.has(project.key)}
               current={current}
               open={!settings && route.page === 'project' && route.key === project.key}
@@ -396,6 +418,9 @@ export const Rail = memo(function Rail({
           )}
         </nav>
       )}
+      <span className="rail-said" role="status">
+        {sort.said}
+      </span>
       {undo && (
         <div className="rail-undo" role="status">
           <span>
@@ -563,9 +588,22 @@ interface CardProps {
   onClose(branch: ThreadBranch): void;
   onKeep(): void;
   onNew(): void;
+  /** A press on the header that may become a drag to a new place. */
+  onGrab(event: ReactPointerEvent<HTMLElement>, key: string): void;
+  /** ⌥↑ or ⌥↓ on the name moves the card a place. */
+  onMoveKey(event: ReactKeyboardEvent<HTMLElement>, key: string): void;
 }
 
-function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps) {
+function ProjectCard({
+  project,
+  folded,
+  open,
+  onFold,
+  onNew,
+  onGrab,
+  onMoveKey,
+  ...row
+}: CardProps) {
   const threads = project.roots.flatMap(threadsIn);
   // The project's lead, marked on its row once it runs other threads: the captain.
   const lead = leadOf(project);
@@ -581,9 +619,10 @@ function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps
     <section
       className={`tgp${isFolded ? ' is-folded' : ''}${hasRows ? '' : ' is-empty'}`}
       aria-label={project.name}
+      data-project={project.key}
       style={{ '--tg': HUES[project.hue % HUES.length] } as CSSProperties}
     >
-      <div className="tg-h">
+      <div className="tg-h" onPointerDown={(event) => onGrab(event, project.key)}>
         {hasRows ? (
           <button
             className="tg-c"
@@ -601,7 +640,9 @@ function ProjectCard({ project, folded, open, onFold, onNew, ...row }: CardProps
           className={`tg-n${open ? ' is-on' : ''}`}
           type="button"
           aria-current={open ? 'page' : undefined}
+          aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
           onClick={() => go({ page: 'project', key: project.key })}
+          onKeyDown={(event) => onMoveKey(event, project.key)}
         >
           {project.name}
         </button>

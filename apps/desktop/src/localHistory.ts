@@ -76,6 +76,8 @@ export const KEPT_STORAGE = [
   'river-pilot-next-artifact-folded',
   // Whether the new app may still offer to bring Claude Code and Codex sessions over.
   'river-pilot-next-import-offer',
+  // The order the new app's project cards were dragged into.
+  'river-pilot-next-project-order',
   // The new app's accent colour, chosen per machine.
   'river-pilot-accent',
   'river-pilot-plan-hidden-columns',

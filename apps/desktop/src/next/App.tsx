@@ -19,6 +19,7 @@ import {
   threadsIn,
   titleOf,
 } from './data/model';
+import { ordered, useProjectOrder } from './data/projectOrder';
 import { useShowChiefMood } from './ui/chief';
 import {
   closeSettings,
@@ -77,9 +78,11 @@ export function App() {
   const needsHuman = useApp((state) => state.needsHuman);
   const ready = useApp((state) => state.ready);
   const chief = useMemo(() => chiefOf(threads), [threads]);
+  // In the order the user dragged them into, on this computer.
+  const projectOrder = useProjectOrder();
   const projects = useMemo(
-    () => projectsOf({ threads, warps, repoUrls }, chief),
-    [threads, warps, repoUrls, chief],
+    () => ordered(projectsOf({ threads, warps, repoUrls }, chief), projectOrder),
+    [threads, warps, repoUrls, chief, projectOrder],
   );
   const crew = useMemo(
     () => crewOf({ threads, warps, repoUrls }, chief),
