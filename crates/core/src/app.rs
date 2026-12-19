@@ -1344,7 +1344,14 @@ pub(crate) async fn list_models_until(
             }
         };
         for entry in chat_entries(provider, &entries) {
-            let dialect = provider.dialect_for(&entry.id, entry.owned_by.as_deref());
+            let mut dialect = provider.dialect_for(&entry.id, entry.owned_by.as_deref());
+            // The ChatGPT backend lists each model's efforts, as `route` uses them.
+            if provider.lists_codex_models()
+                && !dialect.efforts.is_empty()
+                && !entry.chat.efforts.is_empty()
+            {
+                dialect.efforts.clone_from(&entry.chat.efforts);
+            }
             let mut model = json!({
                 "id": format!("{}/{}", provider.id, entry.id),
                 "model": entry.id,

@@ -30,6 +30,7 @@ const list = {
   models: [
     served('openai', 'gpt-5.5', ['low', 'medium', 'high', 'xhigh']),
     served('anthropic', 'claude-opus-5-5'),
+    served('chatgpt', 'gpt-6.3-astra', ['low', 'medium', 'high', 'xhigh', 'persistent']),
   ],
 };
 vi.mock('../src/model-catalog', () => ({
@@ -255,5 +256,22 @@ it('chooses the model, its effort and its context window, by Send', async () => 
   expect(document.querySelector('.mdl-list')).toBeNull();
   expect(document.querySelector('input[aria-label="Effort"]')).not.toBeNull();
   expect(done).not.toHaveBeenCalled();
+  await settle();
+});
+
+it('offers Persistent at the far end where the backend lists it, as Codex does', async () => {
+  appStore.set({ threads: [thread({ model: 'chatgpt/gpt-6.3-astra' })] });
+  render(<ModelMenu thread={appStore.get().threads[0]} onDone={() => {}} />);
+  const slider = document.querySelector<HTMLInputElement>('input[aria-label="Effort"]')!;
+  expect(slider.max).toBe('4');
+  expect(document.querySelector('.eff-stop.is-inf')?.textContent).toBe('∞');
+  expect(document.querySelector('.eff-note')).toBeNull();
+  slide(slider, 4);
+  expect(act).toHaveBeenLastCalledWith(
+    expect.objectContaining({ action: 'set_model', effort: 'persistent' }),
+  );
+  render(<ModelMenu thread={appStore.get().threads[0]} onDone={() => {}} />);
+  expect(document.querySelector('.eff-word')?.textContent).toBe('Persistent');
+  expect(document.querySelector('.eff-note')?.textContent).toContain('much more of your plan');
   await settle();
 });

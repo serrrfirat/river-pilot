@@ -920,6 +920,15 @@ impl Catalog {
         if !provider.open_router() || !provider.models.listed() {
             return None;
         }
+        self.cached_chat(provider, id)
+    }
+
+    /// What the last listing said of `id`, without asking anyone.
+    fn cached_chat(
+        &self,
+        provider: &Provider,
+        id: &str,
+    ) -> Option<river_pilot_harness::responses::ChatCapabilities> {
         let slot = self.listings.lock().get(&listing_key(provider)).cloned()?;
         let cached = slot.cached.read();
         let entry = cached
@@ -928,6 +937,17 @@ impl Catalog {
             .iter()
             .find(|entry| entry.id == id)?;
         Some(entry.chat.clone())
+    }
+
+    /// The efforts the ChatGPT backend's last listing gave `id`
+    /// (`Provider::lists_codex_models`), Persistent among them where it
+    /// offers it; `None` before it listed `id` with any.
+    pub(crate) fn codex_efforts(&self, provider: &Provider, id: &str) -> Option<Vec<String>> {
+        if !provider.lists_codex_models() {
+            return None;
+        }
+        let efforts = self.cached_chat(provider, id)?.efforts;
+        (!efforts.is_empty()).then_some(efforts)
     }
 
     /// Use a listed context length as the default only. An explicit choice,
@@ -1701,6 +1721,13 @@ impl Catalog {
             && let Some(chat) = self.known_chat(provider, model)
         {
             dialect.efforts = chat.efforts;
+        }
+        // The ChatGPT backend says which efforts each model takes, as Codex
+        // reads them; its preset's four are what it takes until it has.
+        if !dialect.efforts.is_empty()
+            && let Some(efforts) = self.codex_efforts(provider, model)
+        {
+            dialect.efforts = efforts;
         }
         Ok(Route {
             dialect,

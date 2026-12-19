@@ -28,6 +28,7 @@ const EFFORT_WORDS: Record<string, string> = {
   high: 'High',
   xhigh: 'Extra high',
   max: 'Max',
+  persistent: 'Persistent',
 };
 
 /** An effort as the app says it: `xhigh` is "Extra high". */

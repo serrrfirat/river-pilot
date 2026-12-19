@@ -184,6 +184,12 @@ export function ModelChooser({
       ) : (
         <p className="mp-empty">This model has no effort to set.</p>
       )}
+      {effort === PERSISTENT && (
+        <p className="eff-note">
+          It keeps working on its own, for hours if the work needs it, and can use much more of your
+          plan.
+        </p>
+      )}
       {windows.length > 1 && (
         <>
           <div className="mp-h">Context window</div>
@@ -214,6 +220,9 @@ export function ModelChooser({
   );
 }
 
+/** Codex's Persistent, the far end of the track where a model offers it: drawn as ∞. */
+const PERSISTENT = 'persistent';
+
 /**
  * The effort as a track: a native range, so arrows, Home and End move it a level, with the
  * level's fill behind the thumb. Each stop is a level the model takes.
@@ -235,10 +244,12 @@ function EffortSlider({
       {efforts.map((each, stop) => (
         <i
           key={each}
-          className={`eff-stop${stop <= index ? ' is-in' : ''}`}
+          className={`eff-stop${stop <= index ? ' is-in' : ''}${each === PERSISTENT ? ' is-inf' : ''}`}
           style={{ '--stop': stop / (efforts.length - 1) } as CSSProperties}
           aria-hidden="true"
-        />
+        >
+          {each === PERSISTENT ? '∞' : null}
+        </i>
       ))}
       <input
         type="range"

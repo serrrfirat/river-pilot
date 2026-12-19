@@ -386,6 +386,30 @@
   background: var(--card);
   opacity: 0.75;
 }
+/* Persistent, as Codex draws it: ∞ in place of the last stop's dot, under the thumb when chosen */
+.rp .eff-stop.is-inf {
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  display: grid;
+  place-items: center;
+  border-radius: 0;
+  background: none;
+  font-style: normal;
+  font-size: 16px;
+  line-height: 1;
+  font-weight: 600;
+  color: var(--mid);
+  opacity: 0.8;
+}
+.rp .eff-note {
+  margin: -2px 10px 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mute);
+  text-align: center;
+  text-wrap: pretty;
+}
 .rp .eff-track input {
   position: absolute;
   inset: 0 4px;

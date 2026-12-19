@@ -213,7 +213,7 @@ impl Request {
             body["instructions"] = json!(self.instructions);
         }
         if let Some(effort) = &self.effort {
-            body["reasoning"] = json!({"effort": effort, "summary": "auto"});
+            body["reasoning"] = json!({"effort": wire_effort(effort), "summary": "auto"});
         }
         if let Some(key) = &dialect.cache_key {
             body["prompt_cache_key"] = json!(key);
@@ -589,6 +589,18 @@ pub struct Routing {
     pub auth_resends: u32,
 }
 
+/// The reasoning effort as the Responses API takes it. Codex's Persistent
+/// (`persistent` in a model's `supported_reasoning_levels`) goes on the
+/// wire as `disabled`, as Codex sends it (`ModelInfo::resolve_reasoning_effort`
+/// in openai/codex's protocol crate); every other effort as it is.
+pub fn wire_effort(effort: &str) -> &str {
+    if effort == "persistent" {
+        "disabled"
+    } else {
+        effort
+    }
+}
+
 impl Routing {
     pub fn observe(
         endpoint: &Endpoint,
@@ -602,6 +614,14 @@ impl Routing {
             .or_else(|| body["generation_config"]["thinking_level"].as_str())
             .or_else(|| body["reasoning_effort"].as_str())
             .filter(|effort| !effort.is_empty())
+            // As the thread names it, not as the wire does (`wire_effort`).
+            .map(|effort| {
+                if effort == "disabled" {
+                    "persistent"
+                } else {
+                    effort
+                }
+            })
             .map(str::to_owned);
         Self {
             base_url: endpoint.base_url.clone(),
@@ -3419,7 +3439,14 @@ mod tests {
                 None,
             ),
             ("absent", json!({"model": "m"}), None),
+            (
+                "persistent, which the wire calls disabled",
+                json!({"model": "m", "reasoning": {"effort": wire_effort("persistent")}}),
+                Some("persistent"),
+            ),
         ];
+        assert_eq!(wire_effort("persistent"), "disabled");
+        assert_eq!(wire_effort("xhigh"), "xhigh");
         for (name, body, expected) in cases {
             let observed = Routing::observe(&endpoint, &body, &HeaderMap::new())
                 .with_sent_at(SystemTime::now());

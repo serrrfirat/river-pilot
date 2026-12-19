@@ -527,6 +527,10 @@ fn codex_models(models: &[serde_json::Value]) -> Vec<crate::responses::ModelEntr
                 .into_iter()
                 .flatten()
                 .filter_map(|level| level["effort"].as_str().or_else(|| level.as_str()))
+                // Codex's `ultra` runs several agents at once, which the
+                // backend takes as another effort; one agent here has no use
+                // for it.
+                .filter(|effort| *effort != "ultra")
                 .map(str::to_owned)
                 .collect();
             let images = model["input_modalities"]
@@ -632,7 +636,9 @@ mod tests {
             {"slug": "gpt-6.2-sol", "visibility": "list", "priority": 2,
              "supported_reasoning_levels": [{"effort": "low"}, {"effort": "high"}],
              "context_window": 400000, "input_modalities": ["text", "image"]},
-            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+            {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1,
+             "supported_reasoning_levels": [{"effort": "high"}, {"effort": "ultra"},
+                                            {"effort": "persistent"}]},
             {"slug": "codex-auto-review", "visibility": "hide", "priority": 0},
             {"slug": "", "visibility": "list"},
             {"display_name": "no slug"},
@@ -642,6 +648,8 @@ mod tests {
         let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna"]);
         assert_eq!(models[1].chat.efforts, ["low", "high"]);
+        // Persistent is offered; Codex's several-agent `ultra` is not.
+        assert_eq!(models[0].chat.efforts, ["high", "persistent"]);
         assert_eq!(models[1].chat.context_length, Some(400_000));
         assert_eq!(models[1].chat.images, Some(true));
         assert_eq!(models[0].chat.images, None);

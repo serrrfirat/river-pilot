@@ -1009,7 +1009,10 @@ async fn a_signed_out_account_offers_no_models_and_routes_nowhere() {
 async fn a_chatgpt_sign_in_offers_what_its_backend_lists_else_its_fixed_models() {
     let codex = json!({"models": [
         {"slug": "gpt-6.2-astra", "visibility": "list", "priority": 2},
-        {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1},
+        {"slug": "gpt-6.3-astra", "visibility": "list", "priority": 1,
+         "supported_reasoning_levels": [
+            {"effort": "low"}, {"effort": "high"}, {"effort": "xhigh"}, {"effort": "persistent"}
+         ]},
         {"slug": "codex-auto-review", "visibility": "hide", "priority": 0},
     ]})
     .to_string();
@@ -1026,9 +1029,54 @@ async fn a_chatgpt_sign_in_offers_what_its_backend_lists_else_its_fixed_models()
         let mut seat = server.provider("chatgpt", Api::Responses);
         seat.credential = Credential::Session("chatgpt".into());
         seat.models.fixed = vec!["gpt-6-luna".into()];
-        let (_root, core) = core_with(config_with(vec![seat.clone()]), Some(true));
+        seat.dialect.efforts = ["low", "medium", "high", "xhigh"]
+            .map(String::from)
+            .to_vec();
+        let config = config_with(vec![seat.clone()]);
+        let (_root, core) = core_with(config.clone(), Some(true));
         let models = core.state.catalog.models(&seat, false).await.unwrap();
         assert_eq!(ids(models), offered);
+        // Each model takes the efforts the backend lists for it, Persistent
+        // among them, in the picker and in its requests; one it lists none
+        // for keeps the preset's four.
+        let list = crate::app::models(&config, &core.state.catalog, false)
+            .await
+            .unwrap();
+        let efforts = |id: &str| {
+            list["models"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|model| model["model"] == id)
+                .map(|model| model["efforts"].clone())
+        };
+        let listed = server.base_url == listing.base_url;
+        let four = ["low", "medium", "high", "xhigh"];
+        let astra = ["low", "high", "xhigh", "persistent"];
+        assert_eq!(
+            core.state
+                .catalog
+                .route(&config, "chatgpt/gpt-6.3-astra")
+                .await
+                .unwrap()
+                .dialect
+                .efforts,
+            if listed { astra } else { four }
+        );
+        if listed {
+            assert_eq!(efforts("gpt-6.3-astra"), Some(json!(astra)));
+        }
+        assert_eq!(efforts("gpt-6-luna"), Some(json!(four)));
+        assert_eq!(
+            core.state
+                .catalog
+                .route(&config, "chatgpt/gpt-6-luna")
+                .await
+                .unwrap()
+                .dialect
+                .efforts,
+            four
+        );
     }
     let asked = listing.requests.lock().first().cloned().unwrap_or_default();
     assert!(
