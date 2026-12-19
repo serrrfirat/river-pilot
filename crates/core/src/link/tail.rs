@@ -60,6 +60,7 @@ const PASSED: &[&str] = &[
     crate::provider_billing::VERSION_EVENT,
     "river-pilot-chatgpt",
     "river-pilot-sign-in",
+    crate::claude_account::EVENT,
     crate::linked_sign_in::EVENT,
     crate::host_install::EVENT,
     crate::peers::HOST_MODELS_CHANGED,

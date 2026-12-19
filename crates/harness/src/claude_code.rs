@@ -72,6 +72,55 @@ pub struct Settings {
     /// Where Claude Code keeps its sessions: `CLAUDE_CONFIG_DIR`, else
     /// `~/.claude`. Read only to learn whether the thread's session exists.
     pub claude_home: Option<PathBuf>,
+    /// Lets Claude Code publish claude.ai artifacts (`ARTIFACTS`): the user
+    /// signed in with Claude for that.
+    pub artifacts: bool,
+}
+
+/// What lets a headless `claude` publish claude.ai artifacts, which
+/// `--print` leaves off unless `CLAUDE_CODE_ARTIFACT` is set, without
+/// opening a browser at each publish. A claude.ai sign-in on a Claude plan is
+/// still needed: without one, Claude Code offers no Artifact tool.
+pub const ARTIFACTS: [(&str, &str); 2] = [
+    ("CLAUDE_CODE_ARTIFACT", "1"),
+    ("CLAUDE_CODE_ARTIFACT_AUTO_OPEN", "0"),
+];
+
+/// Where Claude Code's own installer puts `claude`: `~/.local/bin`, which a
+/// window started from the dock or a menu may not have on its PATH.
+fn installed_by_claude() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()))?;
+    let name = if cfg!(windows) {
+        "claude.exe"
+    } else {
+        "claude"
+    };
+    Some(PathBuf::from(home).join(".local").join("bin").join(name))
+}
+
+/// The `program` River Pilot runs for Claude Code: found along the PATH it
+/// starts programs with or, for `claude`, where Claude Code installs itself.
+/// `None` when it is not installed.
+pub async fn locate(program: &str) -> Option<PathBuf> {
+    let program = program.trim();
+    if program.is_empty() {
+        return None;
+    }
+    let path = crate::environment::program_path().await;
+    let named = program.to_owned();
+    tokio::task::spawn_blocking(move || {
+        crate::environment::find_program(named.as_ref(), &path).or_else(|| {
+            (named == "claude")
+                .then(installed_by_claude)
+                .flatten()
+                .filter(|file| file.is_file())
+        })
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Claude Code's session id for `thread_id`: a UUID made from it, the same
@@ -497,9 +546,16 @@ impl Session {
                 .take()
                 .and_then(|items| carried_history(&items))
         };
-        let mut command = crate::environment::grouped(&self.settings.program)
+        let program = locate(&self.settings.program).await.map_or_else(
+            || self.settings.program.clone().into(),
+            PathBuf::into_os_string,
+        );
+        let mut command = crate::environment::grouped(&program)
             .await
             .context("Finding Claude Code")?;
+        if self.settings.artifacts {
+            command.envs(ARTIFACTS);
+        }
         command
             .args(arguments(&self.settings, &self.session, resume))
             .current_dir(&self.settings.cwd)

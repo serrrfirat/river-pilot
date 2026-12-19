@@ -19,7 +19,6 @@ mod app;
 pub mod browser;
 #[cfg(not(target_os = "macos"))]
 mod browser;
-mod claude_terminal;
 mod clone_repo;
 mod compose;
 mod daemon;

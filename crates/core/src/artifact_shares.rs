@@ -1418,15 +1418,22 @@ fn providers_with_byo_status(core: &Core) -> crate::share_byo::ByoLoad {
         };
     }
     let mut byo = crate::share_byo::load_providers_status(core);
-    let mut out = crate::modules::share_providers();
+    // claude.ai comes first while Claude Code publishes there: the user signed
+    // in with Claude for it.
+    let mut out: Vec<Arc<dyn ShareProvider>> = Vec::new();
+    if crate::share_claude::enabled(core) {
+        out.push(Arc::new(crate::share_claude::ClaudeAiShareProvider::new()));
+    }
+    out.extend(crate::modules::share_providers());
     out.push(Arc::new(crate::share_github::GitHubGistShareProvider::new()));
     out.extend(byo.providers);
     byo.providers = out;
     byo
 }
 
-/// Returns all share providers available to `core` (extension modules first,
-/// then the built-in GitHub Gist provider, then configured BYO HTTP providers).
+/// Returns all share providers available to `core` (claude.ai while Claude
+/// Code publishes there, then extension modules, then the built-in GitHub
+/// Gist provider, then configured BYO HTTP providers).
 pub fn providers(core: &Core) -> Vec<Arc<dyn ShareProvider>> {
     providers_with_byo_status(core).providers
 }

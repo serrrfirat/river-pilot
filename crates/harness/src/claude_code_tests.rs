@@ -46,7 +46,8 @@ struct Fake {
     program: PathBuf,
     args: PathBuf,
     stdin: PathBuf,
-    /// One line for each time the stand-in started.
+    /// One line for each time the stand-in started, with the artifact
+    /// switches it was started with.
     starts: PathBuf,
 }
 
@@ -64,7 +65,7 @@ fn fake(stream: &str, pause: Option<u32>) -> Fake {
     std::fs::write(
         &program,
         format!(
-            "#!/bin/sh\necho start >> '{}'\nprintf '%s\\n' \"$@\" > '{}'\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{}'\n  {sleep}cat '{}'\ndone\n",
+            "#!/bin/sh\necho \"start ${{CLAUDE_CODE_ARTIFACT:-}}${{CLAUDE_CODE_ARTIFACT_AUTO_OPEN:-}}\" >> '{}'\nprintf '%s\\n' \"$@\" > '{}'\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{}'\n  {sleep}cat '{}'\ndone\n",
             starts.display(),
             args.display(),
             stdin.display(),
@@ -96,6 +97,7 @@ fn settings(program: &Path, cwd: &Path, home: Option<PathBuf>) -> Settings {
         read_only: false,
         keep_alive: Duration::from_secs(60),
         claude_home: home,
+        artifacts: false,
     }
 }
 
@@ -476,4 +478,31 @@ async fn a_session_that_went_on_elsewhere_is_resumed_before_the_next_message() {
         2
     );
     handle.kill();
+}
+
+#[tokio::test]
+async fn claude_code_publishes_artifacts_only_once_the_user_signed_in_with_claude_for_them() {
+    for (artifacts, started) in [(false, "start "), (true, "start 10")] {
+        let fake = fake(TURN, None);
+        let cwd = tempfile::TempDir::new().unwrap();
+        let (events_tx, events) = mpsc::channel(256);
+        let mut events = acked(events);
+        let (signed_in, _, _) = quiet();
+        let handle = claude_code::spawn(
+            Settings {
+                artifacts,
+                ..settings(&fake.program, cwd.path(), None)
+            },
+            Vec::new(),
+            events_tx,
+            signed_in,
+        );
+        handle.send(user("m1", "hi")).await.unwrap();
+        turn(&mut events).await;
+        assert_eq!(
+            std::fs::read_to_string(&fake.starts).unwrap().trim_end(),
+            started.trim_end()
+        );
+        handle.kill();
+    }
 }

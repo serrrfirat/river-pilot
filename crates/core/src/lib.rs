@@ -204,6 +204,9 @@ pub mod needs_human;
 #[cfg(test)]
 mod needs_human_tests;
 // Network namespaces are Linux's.
+pub mod claude_account;
+#[cfg(all(test, unix))]
+mod claude_account_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod netns_tests;
 mod next_message;
@@ -350,6 +353,9 @@ mod session_tests;
 pub mod share_byo;
 #[cfg(test)]
 mod share_byo_tests;
+pub mod share_claude;
+#[cfg(all(test, unix))]
+mod share_claude_tests;
 pub mod share_github;
 #[cfg(test)]
 mod share_github_tests;

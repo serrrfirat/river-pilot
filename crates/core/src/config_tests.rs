@@ -1884,6 +1884,7 @@ fn config_serializes_round_trip() {
     file.as_table_mut().unwrap().remove("webLinks");
     file.as_table_mut().unwrap().remove("prLinks");
     file.as_table_mut().unwrap().remove("briefs");
+    file.as_table_mut().unwrap().remove("claudeArtifacts");
     file.as_table_mut().unwrap().remove("statusBar");
     file.as_table_mut().unwrap().remove("webSearch");
     file.as_table_mut().unwrap().remove("webSearchMode");

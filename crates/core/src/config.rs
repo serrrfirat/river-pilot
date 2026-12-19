@@ -105,6 +105,10 @@ pub struct Config {
     /// after a rollback.
     #[serde(skip_deserializing)]
     pub briefs: Briefs,
+    /// Whether Claude Code publishes artifacts to claude.ai, from
+    /// `claude-artifacts.toml`: its own file, for the same reason.
+    #[serde(skip_deserializing)]
+    pub claude_artifacts: ClaudeArtifacts,
     /// Which widgets the window's status bar shows and where, from
     /// `status-bar.toml`: its own file, so builds that reject unknown keys in
     /// `config.toml` still read the rest after a rollback.
@@ -1251,6 +1255,21 @@ impl Default for Briefs {
 
 impl_side_file!(Briefs, "briefs.toml", "briefs");
 
+/// Claude Code's part in artifacts, from `claude-artifacts.toml`. The user's
+/// own `claude`, signed in to their Claude plan, publishes artifacts to
+/// claude.ai (`crate::share_claude`): River Pilot never holds that sign-in.
+/// Off by default; signing in with Claude turns it on.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ClaudeArtifacts {
+    /// Publish each new artifact to claude.ai through Claude Code and keep it
+    /// current there, and let threads that run on Claude Code publish their
+    /// own.
+    pub publish: bool,
+}
+
+impl_side_file!(ClaudeArtifacts, "claude-artifacts.toml", "Claude artifacts");
+
 /// Which widgets the status bar shows on each side, from `status-bar.toml`
 /// beside `config.toml`. Missing fields keep the built-in defaults; unknown
 /// widget names are skipped by the client so rollback across widget additions
@@ -1737,6 +1756,7 @@ impl Default for Config {
             web_links: WebLinks::default(),
             pr_links: PrLinks::default(),
             briefs: Briefs::default(),
+            claude_artifacts: ClaudeArtifacts::default(),
             status_bar: StatusBar::default(),
             web_search: WebSearch::default(),
             web_search_mode: WebSearchMode::default(),
@@ -2263,6 +2283,7 @@ fn load_side_files(config: &mut Config, path: &Path) -> Result<()> {
     config.web_links = WebLinks::load(path)?;
     config.pr_links = PrLinks::load(path)?;
     config.briefs = Briefs::load(path)?;
+    config.claude_artifacts = ClaudeArtifacts::load(path)?;
     config.status_bar = StatusBar::load(path)?;
     config.web_search = WebSearch::load(path)?;
     config.web_search_mode = WebSearchMode::load(path)?;
@@ -2348,6 +2369,7 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     root.remove("webLinks");
     root.remove("prLinks");
     root.remove("briefs");
+    root.remove("claudeArtifacts");
     root.remove("statusBar");
     root.remove("webSearch");
     root.remove("webSearchMode");
@@ -4355,6 +4377,7 @@ impl WatchedSettings {
                 WebLinks::path(path),
                 PrLinks::path(path),
                 Briefs::path(path),
+                ClaudeArtifacts::path(path),
                 StatusBar::path(path),
                 WebSearch::path(path),
                 WebSearchMode::path(path),
@@ -5018,7 +5041,15 @@ fn apply_published_with_secrets(
         )
     };
     crate::update_setting::set(config.updates.automatic);
+    let claude_artifacts_changed = state.config.lock().claude_artifacts != config.claude_artifacts;
     *state.config.lock() = config.clone();
+    // claude.ai is a place to share to only while Claude Code publishes there.
+    if claude_artifacts_changed {
+        let shares = core.clone();
+        core.runtime().spawn(async move {
+            crate::artifact_shares::notify_providers_changed(&shares);
+        });
+    }
     // Bump explicit per-account epochs (resetting backoff gates and status
     // notices atomically) strictly outside `state.config.lock()`.
     let changed_api_accounts: std::collections::BTreeSet<&str> = stored_api_keys
@@ -5246,6 +5277,11 @@ fn patch_locked(
         ("webLinks", WebLinks::path, WebLinks::patch),
         ("prLinks", PrLinks::path, PrLinks::patch),
         ("briefs", Briefs::path, Briefs::patch),
+        (
+            "claudeArtifacts",
+            ClaudeArtifacts::path,
+            ClaudeArtifacts::patch,
+        ),
         ("statusBar", StatusBar::path, StatusBar::patch),
         ("webSearch", WebSearch::path, WebSearch::patch),
         ("webSearchMode", WebSearchMode::path, WebSearchMode::patch),
