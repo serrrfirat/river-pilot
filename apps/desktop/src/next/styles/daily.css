@@ -1,6 +1,6 @@
 /* The Chief's Daily tab: today's page as an outline you edit in place, and an item's page */
 .rp .day-col {
-  width: 720px;
+  width: var(--col);
 }
 .rp .day-h {
   display: grid;

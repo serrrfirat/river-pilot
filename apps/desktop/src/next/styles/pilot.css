@@ -27,6 +27,8 @@
   --bad: #b42318;
   --badbg: rgb(240 68 56 / 0.1);
   --mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* The conversation's column and the message box under it, as wide as the Claude app's. */
+  --col: 880px;
 }
 .rp {
   position: fixed;
@@ -1103,7 +1105,7 @@
   margin-top: auto;
 }
 .rp .th-col {
-  width: 680px;
+  width: var(--col);
   max-width: 100%;
   margin: 0 auto;
   display: flex;
@@ -1289,7 +1291,7 @@
 
 .rp .composer {
   flex: none;
-  width: 680px;
+  width: var(--col);
   max-width: calc(100% - 80px);
   margin: 0 auto 18px;
   display: flex;
@@ -2099,7 +2101,7 @@
 }
 .rp .quick {
   flex: none;
-  width: 680px;
+  width: var(--col);
   max-width: calc(100% - 80px);
   margin: 0 auto 8px;
   display: flex;
@@ -3378,7 +3380,7 @@
 /* a question docked over the message box */
 .rp .dock {
   flex: none;
-  width: 680px;
+  width: var(--col);
   max-width: calc(100% - 80px);
   margin: 0 auto 10px;
   padding: 0 4px 4px;
@@ -3426,7 +3428,7 @@
 /* the plan this thread is building */
 .rp .plan-strip {
   flex: none;
-  width: 680px;
+  width: var(--col);
   max-width: calc(100% - 80px);
   margin: 0 auto 8px;
   display: flex;
@@ -3458,7 +3460,7 @@
 .rp .cmp-wrap {
   position: relative;
   flex: none;
-  width: 680px;
+  width: var(--col);
   max-width: calc(100% - 80px);
   margin: 0 auto 12px;
   display: flex;
