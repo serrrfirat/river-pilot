@@ -193,6 +193,7 @@ export function App() {
         chief={chief}
         tab={route.page === 'chief' ? (route.tab ?? 'conversation') : 'conversation'}
         artifact={route.page === 'chief' ? route.artifact : undefined}
+        memory={route.page === 'chief' ? route.memory : undefined}
         projects={projects}
         needs={needs}
       />

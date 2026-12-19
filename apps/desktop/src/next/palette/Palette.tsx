@@ -62,6 +62,12 @@ export function Palette({
         icon: 'book',
         run: () => go({ page: 'chief', tab: 'artifacts' }),
       },
+      {
+        group: 'Go to',
+        title: 'Memory',
+        icon: 'bookmark',
+        run: () => go({ page: 'chief', tab: 'memory' }),
+      },
     ];
     for (const project of projects) {
       places.push({

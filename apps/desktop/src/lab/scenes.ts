@@ -1,3 +1,4 @@
+import { emit } from '@tauri-apps/api/event';
 import type { SettingsPage } from '../Settings';
 import type { Destination } from '../destinations';
 import type { FileDocument } from '../fileBuffer';
@@ -9,6 +10,7 @@ import type {
   Item,
   ModelList,
   KeyAction,
+  NeedsHuman,
   NeedsYouNotice,
   PhoneOfferState,
   Snapshot,
@@ -42,6 +44,7 @@ import {
 } from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
 import { dailyLab } from './fixtures/daily';
+import { memoryLab } from './fixtures/memory';
 import { decisionsLab } from './fixtures/decisions';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -783,6 +786,65 @@ function dailyScene(): Scene {
   };
 }
 
+/**
+ * The busy week with Memory on: what you said and what the sample threads
+ * learned, filed into folders, one proposal waiting in Needs you, one memory
+ * retired by the memory agent overnight, and the timeline of who changed what.
+ */
+function memoryScene(): Scene {
+  const base = populated();
+  const startupSnapshot = base.commands.snapshot as StartupSnapshot;
+  let lab: ReturnType<typeof memoryLab> | undefined = undefined;
+  const asks = (): NeedsHuman[] => {
+    const note = lab?.notes().find((each) => each.id === lab?.proposal.id);
+    const from = startupSnapshot.threads.find((thread) => thread.id === note?.author.thread);
+    return note?.status === 'candidate' && from
+      ? [
+          {
+            id: `memory:${note.id}`,
+            kind: 'decision',
+            declaredKind: 'action',
+            dismissed: false,
+            version: note.id,
+            title: `Confirm proposed memory ${note.id}`,
+            url: `thread:${from.id}`,
+            threadId: from.id,
+            threadTitle: from.title,
+            memory: note.id,
+            since: note.recordedAt,
+          },
+        ]
+      : [];
+  };
+  const others = startupSnapshot.needsHuman ?? [];
+  lab = memoryLab(startupSnapshot.threads, () => {
+    void emit('river-pilot-memory', null);
+    // Deciding a proposal settles its card, as the daemon does.
+    void emit('river-pilot-needs-human', [...asks(), ...others]);
+  });
+  return {
+    ...base,
+    about:
+      'Memory in the new app: what you said and what the sample threads learned, in folders, by project and as a timeline, with a proposal waiting in Needs you.',
+    commands: {
+      ...base.commands,
+      snapshot: {
+        ...startupSnapshot,
+        needsHuman: [...asks(), ...others],
+        config: {
+          ...startupSnapshot.config,
+          memory: {
+            ...startupSnapshot.config.memory!,
+            enabled: true,
+            inference: { enabled: true },
+          },
+        },
+      },
+      act: lab.act,
+    },
+  };
+}
+
 function artifactsScene(): Scene {
   const base = populated();
   const owners = [stationWork, finishedFix].filter((id): id is string => Boolean(id));
@@ -887,6 +949,7 @@ export const scenes = {
   populated: populated(),
   artifacts: artifactsScene(),
   daily: dailyScene(),
+  memory: memoryScene(),
   decisions: decisionsScene(),
   crowded: crowded(),
   flight: flight(),

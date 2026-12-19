@@ -846,8 +846,9 @@ export function useDailyUnread(): number {
   useEffect(() => {
     let active = true;
     const read = () =>
-      void backend<DailyDay>('daily', {}).then(
-        (day) => active && setUnread(day.unread),
+      void backend<DailyDay | null>('daily', {}).then(
+        // A daemon from before Daily answers nothing.
+        (day) => active && setUnread(day?.unread ?? 0),
         (error: unknown) => console.debug('Daily unread', error),
       );
     const stop = listen('river-pilot-daily', read);

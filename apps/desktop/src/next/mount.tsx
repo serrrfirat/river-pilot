@@ -16,6 +16,7 @@ import './styles/threads.css';
 import './styles/settings.css';
 import './styles/chief.css';
 import './styles/daily.css';
+import './styles/memory.css';
 
 /** Mounts the new app in the window's root, as the classic page mounts its own. */
 export function mount() {

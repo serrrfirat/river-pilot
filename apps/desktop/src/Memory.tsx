@@ -532,7 +532,8 @@ function ScopeAndKind({
  * `note` and every memory linked to it by replacement in either
  * direction — what the host purges together.
  */
-function purgeFamily(note: MemoryNote, all: readonly MemoryNote[]): MemoryNote[] {
+/** A memory and those linked to it by replacement, whose records may hold its words. */
+export function purgeFamily(note: MemoryNote, all: readonly MemoryNote[]): MemoryNote[] {
   const family = new Map<string, MemoryNote>([[note.id, note]]);
   for (;;) {
     const before = family.size;

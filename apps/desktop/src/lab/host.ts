@@ -1,7 +1,7 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import type { Batch } from '../rows';
-import type { Action, Thread } from '../types';
+import type { Action, DailyDay, Thread } from '../types';
 import type { Scene } from './scenes';
 
 /** What a scene left unanswered, by command, so a gap in the fixtures shows up as a list. */
@@ -131,6 +131,22 @@ function labPullRequest(url: string) {
   };
 }
 
+/** Today's Daily page with nothing on it, or the asked day's. */
+function emptyDay(date: unknown): DailyDay {
+  const now = new Date();
+  const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((part) => String(part).padStart(2, '0'))
+    .join('-');
+  return {
+    date: typeof date === 'string' && date ? date : today,
+    today,
+    blocks: [],
+    pages: [],
+    unread: 0,
+    unreadDates: [],
+  };
+}
+
 /**
  * Answers the window's calls from a scene, in place of the daemon. Plugin
  * calls (window, dialog, opener, clipboard) succeed and do nothing; events
@@ -163,9 +179,10 @@ export function installHost(scene: Scene): LabReport {
         const params = (args.params ?? {}) as Record<string, unknown>;
         const perThread = scene.threads[String(params.threadId)];
         if (perThread && method in perThread) return replay(perThread[method], params);
-        return method in scene.backend
-          ? replay(scene.backend[method], params)
-          : miss(`backend ${method}`);
+        if (method in scene.backend) return replay(scene.backend[method], params);
+        // A scene without Daily has an empty page: the new app's Chief counts its unread items.
+        if (method === 'daily' && !params.page) return emptyDay(params.date);
+        return miss(`backend ${method}`);
       }
       if (command === 'workflow') {
         // Reads are in the scene, a thread's under its id and the rest under ''.

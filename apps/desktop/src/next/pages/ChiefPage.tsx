@@ -17,6 +17,7 @@ import { Head, StatePill, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { DailyPage, useDailyUnread } from './DailyPage';
 import { openImport } from './ImportSheet';
+import { MemoryPage, useMemoryWaiting } from './MemoryPage';
 import { modelLabel } from '../ui/models';
 
 /**
@@ -28,6 +29,7 @@ export function ChiefPage({
   chief,
   tab,
   artifact,
+  memory,
   projects,
   needs,
 }: {
@@ -35,11 +37,14 @@ export function ChiefPage({
   tab: ChiefTab;
   /** The artifact the Artifacts tab has open as a page. */
   artifact?: string;
+  /** The memory the Memory tab opens. */
+  memory?: string;
   projects: readonly Project[];
   needs: readonly HumanNeed[];
 }) {
   const unread = useUnreadArtifacts();
   const dailyUnread = useDailyUnread();
+  const memoryWaiting = useMemoryWaiting();
   const config = useApp((state) => state.config);
   const ready = useApp((state) => state.ready);
   const model = modelLabel(chief?.model || config.defaultModel, config);
@@ -68,8 +73,9 @@ export function ChiefPage({
             ['conversation', 'Conversation'],
             ['daily', 'Daily', dailyUnread],
             ['artifacts', 'Artifacts', unread],
+            ['memory', 'Memory', memoryWaiting],
           ]}
-          value={tab === 'artifacts' || tab === 'daily' ? tab : 'conversation'}
+          value={tab}
           onChange={(next) => go({ page: 'chief', tab: next }, { replace: true })}
         />
       }
@@ -82,6 +88,13 @@ export function ChiefPage({
       }
     />
   );
+  if (tab === 'memory')
+    return (
+      <>
+        {head}
+        <MemoryPage memory={memory} />
+      </>
+    );
   if (tab === 'daily')
     return (
       <>

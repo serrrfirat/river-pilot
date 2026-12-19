@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { approvalAsk } from '../../Approval';
 import { useSignIn } from '../../ChatgptControls';
-import { FileThread, recommendedOptions } from '../../hooks';
+import { DaemonCapabilities, FileThread, recommendedOptions } from '../../hooks';
+import { useRequestId } from '../../Memory';
 import { Markdown } from '../../Markdown';
 import type { HumanNeed } from '../../NeedsYou';
 import { openWebUrl, safeWebUrl } from '../../openLink';
@@ -12,7 +13,8 @@ import { useThreadReferences } from '../../threadReferences';
 import { useTranscript } from '../../useTranscript';
 import { modelParts } from '../../models';
 import { ContinueWithWalletCta } from '../../ProviderWallet';
-import type { Answer, Item, NeedsYouNotice, Question } from '../../types';
+import type { Answer, Item, MemoryNote, NeedsYouNotice, Question } from '../../types';
+import { act } from '../../api';
 import {
   answer,
   approve,
@@ -28,6 +30,7 @@ import { transcripts, useApp } from '../data/store';
 import { Head } from '../ui/Head';
 import { Icon, type IconName } from '../ui/icons';
 import { ago } from '../ui/time';
+import { KIND_WORD, nameOf, scopeWords, useMemoryNotes } from './MemoryPage';
 
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 const NO_ITEMS: Item[] = [];
@@ -57,6 +60,12 @@ export function NeedsPage({
 
   const need = shown.find((each) => each.id === current);
   const notice = notices.find((each) => `notice:${each.id}` === current);
+  // A proposed memory's card names it by id; its words are read from memory as they stand.
+  const memories = useMemoryNotes(shown.some((each) => each.memory));
+  const proposalOf = (each: HumanNeed) => {
+    const note = each.memory ? memories.get(each.memory) : undefined;
+    return note?.status === 'candidate' ? note : undefined;
+  };
 
   return (
     <>
@@ -97,7 +106,7 @@ export function NeedsPage({
                     </span>
                     {each.priority === 'p0' && <span className="badge warn xs">Blocking</span>}
                   </span>
-                  <b>{headline(each)}</b>
+                  <b>{headline(each, proposalOf(each))}</b>
                   <small>{[project?.name, ago(each.since)].filter(Boolean).join(' · ')}</small>
                 </button>
               );
@@ -105,7 +114,12 @@ export function NeedsPage({
           </nav>
           <section className="dec" key={current}>
             {need ? (
-              <NeedDecision need={need} projects={projects} onDone={next} />
+              <NeedDecision
+                need={need}
+                proposal={proposalOf(need)}
+                projects={projects}
+                onDone={next}
+              />
             ) : notice ? (
               <NoticeDecision notice={notice} onDone={next} />
             ) : null}
@@ -131,13 +145,17 @@ export function NeedsPage({
 
 function NeedDecision({
   need,
+  proposal,
   projects,
   onDone,
 }: {
   need: HumanNeed;
+  /** The memory the card proposes, while it still waits. */
+  proposal?: MemoryNote;
   projects: readonly Project[];
   onDone(): void;
 }) {
+  const warps = useApp((state) => state.warps);
   const project = projectOfThread(projects, need.threadId);
   const [icon, kind] = kindOf(need);
   const references = useThreadReferences(need.threadId);
@@ -166,7 +184,13 @@ function NeedDecision({
             from {need.threadTitle} · {ago(need.since)}
           </button>
         </div>
-        <h2 className="dec-q">{headline(need)}</h2>
+        <h2 className="dec-q">
+          {proposal
+            ? proposal.scope === 'global'
+              ? 'Keep this memory for every thread?'
+              : `Keep this memory for ${scopeWords(proposal.scope, warps)}?`
+            : headline(need)}
+        </h2>
         {need.blockedOn && (
           <p className={`dec-why${need.priority === 'p0' ? ' is-block' : ''}`}>
             <Icon name="alert" size={14} />
@@ -178,10 +202,16 @@ function NeedDecision({
             <Markdown text={need.context} breaks {...references} />
           </div>
         )}
-        {need.body && !need.context && (
-          <div className="dec-ctx md-body">
-            <Markdown text={need.body} breaks {...references} />
-          </div>
+        {proposal ? (
+          // In place of the card's own words, written when it was proposed: memory as it stands.
+          <MemoryEvidence note={proposal} from={need.threadTitle} />
+        ) : (
+          need.body &&
+          !need.context && (
+            <div className="dec-ctx md-body">
+              <Markdown text={need.body} breaks {...references} />
+            </div>
+          )
         )}
         {need.pr && <PrEvidence need={need} />}
         {question && approval && <ApprovalEvidence item={question} />}
@@ -189,7 +219,9 @@ function NeedDecision({
           <QuestionForm need={need} item={question} onDone={onDone} key={question.id} />
         )}
       </div>
-      {question && approval ? (
+      {proposal ? (
+        <MemoryBar note={proposal} onDone={onDone} />
+      ) : question && approval ? (
         <ApprovalBar need={need} item={question} onDone={onDone} />
       ) : question ? null : (
         <PlainBar need={need} onDone={onDone} />
@@ -526,6 +558,87 @@ function ApprovalBar({ need, item, onDone }: { need: HumanNeed; item: Item; onDo
   );
 }
 
+/** A proposed memory exactly as Memory would keep it: its words, where it applies, who proposed it. */
+function MemoryEvidence({ note, from }: { note: MemoryNote; from: string }) {
+  const warps = useApp((state) => state.warps);
+  return (
+    <div className="ev-grid">
+      <div className="box ev">
+        <header>
+          <Icon name="bookmark" size={14} />
+          The memory<span>exactly as Memory would keep it</span>
+        </header>
+        <div className="bx">
+          <blockquote className="mem-words">{note.text}</blockquote>
+          <div className="mem-meta">
+            <span>
+              Applies to <b>{scopeWords(note.scope, warps)}</b>
+            </span>
+            <span>
+              Kind <b>{KIND_WORD[note.kind]}</b>
+            </span>
+            <span>
+              Proposed by <b>{from}</b>
+            </span>
+          </div>
+        </div>
+      </div>
+      {note.filing?.rationale && (
+        <div className="box ev">
+          <header>
+            <Icon name="folder" size={14} />
+            Memory’s note
+          </header>
+          <div className="bx">
+            <p className="ev-text">{note.filing.rationale}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Keep a proposed memory, which makes it yours, or don't, which retires it; or see it in Memory. */
+function MemoryBar({ note, onDone }: { note: MemoryNote; onDone(): void }) {
+  // A daemon from before confirmations would drop the request unanswered.
+  const confirmable = useContext(DaemonCapabilities).includes('memory_confirm');
+  // One id for this confirmation, so a retry after a lost answer keeps it once.
+  const request = useRequestId(`${note.id}:${note.revision}`);
+  const [busy, setBusy] = useState<'keep' | 'decline'>();
+  const decide = (keep: boolean) => {
+    setBusy(keep ? 'keep' : 'decline');
+    act({
+      action: 'memory',
+      op: keep
+        ? { op: 'promote', id: note.id, revision: note.revision, request }
+        : { op: 'invalidate', id: note.id, revision: note.revision },
+    }).then(onDone, (error: unknown) => {
+      setBusy(undefined);
+      reportUnscoped(error);
+    });
+  };
+  return (
+    <div className="dec-bar">
+      {confirmable && note.author.who !== 'external' && (
+        <button className="btn pri lg" type="button" disabled={!!busy} onClick={() => decide(true)}>
+          {busy === 'keep' ? 'Keeping…' : 'Keep it'} <kbd>⌘↵</kbd>
+        </button>
+      )}
+      <button className="btn ring lg" type="button" disabled={!!busy} onClick={() => decide(false)}>
+        {busy === 'decline' ? 'Declining…' : 'Don’t keep'}
+      </button>
+      <span className="grow" />
+      <button
+        className="link"
+        type="button"
+        onClick={() => go({ page: 'chief', tab: 'memory', memory: note.id })}
+      >
+        See it in Memory
+      </button>
+    </div>
+  );
+}
+
 function PrEvidence({ need }: { need: HumanNeed }) {
   const pr = need.pr!;
   const url = safeWebUrl(pr.url);
@@ -786,6 +899,7 @@ function SignInAgainBar({ account, children }: { account: string; children: Reac
 }
 
 function kindOf(need: HumanNeed): [IconName, string] {
+  if (need.memory) return ['bookmark', 'Remember'];
   if (need.declaredKind === 'action') return ['check', 'Action'];
   if (need.kind === 'pr_approval') return ['pr', 'Pull request'];
   if (need.kind === 'approval' || need.question?.kind === 'approval') return ['shield', 'Approval'];
@@ -794,7 +908,9 @@ function kindOf(need: HumanNeed): [IconName, string] {
 }
 
 /** The line a card leads with: its question when it asks one, else its title. */
-function headline(need: HumanNeed): string {
+function headline(need: HumanNeed, proposal?: MemoryNote): string {
+  if (proposal) return `Keep: ${nameOf(proposal)}`;
+  if (need.memory) return 'Keep a proposed memory?';
   const asked = need.question?.request?.questions;
   if (asked?.length === 1) return asked[0].question;
   return need.title || need.question?.text.split('\n')[0] || 'Waiting on you';
