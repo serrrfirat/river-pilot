@@ -1,18 +1,39 @@
 /* The app's own marks: its name in the sidebar, and the avatars its leads wear. */
+import { ChiefMark, OrbitMark, useChiefMoodNow } from './chief';
 import { Icon } from './icons';
 
-/** The app's name where the sidebar starts: the word, set in the interface's own face. */
+/**
+ * The app's name where the sidebar starts, set in the interface's own face.
+ * Its o is the Chief of Staff, doing what the Chief is doing.
+ */
 export function Wordmark() {
-  return <span className="wordmark">Pilot</span>;
-}
-
-/** The Chief of Staff's avatar: a compass on near green. */
-export function ChiefAvatar({ size = 26 }: { size?: number }) {
+  const mood = useChiefMoodNow();
   return (
-    <span className="cav" style={{ width: size, height: size }}>
-      <Icon name="compass" size={Math.round(size * 0.62)} stroke={2} />
+    <span className="wordmark" role="img" aria-label="Pilot">
+      <span aria-hidden="true">Pil</span>
+      <span className="wm-o" aria-hidden="true">
+        <OrbitMark mood={mood} size={21} />
+      </span>
+      <span aria-hidden="true">t</span>
     </span>
   );
+}
+
+/**
+ * The Chief of Staff's avatar: the o of the wordmark. `still` holds the
+ * resting pose, for avatars that repeat down a conversation; `label` names
+ * what it is doing for a screen reader.
+ */
+export function ChiefAvatar({
+  size = 26,
+  still,
+  label,
+}: {
+  size?: number;
+  still?: boolean;
+  label?: boolean;
+}) {
+  return <ChiefMark size={size} still={still} label={label} />;
 }
 
 /** A captain's avatar: the lead's flag on the ink colour. */

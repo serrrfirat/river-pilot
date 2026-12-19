@@ -59,12 +59,10 @@ function readFolded(): Set<string> {
  */
 export const Rail = memo(function Rail({
   projects,
-  chief,
   needs,
   closed,
 }: {
   projects: readonly Project[];
-  chief: Thread | undefined;
   needs: readonly HumanNeed[];
   closed: readonly Thread[];
 }) {
@@ -203,9 +201,8 @@ export const Rail = memo(function Rail({
         onClick={() => go({ page: 'chief' })}
         aria-current={!settings && route.page === 'chief' ? 'page' : undefined}
       >
-        <ChiefAvatar size={22} />
+        <ChiefAvatar size={22} label />
         <span>Chief of Staff</span>
-        {chief && isWorking(chief) ? <span className="live" aria-label="Working" /> : null}
       </button>
       <button
         className={`navi${!settings && route.page === 'needs' ? ' is-on' : ''}`}
