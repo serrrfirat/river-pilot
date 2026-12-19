@@ -34,7 +34,7 @@ export interface HostFound {
 /** The event the daemon sends each change to an operation's steps on. */
 export const HOST_INSTALL_EVENT = 'river-pilot-host-install';
 
-type Phase =
+export type HostPhase =
   | { kind: 'checking' }
   | { kind: 'offer'; found: HostFound }
   | { kind: 'installing' }
@@ -58,16 +58,12 @@ function errorText(error: unknown): string {
 }
 
 /**
- * "Add host": a sheet over Settings that first checks the destination over
- * ssh with the daemon's installer. A host running this computer's River Pilot is
- * added at once; one without River Pilot, or with another build, is offered an
- * install or an update, which runs only on that click, the installer's
- * numbered steps shown as they go. A host is added only once River Pilot runs
- * there, or when the person chooses Add anyway: a check or install that
- * failed adds nothing. With `update`, an existing host's River Pilot is updated
- * and its link reconnected.
+ * What "Add host" runs, for any window that shows it: the check over ssh,
+ * the install or update it offers, the add, and their steps as the daemon's
+ * installer streams them. `dismiss` stops a check, or an install while it
+ * uploads, and closes; `held` says it can't close now.
  */
-export function AddHost({
+export function useHostInstall({
   host,
   workspace = '',
   update = false,
@@ -79,8 +75,9 @@ export function AddHost({
   /** `added`: the host is in the list now. */
   close(added?: boolean): void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [phase, setPhase] = useState<Phase>(update ? { kind: 'installing' } : { kind: 'checking' });
+  const [phase, setPhase] = useState<HostPhase>(
+    update ? { kind: 'installing' } : { kind: 'checking' },
+  );
   const [steps, setSteps] = useState<HostStep[]>([]);
   const [total, setTotal] = useState(update ? 3 : 1);
   // The operation this sheet follows: its answer counts, no other's.
@@ -131,7 +128,7 @@ export function AddHost({
   };
 
   /** Shows a new operation of `count` steps, `phase` under way, before it starts. */
-  const reset = (count: number, phase: Phase) => {
+  const reset = (count: number, phase: HostPhase) => {
     setSteps([]);
     setTotal(count);
     setPhase(phase);
@@ -274,6 +271,57 @@ export function AddHost({
     if (id) void backend('host_install_cancel', { host, id }).catch(() => {});
     close(added.current);
   };
+  return {
+    phase,
+    steps,
+    total,
+    busy,
+    uploading,
+    held,
+    dismiss,
+    add,
+    checkAgain,
+    installNow,
+    added,
+  };
+}
+
+/**
+ * "Add host": a sheet over Settings that first checks the destination over
+ * ssh with the daemon's installer. A host running this computer's River Pilot is
+ * added at once; one without River Pilot, or with another build, is offered an
+ * install or an update, which runs only on that click, the installer's
+ * numbered steps shown as they go. A host is added only once River Pilot runs
+ * there, or when the person chooses Add anyway: a check or install that
+ * failed adds nothing. With `update`, an existing host's River Pilot is updated
+ * and its link reconnected.
+ */
+export function AddHost({
+  host,
+  workspace = '',
+  update = false,
+  close,
+}: {
+  host: string;
+  workspace?: string;
+  update?: boolean;
+  /** `added`: the host is in the list now. */
+  close(added?: boolean): void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const {
+    phase,
+    steps,
+    total,
+    busy,
+    uploading,
+    held,
+    dismiss,
+    add,
+    checkAgain,
+    installNow,
+    added,
+  } = useHostInstall({ host, workspace, update, close });
   const latest = useRef(dismiss);
   useEffect(() => {
     latest.current = dismiss;

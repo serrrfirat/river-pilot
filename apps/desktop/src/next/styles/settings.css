@@ -39,3 +39,109 @@
 .rp .ctl2.btns {
   gap: 8px;
 }
+/* Computers: a row asking before it removes, the host menu, and the install sheet */
+.rp .srow.is-ask {
+  background: color-mix(in srgb, var(--bad) 6%, transparent);
+}
+.rp .srow small .mono {
+  font-size: 11.5px;
+}
+.rp .hst-pop {
+  right: 0;
+  left: auto;
+  width: 260px;
+}
+.rp .ctl2.btns > .spin {
+  color: var(--mute);
+}
+.rp .sheet.hst {
+  width: 560px;
+  max-width: calc(100% - 32px);
+}
+.rp .hst-steps {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  border-block: 1px solid var(--line);
+}
+.rp .hst-steps li {
+  padding: 7px 0;
+}
+.rp .hst-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+}
+.rp .hst-mark {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--mute);
+}
+.rp .hst-mark i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--field);
+}
+.rp .hst-steps li[data-state='done'] .hst-mark {
+  background: var(--okbg);
+  color: var(--ok);
+}
+.rp .hst-steps li[data-state='failed'] .hst-mark {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+.rp .hst-steps li[data-state='pending'] .hst-l {
+  color: var(--mute);
+}
+.rp .hst-n,
+.rp .hst-t {
+  flex: none;
+  font-size: 12px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .hst-l {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rp .hst-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 6px 0 0 28px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mid);
+}
+.rp .hst-sub > span:first-child {
+  flex: 1;
+}
+.rp .hst-sub progress {
+  flex: 1;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--wash);
+  appearance: none;
+  overflow: hidden;
+}
+.rp .hst-sub progress::-webkit-progress-bar {
+  background: var(--wash);
+}
+.rp .hst-sub progress::-webkit-progress-value {
+  background: var(--ink);
+  border-radius: 2px;
+  transition: width 0.2s ease-out;
+}
+.rp .hst-sub progress::-moz-progress-bar {
+  background: var(--ink);
+}

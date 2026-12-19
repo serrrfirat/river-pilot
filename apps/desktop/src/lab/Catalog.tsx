@@ -74,6 +74,7 @@ export const groups: Record<string, SceneName[]> = {
     'usage-limits',
     'needs-fixes',
     'linked-hosts',
+    'computers',
     'signed-in-by-host',
     'claude-artifacts',
   ],

@@ -17,6 +17,7 @@ import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { ClaudeShare } from './ClaudeShare';
+import { ComputersGroups } from './ComputersPage';
 import { ConnectorsPage } from './ConnectorsPage';
 import { Providers } from './ProvidersPage';
 import { DeleteRows, UpdateRows } from './PrivacyParts';
@@ -520,66 +521,10 @@ function Agents() {
 }
 
 function Computers() {
-  const hosts = useHosts();
   const config = useApp((state) => state.config);
   return (
     <>
-      <Group
-        title="Other computers"
-        aside={hosts.hosts.length ? `${hosts.hosts.length} linked` : undefined}
-      >
-        <Row
-          id="self"
-          title={
-            <span className="pa-top">
-              <span className="ord-i">
-                <Icon name="laptop" size={16} />
-              </span>
-              <span>{hosts.self.name || 'This computer'}</span>
-            </span>
-          }
-          about="This computer"
-        />
-        {hosts.hosts.map((link) => (
-          <Row
-            key={link.id ?? link.name}
-            id="hosts"
-            title={
-              <span className="pa-top">
-                <span className="ord-i">
-                  <Icon name="laptop" size={16} />
-                </span>
-                <span>
-                  {link.daemon?.name ?? link.name}
-                  {hosts.config.defaultHost === link.name && (
-                    <span className="badge xs">Default</span>
-                  )}
-                </span>
-              </span>
-            }
-            about={
-              link.state === 'connected'
-                ? `Linked${link.rttMs ? ` · ${Math.round(link.rttMs)} ms` : ''}`
-                : link.state === 'incompatible'
-                  ? 'Needs River Pilot installed or updated'
-                  : 'Connecting'
-            }
-          />
-        ))}
-        <Row
-          id="hosts-add"
-          title="Link a computer"
-          about="River Pilot installs itself there over SSH and links back. For now, link one in the classic Settings."
-        >
-          <button
-            className="btn sm ring"
-            type="button"
-            onClick={() => void openSurface('classic').catch(reportUnscoped)}
-          >
-            Open the classic Settings
-          </button>
-        </Row>
-      </Group>
+      <ComputersGroups />
       <Group title="Phones">
         <Row
           id="phones"

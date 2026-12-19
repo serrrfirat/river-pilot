@@ -71,6 +71,8 @@ export const KEPT_STORAGE = [
   // Which face the window wears, and how wide the new app's artifact pane is.
   'river-pilot-surface',
   'river-pilot-next-artifact-width',
+  // The new app's accent colour, chosen per machine.
+  'river-pilot-accent',
   'river-pilot-plan-hidden-columns',
   'river-pilot-plan-hidden-columns-widths',
   'river-pilot-brief-hidden-columns',

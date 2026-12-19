@@ -1238,6 +1238,126 @@ export const scenes = {
       },
     },
   ),
+  computers: scene(
+    'Settings › Computers and phones in the new app: a default computer over Iroh, one on SSH because Iroh failed, one offline, one that needs River Pilot updated, one that linked in, and one allowed to reach this one. Adding a computer checks it, finds River Pilot missing, and installs it; one named build-box already runs it.',
+    {
+      rows,
+      snapshot: {
+        ...snapshot,
+        config: { ...snapshot.config, hostAccess: { hosts: { 'mini-host': 'allow' } } },
+      },
+      selected: finishedFix,
+      settingsPage: 'hosts',
+      backend: {
+        ...recorded.backend,
+        ssh_hosts: { hosts: ['build-box', 'gpu-1', 'sam@studio.local'] },
+        hosts: {
+          self: { ...recorded.backend.hosts.self, irohEndpoint: 'a1b2c3d4e5f6' },
+          hosts: [
+            {
+              id: 'mini-host',
+              name: 'mac-mini',
+              state: 'connected',
+              rttMs: 9,
+              transport: 'iroh',
+              irohPath: 'direct',
+              synced: true,
+            },
+            {
+              id: 'vm-host',
+              name: 'vm-1',
+              state: 'connected',
+              rttMs: 41,
+              transport: 'ssh_fallback',
+              irohError: 'no route to the relay',
+              synced: true,
+            },
+            {
+              id: 'desk-host',
+              name: 'desk',
+              state: 'reconnecting',
+              quietSince: '2026-11-24T18:00:00Z',
+              error: 'ssh: connect to host desk port 22: Operation timed out',
+            },
+            {
+              name: 'old-server',
+              state: 'incompatible',
+              needsUpdate: true,
+              error: 'old-server runs River Pilot 251102, which cannot link to this one',
+            },
+            {
+              id: 'laptop-host',
+              name: 'sams-laptop',
+              state: 'connected',
+              rttMs: 22,
+              inbound: true,
+              synced: true,
+            },
+          ],
+          config: {
+            defaultHost: 'mac-mini',
+            hosts: [
+              { name: 'mac-mini', workspace: '/Users/sam/Code', command: [] },
+              { name: 'vm-1', workspace: '/home/sam/code', command: [] },
+              { name: 'desk', workspace: '', command: [] },
+              { name: 'old-server', workspace: '', command: [] },
+            ],
+          },
+          irohHosts: {
+            endpoint: 'a1b2c3d4e5f6',
+            sshPort: 22,
+            allow: [
+              {
+                endpoint: 'f6e5d4c3b2a1f6e5',
+                name: 'sams-laptop',
+                addedAt: '2026-11-20T10:00:00Z',
+              },
+            ],
+            linked: ['f6e5d4c3b2a1f6e5'],
+            dial: [
+              { host: 'mac-mini', endpoint: '0a0b0c0d', relays: [], addrs: [], fallbackSsh: true },
+            ],
+          },
+        },
+        host_check: ({ host }: { host: string }) =>
+          host === 'build-box'
+            ? { riverPilot: 'current', platform: 'linux-x86_64', build: '261124-3f9c2a1e' }
+            : {
+                riverPilot: 'missing',
+                platform: 'linux-x86_64',
+                build: '261124-3f9c2a1e',
+                steps: [
+                  {
+                    label: `Check ${host}`,
+                    state: 'done',
+                    summary: `${host}: Linux x86_64, no River Pilot`,
+                    millis: 1840,
+                  },
+                ],
+              },
+        host_install: ({ host }: { host: string }) => ({
+          steps: [
+            { label: 'Check', state: 'done', summary: `${host}: Linux x86_64`, millis: 1200 },
+            { label: 'Upload', state: 'done', summary: 'Uploaded 24.8 MiB', millis: 6400 },
+            {
+              label: 'Start',
+              state: 'done',
+              summary: 'Started river-pilot-daemon as a service',
+              millis: 2100,
+            },
+          ],
+        }),
+        host_install_cancel: null,
+        add_host: null,
+        set_default_host: null,
+        reconnect_host: null,
+        remove_host: null,
+        host_iroh_reach: null,
+        host_iroh_disable: null,
+        host_iroh_disallow: null,
+      },
+    },
+  ),
   'signed-in-by-host': scene(
     'Settings on a host another computer signed in to its Example sign-in, which says which.',
     {
