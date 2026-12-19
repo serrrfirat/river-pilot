@@ -9,6 +9,7 @@ import { chooseThemeMode, useThemeMode } from '../../themeMode';
 import { setConfig } from '../data/actions';
 import { closeSettings, openSettings, type SettingsPage } from '../data/route';
 import { useApp } from '../data/store';
+import { effortWord } from '../ui/models';
 import { shortPath } from '../ui/path';
 import { openSurface } from '../surface';
 import { Head } from '../ui/Head';
@@ -337,18 +338,6 @@ function General() {
     </>
   );
 }
-
-const EFFORT_WORDS: Record<string, string> = {
-  none: 'None',
-  minimal: 'Minimal',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-  xhigh: 'Extra high',
-  max: 'Max',
-};
-const effortWord = (effort: string) =>
-  EFFORT_WORDS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
 
 function Models() {
   const config = useApp((state) => state.config);

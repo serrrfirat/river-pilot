@@ -19,3 +19,17 @@ export function modelLabel(
   const name = served.slice(served.lastIndexOf('/') + 1) || served;
   return { name, provider: provider?.name || providerId };
 }
+
+const EFFORT_WORDS: Record<string, string> = {
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+};
+
+/** An effort as the app says it: `xhigh` is "Extra high". */
+export const effortWord = (effort: string) =>
+  EFFORT_WORDS[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);

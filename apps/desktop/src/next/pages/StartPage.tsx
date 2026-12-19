@@ -3,12 +3,14 @@ import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { DEFAULT_CLONE_PARENT, repositoryName } from '../../CloneRepository';
 import { openFileDialog } from '../../fileDialog';
 import { isMac } from '../../keys';
-import { modelParts } from '../../models';
+import { act } from '../../api';
 import { report, reportUnscoped } from '../../report';
+import { ModelChooser, ModelPill, type ModelChoice } from '../conversation/ModelMenu';
 import { createThread, send } from '../data/actions';
 import type { Project } from '../data/model';
 import { go, goBack, openSettings } from '../data/route';
 import { useApp } from '../data/store';
+import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
 
@@ -30,10 +32,25 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
   const home = useApp((state) => state.home);
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [ask, setAsk] = useState('');
-  const model = modelParts(undefined, config.defaultModel).name;
+  // The first thread's model: the default for new threads until the user picks another.
+  const [picked, setPicked] = useState<ModelChoice | null>(null);
+  const runOn: ModelChoice = picked ?? {
+    model: config.defaultModel,
+    effort: config.defaultEffort,
+    contextWindow: null,
+  };
   const start = () => {
     if (!chosen) return;
-    const { id } = createThread({ cwd: chosen.path });
+    const { id, created } = createThread({
+      cwd: chosen.path,
+      model: runOn.model,
+      effort: runOn.effort,
+    });
+    // A window the model doesn't start with is set once the thread exists.
+    if (runOn.contextWindow !== null)
+      void created
+        .then(() => act({ action: 'set_model', id, ...runOn }))
+        .catch((error: unknown) => report(error, id));
     const text = ask.trim();
     // A first message that fails goes to the new thread's agent, like any other send.
     if (text) void send({ id }, text).catch((error: unknown) => report(error, id));
@@ -51,13 +68,7 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
         <div className="st-scroll">
           <h1 className="sp-h">Start a project</h1>
           <p className="st-lede">
-            Pick a folder on this computer, or a repository to clone. Its first thread starts there
-            {model ? (
-              <>
-                , on <b>{model}</b>
-              </>
-            ) : null}
-            .
+            Pick a folder on this computer, or a repository to clone. Its first thread starts there.
           </p>
           <ol className="course">
             <li className={`wp ${chosen ? 'is-done' : 'is-active'}`}>
@@ -94,6 +105,7 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
               <div>
                 <div className="wp-head">
                   <span className="wp-label">First thread</span>
+                  {chosen && <RunsOn value={runOn} onChoose={setPicked} />}
                   {!chosen && (
                     <span className="wp-value">
                       <span className="muted">After the project</span>
@@ -111,7 +123,7 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
                       placeholder="What should it do first? Leave this empty to say it in the thread."
                       onChange={(event) => setAsk(event.target.value)}
                     />
-                    {!config.defaultModel && (
+                    {!runOn.model && (
                       <p className="hint">
                         No model is chosen for new threads yet.{' '}
                         <button
@@ -336,3 +348,28 @@ const baseName = (path: string) =>
     .replace(/[/\\]+$/, '')
     .split(/[/\\]/)
     .pop() || path;
+
+/** The model the first thread runs on, and its chooser, under what it should do. */
+function RunsOn({ value, onChoose }: { value: ModelChoice; onChoose(choice: ModelChoice): void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLDivElement>(null);
+  useDismiss(wrap, open, () => setOpen(false));
+  return (
+    <div className="sp-run" ref={wrap}>
+      <span>Runs on</span>
+      <ModelPill host={undefined} value={value} open={open} onClick={() => setOpen(!open)} />
+      {open && (
+        <ModelChooser
+          label="Model for the first thread"
+          host={undefined}
+          value={value}
+          onChoose={(choice, done) => {
+            onChoose(choice);
+            if (done) setOpen(false);
+          }}
+          footer="Only this thread. New threads still start on the default from Settings."
+        />
+      )}
+    </div>
+  );
+}

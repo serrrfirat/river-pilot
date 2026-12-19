@@ -124,6 +124,9 @@ export interface NewThread {
   cwd?: string;
   /** A thread already in the project, whose folder and repository it shares. */
   projectOf?: string;
+  /** Its model and effort; the defaults for new threads when absent. */
+  model?: string;
+  effort?: string;
 }
 
 /**
@@ -135,13 +138,15 @@ export function createThread(spec: NewThread = {}): { id: string; created: Promi
   const { config } = appStore.get();
   const id = crypto.randomUUID();
   const title = spec.title?.trim() ?? '';
+  const model = spec.model || config.defaultModel;
+  const effort = spec.effort || config.defaultEffort;
   const provisional: Thread = {
     id,
     title,
     untitled: !title,
     cwd: spec.cwd ?? config.defaultWorkspace ?? '',
-    model: config.defaultModel,
-    effort: config.defaultEffort,
+    model,
+    effort,
     window: 0,
     contextWindow: null,
     instructions: '',
@@ -167,8 +172,8 @@ export function createThread(spec: NewThread = {}): { id: string; created: Promi
     warp: spec.warp ?? undefined,
     projectOf: spec.projectOf,
     cwd: spec.projectOf ? undefined : spec.cwd || config.defaultWorkspace || undefined,
-    model: config.defaultModel,
-    effort: config.defaultEffort,
+    model,
+    effort,
   }).then(
     (thread) => {
       confirm(id);

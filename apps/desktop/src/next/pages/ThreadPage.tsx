@@ -14,6 +14,7 @@ import { go, type ThreadTab } from '../data/route';
 import { useApp } from '../data/store';
 import { Head, StatePill, Tabs } from '../ui/Head';
 import { modelLabel } from '../ui/models';
+import { ThreadMenu } from './ThreadMenu';
 
 const TABS = [
   ['conversation', 'Conversation'],
@@ -112,7 +113,12 @@ export function ThreadPage({
               onChange={(next) => go({ page: 'thread', id, tab: next }, { replace: true })}
             />
           }
-          side={<StatePill {...state} />}
+          side={
+            <>
+              <StatePill {...state} />
+              <ThreadMenu thread={thread} />
+            </>
+          }
         />
         {tab === 'conversation' ? (
           <>

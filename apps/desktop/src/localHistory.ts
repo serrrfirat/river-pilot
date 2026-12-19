@@ -68,6 +68,9 @@ export const KEPT_STORAGE = [
   'river-pilot-pane-per-thread',
   'river-pilot-pane-shown',
   'river-pilot-pane-placement',
+  // Which face the window wears, and how wide the new app's artifact pane is.
+  'river-pilot-surface',
+  'river-pilot-next-artifact-width',
   'river-pilot-plan-hidden-columns',
   'river-pilot-plan-hidden-columns-widths',
   'river-pilot-brief-hidden-columns',
@@ -96,6 +99,10 @@ export const HISTORY_STORAGE = [
   'river-pilot-brief-state:',
   'river-pilot-brief-ack-ledger',
   'river-pilot-simulator-view:',
+  // The new app's folded projects, where it was, and the artifact beside each thread.
+  'river-pilot-next-folded',
+  'river-pilot-next-place',
+  'river-pilot-next-beside',
   EPHEMERAL_BROWSER_SESSION_KEY,
 ];
 

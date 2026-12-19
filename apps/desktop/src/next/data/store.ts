@@ -17,7 +17,9 @@ import {
   warpsOf,
   type Batch,
 } from '../../rows';
-import { applyMetadataEvent, markDeleted } from '../../state';
+import { act } from '../../api';
+import { applyIntent, applyMetadataEvent, markDeleted } from '../../state';
+import type { LocalAction } from '../../state';
 import { createTranscriptCache, type TranscriptPage } from '../../transcripts';
 import {
   defaultConfig,
@@ -155,9 +157,10 @@ export function followHost(): () => void {
     const shown = shownOf(rowsStore.get(), peers, localActivity);
     set((current) => ({
       ...shown,
-      threads: withProvisional(shown.threads, current.provisional),
+      threads: withSent(withProvisional(shown.threads, current.provisional)),
     }));
   };
+  reshow = show;
 
   const applyRows = (batch: Batch) => {
     const previous = rowsStore.get();
@@ -165,6 +168,7 @@ export function followHost(): () => void {
     transcripts.applyRows(changes);
     for (const thread of changes.threads) confirmCreated(thread.id);
     for (const id of changes.deletedThreads) markDeleted(id);
+    settleSent(changes.threads.map((thread) => thread.id));
     const rows = rowsStore.get();
     if (
       rows.threads !== previous.threads ||
@@ -316,8 +320,64 @@ export function followHost(): () => void {
 
   return () => {
     disposed = true;
+    if (reshow === show) reshow = undefined;
     stops.forEach((stop) => stop());
   };
+}
+
+/**
+ * Changes to a thread the window sent and the rows may not show yet: the
+ * view shows each at once (`applyIntent`), until its answer is in and the
+ * rows touched that thread, or `SENT_MS` after the answer at the latest.
+ * One the host refused goes at once, and the rows show what holds.
+ */
+const sent = new Map<string, { action: LocalAction; answered: boolean }>();
+const SENT_MS = 1500;
+/** Draws the rows again with what is still sent; set while the window follows its host. */
+let reshow: (() => void) | undefined;
+
+function withSent(threads: Thread[]): Thread[] {
+  if (!sent.size) return threads;
+  let shown: Snapshot = { threads, items: [], queued: [], alerts: {}, activity: {} };
+  for (const { action } of sent.values()) shown = applyIntent(shown, action);
+  return shown.threads;
+}
+
+function settleSent(ids: readonly string[]) {
+  for (const [key, each] of sent)
+    if (each.answered && ids.includes(each.action.id)) sent.delete(key);
+}
+
+function dropSent(key: string) {
+  if (!sent.delete(key)) return;
+  if (reshow) reshow();
+}
+
+/**
+ * Sends a change to a thread's own settings (its model, title, whether it
+ * acts for the user…) and shows it at once. Rejects as the host does.
+ */
+export function actOnThread(action: LocalAction): Promise<void> {
+  const key = crypto.randomUUID();
+  const before = state.threads.find((thread) => thread.id === action.id);
+  sent.set(key, { action, answered: false });
+  set((current) => ({ threads: withSent(current.threads) }));
+  return act(action).then(
+    () => {
+      const each = sent.get(key);
+      if (each) each.answered = true;
+      setTimeout(() => dropSent(key), SENT_MS);
+    },
+    (error: unknown) => {
+      sent.delete(key);
+      if (reshow) reshow();
+      else if (before)
+        set((current) => ({
+          threads: current.threads.map((thread) => (thread.id === before.id ? before : thread)),
+        }));
+      throw error;
+    },
+  );
 }
 
 /** The host's threads with the window's unconfirmed ones laid over them. */

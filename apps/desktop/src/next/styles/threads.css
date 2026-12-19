@@ -1,0 +1,205 @@
+/* ---------------------------------------------------------------- a thread's own settings */
+
+/* the model chooser: find a model, the models under their providers, effort, context window */
+.rp .mdl-q {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  margin: 0 2px 4px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: var(--wash);
+  color: var(--mute);
+}
+.rp .mdl-q:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.rp .mdl-q input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+  outline: none;
+}
+.rp .mdl-q input::placeholder {
+  color: var(--mute);
+}
+.rp .mdl-list > div {
+  display: flex;
+  flex-direction: column;
+}
+.rp .mdl-g {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 8px 3px;
+  background: var(--card);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.rp .mdl-list [role='radio'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 13.5px;
+  color: var(--ink);
+  text-align: left;
+}
+.rp .mdl-list [role='radio']:hover,
+.rp .mdl-list [role='radio']:focus-visible {
+  background: var(--wash);
+  outline: none;
+}
+.rp .mdl-list [role='radio'] .mdl-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.rp .mdl-list [role='radio'] .mdl-t b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp .mdl-list [role='radio'] .mdl-t small {
+  font-size: 12px;
+  color: var(--mute);
+}
+.rp .mdl-list [role='radio'] .i {
+  flex: none;
+  color: var(--ink);
+}
+.rp .mdl > span + span::before {
+  content: '·';
+  margin-right: 6px;
+}
+
+/* the first thread's model, on Start a project */
+.rp .sp-run {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: -6px 0 -6px auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mute);
+}
+.rp .sp-run .mdl-pop {
+  top: calc(100% + 6px);
+  bottom: auto;
+  z-index: 10;
+}
+
+/* the thread menu, by the header's state */
+.rp .th-mn {
+  position: relative;
+  flex: none;
+}
+.rp .th-mn > .sq-btn {
+  color: var(--mid);
+}
+.rp .th-mn > .sq-btn:hover,
+.rp .th-mn > .sq-btn.is-on {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .th-pop {
+  width: 300px;
+  max-height: min(560px, calc(100vh - 120px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.rp .th-pop [role^='menuitem'] {
+  white-space: normal;
+  text-align: left;
+}
+.rp .th-pop [role^='menuitem']:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.rp .th-pop [role^='menuitem']:disabled:hover {
+  background: none;
+}
+.rp .th-pop [role^='menuitem'].danger:not(:disabled),
+.rp .th-pop [role^='menuitem'].danger:not(:disabled) > .i {
+  color: var(--bad);
+}
+.rp .th-pop [role='menuitemcheckbox'] {
+  padding-left: 33px;
+}
+.rp .th-pop [role='menuitemcheckbox'] .switch {
+  transform: scale(0.82);
+  transform-origin: right center;
+}
+
+/* what a sheet asks for */
+.rp .sh-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.rp .sh-form fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.rp .sh-form > .fld,
+.rp .sh-fld .fld {
+  width: 100%;
+  height: 38px;
+  font-size: 14px;
+}
+.rp .sh-fld {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mid);
+}
+.rp .sh-fld small {
+  font-weight: 500;
+  color: var(--mute);
+}
+.rp .sh-fld textarea.fld {
+  height: auto;
+  padding: 9px 11px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.rp .seg.sl-pre {
+  display: flex;
+}
+.rp .seg.sl-pre button {
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+.rp .sh-err {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bad) 9%, transparent);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.rp .sheet[role='alertdialog'] .sh-h h2 {
+  overflow-wrap: anywhere;
+}
