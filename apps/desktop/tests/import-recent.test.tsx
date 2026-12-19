@@ -73,7 +73,76 @@ it('asks for recent sessions from every project, and offers Claude Code and Code
   expect(
     rows().map((row) => row.querySelector('[role="img"]')?.getAttribute('aria-label')),
   ).toEqual(['Claude Code', 'Codex']);
-  expect(status(1)).toContain('project-1');
+  // A daemon too old to name projects: each folder stands for its project.
+  expect(projects()).toEqual(['project-0', 'project-1']);
+});
+
+const projects = () =>
+  [...container.querySelectorAll('.setup-import-project')].map((each) =>
+    each.getAttribute('aria-label'),
+  );
+const inProject = (
+  index: number,
+  project: string | null,
+  cwd = project ? `/code/${project}` : '/home/ada',
+): ImportCandidate => ({ ...session(index), project, cwd });
+
+it('lists sessions under their projects, newest project first, and loose ones last', async () => {
+  await render([
+    inProject(0, 'chief-of-staff'),
+    inProject(1, null),
+    inProject(2, 'fin'),
+    inProject(3, 'chief-of-staff', '/code/.claude/worktrees/fix'),
+  ]);
+  expect(projects()).toEqual(['chief-of-staff', 'fin', 'No project']);
+  expect(rows().map((row) => row.querySelector('.setup-import-title')?.textContent)).toEqual([
+    'Session 0',
+    'Session 3',
+    'Session 2',
+    'Session 1',
+  ]);
+  // The project is named above; a worktree says which one, and a session at the project's
+  // root needs no folder.
+  expect(status(1)).toContain('fix ·');
+  expect(status(0)).not.toContain('chief-of-staff');
+});
+
+it('imports each project into a warp of its name, in the order shown', async () => {
+  const imports = await render([
+    inProject(0, 'chief-of-staff'),
+    inProject(1, 'fin'),
+    inProject(2, 'chief-of-staff'),
+    inProject(3, null),
+  ]);
+  await act(async () => button('Import 4 sessions')!.click());
+  expect(
+    imports.mock.calls.map(([input]) => {
+      const { path, warp } = input as { path: string; warp?: string };
+      return [path, warp];
+    }),
+  ).toEqual([
+    ['/sessions/0.jsonl', 'chief-of-staff'],
+    ['/sessions/2.jsonl', 'chief-of-staff'],
+    ['/sessions/1.jsonl', 'fin'],
+    ['/sessions/3.jsonl', undefined],
+  ]);
+});
+
+it('chooses a whole project at once from its name, and shows when only part of it is chosen', async () => {
+  await render([inProject(0, 'fin'), inProject(1, 'fin'), inProject(2, 'other')]);
+  const projectTick = () =>
+    container.querySelector<HTMLInputElement>('[aria-label="Import every session in fin"]')!;
+  // A project of one has no tick of its own: its row is the whole of it.
+  expect(container.querySelector('[aria-label="Import every session in other"]')).toBeNull();
+  expect(projectTick().checked).toBe(true);
+  await act(async () => projectTick().click());
+  expect(rows().map((row) => row.querySelector('input')!.checked)).toEqual([false, false, true]);
+  expect(button('Import 1 session')).toBeDefined();
+  await tick(0);
+  expect(projectTick().indeterminate).toBe(true);
+  await act(async () => projectTick().click());
+  expect(projectTick().checked).toBe(true);
+  expect(button('Import 3 sessions')).toBeDefined();
 });
 
 it('shows nothing with no sessions, or a daemon too old to list them without a folder', async () => {

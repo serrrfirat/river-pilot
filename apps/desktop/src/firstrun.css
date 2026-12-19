@@ -227,6 +227,63 @@
   border-width: 0 0 1.6px 1.6px;
   transform: translate(0, -1px) rotate(-45deg);
 }
+/* Sessions under their projects, as Claude Code and Codex list them: the project's name over its
+   rows, in the rows' own inset, with a tick that takes the whole project, where it has more than
+   one session left to bring. */
+.setup-import-projects {
+  display: grid;
+  gap: 12px;
+}
+.setup-import-project {
+  display: grid;
+  gap: 2px;
+}
+.setup-import .setup-import-project-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  padding: 0 10px;
+  font-size: 12px;
+  cursor: default;
+}
+.setup-import .setup-import-project-head:has(input) {
+  cursor: pointer;
+}
+.setup-import .setup-import-project-head:hover {
+  background: none;
+}
+.setup-import-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-weight: 600;
+}
+.setup-import-project[data-loose] .setup-import-project-name {
+  font-weight: 500;
+}
+.setup-import-project-count {
+  margin-right: auto;
+  color: var(--subtle, var(--muted));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.setup-import .setup-import-project-head:hover input:enabled:not(:checked, :indeterminate) {
+  border-color: var(--muted);
+}
+/* Some of the project's sessions chosen: a bar in the tick, not a check. */
+.setup-import input:indeterminate {
+  border-color: var(--text);
+  background: var(--text);
+}
+.setup-import input:indeterminate::after {
+  content: '';
+  width: 7px;
+  height: 1.6px;
+  border-radius: 1px;
+  background: var(--canvas);
+}
 .setup-import .row {
   display: flex;
   align-items: center;

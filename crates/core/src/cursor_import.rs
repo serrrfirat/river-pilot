@@ -73,6 +73,7 @@ mod tests {
             cwd: None,
             title: "First prompt, not the session name".to_owned(),
             modified: String::new(),
+            project: None,
         }
     }
 

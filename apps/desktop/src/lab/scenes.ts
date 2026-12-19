@@ -82,9 +82,14 @@ const recentSessions = [
 ].map(([source, title, folder, day], index) => ({
   source,
   path: `/Users/sam/.${source}/sessions/lab-${index}.jsonl`,
-  cwd: `/Users/sam/Code/${folder}`,
+  // One ran in a worktree Claude Code made: it still belongs to its repository's project.
+  cwd:
+    index === 6
+      ? '/Users/sam/Code/storefront/.claude/worktrees/auth-review'
+      : `/Users/sam/Code/${folder}`,
   title,
   modified: `${day}T09:00:00Z`,
+  project: folder,
 }));
 
 const startup = {
