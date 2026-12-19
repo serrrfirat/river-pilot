@@ -46,6 +46,8 @@ struct Fake {
     program: PathBuf,
     args: PathBuf,
     stdin: PathBuf,
+    /// One line for each time the stand-in started.
+    starts: PathBuf,
 }
 
 /// A `claude` that records its arguments and every line it reads, and
@@ -57,11 +59,13 @@ fn fake(stream: &str, pause: Option<u32>) -> Fake {
     let args = dir.path().join("args");
     let stdin = dir.path().join("stdin");
     let program = dir.path().join("claude");
+    let starts = dir.path().join("starts");
     let sleep = pause.map(|s| format!("sleep {s}\n")).unwrap_or_default();
     std::fs::write(
         &program,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{}'\n  {sleep}cat '{}'\ndone\n",
+            "#!/bin/sh\necho start >> '{}'\nprintf '%s\\n' \"$@\" > '{}'\nwhile IFS= read -r line; do\n  printf '%s\\n' \"$line\" >> '{}'\n  {sleep}cat '{}'\ndone\n",
+            starts.display(),
             args.display(),
             stdin.display(),
             stream_file.display()
@@ -78,6 +82,7 @@ fn fake(stream: &str, pause: Option<u32>) -> Fake {
         program,
         args,
         stdin,
+        starts,
     }
 }
 
@@ -416,4 +421,59 @@ fn a_thread_another_model_began_carries_its_conversation() {
         claude_code::carried_history(&[Item::user_text("What is 2 + 2?"), answer]).unwrap();
     assert!(carried.contains("User: What is 2 + 2?\n\nAssistant: It is 4."));
     assert_eq!(claude_code::carried_history(&[]), None);
+}
+
+#[tokio::test]
+async fn a_session_that_went_on_elsewhere_is_resumed_before_the_next_message() {
+    let fake = fake(TURN, None);
+    let cwd = tempfile::TempDir::new().unwrap();
+    let home = tempfile::TempDir::new().unwrap();
+    let session = claude_code::session_id("thread-1");
+    let project = home.path().join("projects").join("-w");
+    std::fs::create_dir_all(&project).unwrap();
+    let transcript = project.join(format!("{session}.jsonl"));
+    std::fs::write(&transcript, "{}\n").unwrap();
+    let (events_tx, events) = mpsc::channel(256);
+    let mut events = acked(events);
+    let (signed_in, _, _) = quiet();
+    let handle = claude_code::spawn(
+        settings(&fake.program, cwd.path(), Some(home.path().to_owned())),
+        Vec::new(),
+        events_tx,
+        signed_in,
+    );
+    handle.send(user("m1", "hi")).await.unwrap();
+    turn(&mut events).await;
+    let args = std::fs::read_to_string(&fake.args).unwrap();
+    assert!(
+        args.lines()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|w| w == ["--resume", session.as_str()])
+    );
+
+    // Untouched, the next message goes to the same process.
+    handle.send(user("m2", "more")).await.unwrap();
+    turn(&mut events).await;
+    assert_eq!(
+        std::fs::read_to_string(&fake.starts)
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+
+    // The thread's terminal went on with the session meanwhile.
+    std::fs::write(&transcript, "{}\n{}\n").unwrap();
+    handle.send(user("m3", "and now?")).await.unwrap();
+    let seen = turn(&mut events).await;
+    assert!(matches!(seen.last(), Some(Event::Status(Status::Idle))));
+    assert_eq!(
+        std::fs::read_to_string(&fake.starts)
+            .unwrap()
+            .lines()
+            .count(),
+        2
+    );
+    handle.kill();
 }

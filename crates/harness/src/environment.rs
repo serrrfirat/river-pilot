@@ -951,6 +951,21 @@ pub async fn command(program: impl AsRef<OsStr>) -> Result<Command> {
     Ok(command_with_path(program, path))
 }
 
+/// The PATH a program River Pilot starts runs with: the login shell's when
+/// that is enabled (`enable_login_shell`), else this process's own. For a
+/// program started another way than `command` or `grouped`, as in a pty.
+pub async fn program_path() -> OsString {
+    match subprocess_path().await {
+        Ok(Some(path)) => path.to_owned(),
+        _ => std::env::var_os("PATH").unwrap_or_default(),
+    }
+}
+
+/// The file `program` names along `path`, as `command` would start it.
+pub fn find_program(program: &OsStr, path: &OsStr) -> Option<PathBuf> {
+    river_pilot_process::program::find(program, path)
+}
+
 /// The login shell's PATH when that is enabled; `None` for the inherited
 /// one.
 async fn subprocess_path() -> Result<Option<&'static OsStr>> {

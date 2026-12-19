@@ -105,16 +105,25 @@ pub fn default_claude_home() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".claude"))
 }
 
-/// Whether Claude Code has a transcript for `session` under `home`, in any
-/// project folder.
-fn session_exists(home: &Path, session: &str) -> bool {
+/// Claude Code's transcript of `session` under `home`, in whichever
+/// project folder it is.
+pub fn transcript(home: &Path, session: &str) -> Option<PathBuf> {
     let file = format!("{session}.jsonl");
-    let Ok(projects) = std::fs::read_dir(home.join("projects")) else {
-        return false;
-    };
-    projects
+    std::fs::read_dir(home.join("projects"))
+        .ok()?
         .flatten()
-        .any(|project| project.path().join(&file).is_file())
+        .map(|project| project.path().join(&file))
+        .find(|path| path.is_file())
+}
+
+/// Whether Claude Code has a transcript for `session` under `home`.
+pub fn session_exists(home: &Path, session: &str) -> bool {
+    transcript(home, session).is_some()
+}
+
+/// The size of a transcript, which grows with every turn recorded in it.
+fn transcript_len(path: &Path) -> Option<u64> {
+    std::fs::metadata(path).ok().map(|metadata| metadata.len())
 }
 
 /// The command-line arguments for one Claude Code process.
@@ -224,6 +233,7 @@ pub fn spawn(
             turn: None,
             blocks: HashMap::new(),
             message_id: None,
+            transcript: None,
         };
         if let Err(error) = session.run().await {
             warn!(thread_id = %session.settings.thread_id, error = %format!("{error:#}"), "Claude Code session ended");
@@ -278,6 +288,12 @@ struct Session {
     blocks: HashMap<String, usize>,
     /// The Claude message streaming now.
     message_id: Option<String>,
+    /// The session's transcript and its size when the running process last
+    /// finished a turn. Grown since, someone else, such as the thread's
+    /// Claude Code terminal, went on with the session: the process, which
+    /// holds the conversation as it left it, is replaced by one that resumes
+    /// it.
+    transcript: Option<(PathBuf, u64)>,
 }
 
 enum Wake {
@@ -399,6 +415,13 @@ impl Session {
         }
         self.driven.set_busy(true);
         self.emit(Event::Status(Status::Running)).await;
+        if self.process.is_some()
+            && let Some((path, len)) = &self.transcript
+            && transcript_len(path) != Some(*len)
+        {
+            debug!(thread_id = %self.settings.thread_id, "Claude Code's session went on elsewhere; resuming it");
+            self.end_process().await;
+        }
         let queued = std::mem::take(&mut self.queue);
         let input_id = queued.iter().rev().find_map(|message| message.id.clone());
         let mut text = queued
@@ -525,6 +548,7 @@ impl Session {
 
     /// Ends the process, with what it last wrote to stderr.
     async fn end_process_with_stderr(&mut self) -> String {
+        self.transcript = None;
         match self.process.take() {
             Some(mut process) => {
                 let _ = process.child.end().await;
@@ -535,6 +559,7 @@ impl Session {
     }
 
     async fn end_process(&mut self) {
+        self.transcript = None;
         if let Some(mut process) = self.process.take() {
             let _ = process.child.end().await;
             process.stderr.abort();
@@ -848,9 +873,27 @@ impl Session {
             self.confirmed = true;
             (self.signed_in)(true);
         }
+        // Noted before the thread hears the turn ended, so whatever changes
+        // the transcript from then on counts as having gone on elsewhere.
+        self.note_transcript().await;
         self.end_turn(if failed { Status::Failed } else { Status::Idle })
             .await;
         Ok(())
+    }
+
+    /// Records the transcript's size as the running process left it.
+    async fn note_transcript(&mut self) {
+        let known = self.transcript.as_ref().map(|(path, _)| path.clone());
+        let home = self.settings.claude_home.clone();
+        let session = self.session.clone();
+        self.transcript = tokio::task::spawn_blocking(move || {
+            let path = known.or_else(|| transcript(&home?, &session))?;
+            let len = transcript_len(&path)?;
+            Some((path, len))
+        })
+        .await
+        .ok()
+        .flatten();
     }
 }
 

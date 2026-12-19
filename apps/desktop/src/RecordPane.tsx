@@ -169,10 +169,14 @@ import type {
 import { imeKey, label as keyLabel, openPlace, pressed, resolve } from './keys';
 import riverPilotIcon from '../icon.png';
 import { useSimulatorAvailable } from './simulatorAvailable';
+import { claudeCodeOf } from './claudeCode';
 
 import { PdfViewer } from './PdfViewer';
 
 const FileEditor = lazy(() => import('./FileEditor'));
+const ClaudeTerminal = lazy(() =>
+  import('./ClaudeTerminal').then((module) => ({ default: module.ClaudeTerminal })),
+);
 const SimulatorPane = lazy(() =>
   import('./SimulatorPane').then((module) => ({ default: module.SimulatorPane })),
 );
@@ -256,6 +260,13 @@ const allViews = [
     action: 'open_simulator',
     label: 'Simulator',
     path: 'M6 2h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2z M8.5 15.5h3',
+  },
+  {
+    kind: 'claude-terminal',
+    // No key opens it yet.
+    action: null,
+    label: 'Claude Code',
+    path: 'M3 4h14v12H3z M6 8l3 2-3 2 M10.5 13h3.5',
   },
 ] as const;
 type View = (typeof allViews)[number];
@@ -578,6 +589,18 @@ export function RecordPane({
   /** Owns a copy's wait for a thread being created: it ends with the pane, or its thread. */
   const copyWaits = useWaitOwner(thread?.id);
   const simulators = useSimulatorAvailable();
+  // A thread on this computer that runs on Claude Code can open its terminal.
+  const claudeRun = thread && isLocal(thread) ? claudeCodeOf(config, thread) : null;
+  const claudeProgram = claudeRun?.program;
+  const claudeModel = claudeRun?.model;
+  // Its own object only when what it runs changes, so the thread's other updates leave it be.
+  const claudeCode = useMemo(
+    () =>
+      claudeProgram === undefined || claudeModel === undefined
+        ? null
+        : { program: claudeProgram, model: claudeModel },
+    [claudeProgram, claudeModel],
+  );
   const views = useMemo(
     () =>
       allViews.filter(
@@ -590,9 +613,10 @@ export function RecordPane({
           // A daemon from before `thread_prs` cannot list thread PRs, so it offers no PRs view.
           (view.kind !== 'thread-prs' || capabilities.includes('thread_prs')) &&
           // Simulators run where Xcode (macOS) or the Android SDK (macOS/Linux) is installed.
-          (view.kind !== 'simulator' || simulators),
+          (view.kind !== 'simulator' || simulators) &&
+          (view.kind !== 'claude-terminal' || claudeCode !== null),
       ),
-    [config.daily, config.memory, capabilities, simulators],
+    [config.daily, config.memory, capabilities, simulators, claudeCode],
   );
   // A tab is offered while its view is: a document, or a view this window lists now. Memory or
   // Daily turned off in Settings, or a view a newer build retired, offers none.
@@ -3850,6 +3874,16 @@ export function RecordPane({
                       threads={threads}
                       warps={warps}
                       select={select}
+                    />
+                  </Suspense>
+                )}
+                {tab.kind === 'claude-terminal' && thread && claudeCode && (
+                  <Suspense fallback={null}>
+                    <ClaudeTerminal
+                      threadId={thread.id}
+                      cwd={thread.cwd}
+                      run={claudeCode}
+                      active={visible && workspace.active === tab.id}
                     />
                   </Suspense>
                 )}
