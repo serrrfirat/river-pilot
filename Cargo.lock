@@ -6116,6 +6116,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "river-pilot-connectors"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "parking_lot",
+ "reqwest",
+ "river-pilot-core",
+ "river-pilot-harness",
+ "rustls-provider",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "river-pilot-core"
 version = "0.1.0"
 dependencies = [
@@ -6184,6 +6202,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "axum",
  "base64 0.23.1",
  "clap",
  "crossterm",
@@ -6192,6 +6211,8 @@ dependencies = [
  "indicatif",
  "parking_lot",
  "ratatui",
+ "reqwest",
+ "river-pilot-connectors",
  "river-pilot-core",
  "river-pilot-harness",
  "river-pilot-installer",

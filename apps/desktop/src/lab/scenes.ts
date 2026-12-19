@@ -18,6 +18,7 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
+import { connectorsBackend } from './fixtures/connectors';
 import { artifactReads, artifactVersionReads, labArtifacts } from './fixtures/artifacts';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -769,6 +770,26 @@ export const scenes = {
     selected: finishedFix,
     opens: 'river-pilot-open-settings',
   }),
+  connectors: scene(
+    'Settings → Connectors: Linear and GitHub connected, Notion waiting for a sign-in, and the rest to add. Connectors is the fifth page.',
+    {
+      rows,
+      snapshot,
+      selected: finishedFix,
+      opens: 'river-pilot-open-settings',
+      backend: { ...recorded.backend, ...connectorsBackend('working') },
+    },
+  ),
+  'connectors-empty': scene(
+    'Settings → Connectors before any is added: what they are for, and every one to add.',
+    {
+      rows,
+      snapshot,
+      selected: finishedFix,
+      opens: 'river-pilot-open-settings',
+      backend: { ...recorded.backend, ...connectorsBackend('empty') },
+    },
+  ),
   phones: phonesScene(
     'Settings → Phones on a computer the update moved to Iroh: the once-only notice, public relays, and two phones, one direct and one relayed. Phones is the sixth page.',
     { state: 'open', expiresAt: Date.now() + 10 * 60_000, remaining: 600 },

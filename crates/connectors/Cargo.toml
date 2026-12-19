@@ -1,0 +1,33 @@
+[package]
+name = "river-pilot-connectors"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Connectors: MCP servers whose tools River Pilot's agents use, signed in with OAuth or a token"
+
+[lib]
+name = "river_pilot_connectors"
+
+[dependencies]
+anyhow = "1"
+futures-util = "0.3"
+parking_lot = "0.12"
+reqwest = { version = "0.13", default-features = false, features = ["form", "json", "rustls", "stream"] }
+river-pilot-core = { path = "../core" }
+river-pilot-harness = { path = "../harness" }
+rustls-provider = { path = "../rustls-provider" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+all = "deny"

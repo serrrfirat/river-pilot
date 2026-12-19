@@ -637,7 +637,8 @@ impl Request {
                         | "sign_in_code_begin"
                         | "sign_in_sign_out"
                         | "chatgpt_retry"
-                ) || method.starts_with("daily") =>
+                ) || method.starts_with("daily")
+                    || crate::modules::backend_module(method).is_some() =>
             {
                 Lane::Data
             }
@@ -2962,6 +2963,7 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "ensure_wallet_preset"
                     | "ensure_sign_in"
             ) || crate::iroh_hosts::METHODS.contains(&method.as_str())
+                || crate::modules::backend_module(method).is_some()
                 || method.starts_with("phone_")
                 || method.starts_with("linked_sign_in");
             if refused {
@@ -5738,6 +5740,8 @@ fn backend_replay(method: &str) -> Option<Replay> {
         .iter()
         .find(|(name, _)| *name == method)
         .map(|(_, replay)| *replay)
+        // A module's own methods (`ExtensionModule::backend_methods`).
+        .or_else(|| crate::modules::backend_module(method).map(|_| Replay::Unsafe))
 }
 
 /// The parameters of each backend operation that takes a fixed set of them.
@@ -5954,6 +5958,9 @@ fn authorize_backend(actor: &Actor, method: &str) -> Result<()> {
         Actor::User => Ok(()),
         Actor::Peer(_) if PEER_BACKEND_ALLOWLIST.contains(&method) => Ok(()),
         _ => {
+            if crate::modules::backend_module(method).is_some() {
+                bail!("Only this computer's user may call {method}");
+            }
             if method.starts_with("web_search_") {
                 bail!("Only this computer's user may change its web search key");
             }
@@ -6249,6 +6256,9 @@ async fn backend_method(
         return Ok(json!("dispatched"));
     }
     check_parameters(method, &params)?;
+    if let Some(module) = crate::modules::backend_module(method) {
+        return module.backend(core, method, params).await;
+    }
     let state = &core.state;
     match method {
         "dismiss_welcome" => {
