@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { approvalAsk } from '../../Approval';
+import { useSignIn } from '../../ChatgptControls';
 import { FileThread, recommendedOptions } from '../../hooks';
 import { Markdown } from '../../Markdown';
 import type { HumanNeed } from '../../NeedsYou';
@@ -9,6 +10,8 @@ import { explainPrompt } from '../../QuestionCard';
 import { reportUnscoped } from '../../report';
 import { useThreadReferences } from '../../threadReferences';
 import { useTranscript } from '../../useTranscript';
+import { modelParts } from '../../models';
+import { ContinueWithWalletCta } from '../../ProviderWallet';
 import type { Answer, Item, NeedsYouNotice, Question } from '../../types';
 import {
   answer,
@@ -18,7 +21,7 @@ import {
   dismissNotice,
   explain,
 } from '../data/actions';
-import { projectOfThread, type Project } from '../data/model';
+import { projectOfThread, titleOf, type Project } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { Head } from '../ui/Head';
@@ -71,10 +74,7 @@ export function NeedsPage({
                 onClick={() => setOpen(`notice:${each.id}`)}
               >
                 <span className="nd-top">
-                  <span className="kind">
-                    <Icon name={each.signIn ? 'key' : 'clock'} size={13} />
-                    {each.signIn ? 'Sign in' : 'River Pilot'}
-                  </span>
+                  <NoticeKind notice={each} />
                 </span>
                 <b>{each.title}</b>
               </button>
@@ -604,44 +604,171 @@ function PlainBar({ need, onDone }: { need: HumanNeed; onDone(): void }) {
   );
 }
 
-/** A card about the app itself: a used-up limit, a sign-in. Its fix, never raw error text. */
+/** What a card about the app itself is: a sign-in, a used-up limit, or River Pilot's own. */
+function noticeKind(notice: NeedsYouNotice): [IconName, string] {
+  if (notice.signIn) return ['key', 'Sign in'];
+  if (notice.overflowTarget || notice.openProviders) return ['clock', 'Usage limit'];
+  return ['alert', 'River Pilot'];
+}
+
+function NoticeKind({ notice }: { notice: NeedsYouNotice }) {
+  const [icon, kind] = noticeKind(notice);
+  return (
+    <span className="kind">
+      <Icon name={icon} size={13} />
+      {kind}
+    </span>
+  );
+}
+
+/**
+ * A card about the app itself: a sign-in that ran out, a used-up limit. It says the fix and
+ * does it in place, never with raw error text. A sign-in opens the browser from here; a limit
+ * shows the thread it stopped and the way to keep it going.
+ */
 function NoticeDecision({ notice, onDone }: { notice: NeedsYouNotice; onDone(): void }) {
   const url = notice.url ? safeWebUrl(notice.url, { httpsOnly: true }) : undefined;
+  const stopped = useApp((state) =>
+    notice.overflowTarget?.threadId
+      ? state.threads.find((thread) => thread.id === notice.overflowTarget?.threadId)
+      : undefined,
+  );
+  const config = useApp((state) => state.config);
+  const setAside = (
+    <button
+      className="btn ring lg"
+      type="button"
+      onClick={() => void dismissNotice(notice.id).then(onDone, reportUnscoped)}
+    >
+      Set aside
+    </button>
+  );
+  const openUrl = url && (
+    <button
+      className={`btn ${notice.signIn || notice.overflowTarget || notice.openProviders ? 'ring' : 'pri'} lg`}
+      type="button"
+      onClick={() => void openWebUrl(url).catch(reportUnscoped)}
+    >
+      {notice.urlLabel ?? 'Open the page'}
+    </button>
+  );
   return (
     <>
       <div className="dec-scroll">
         <div className="dec-top">
-          <span className="kind">
-            <Icon name={notice.signIn ? 'key' : 'clock'} size={13} />
-            {notice.signIn ? 'Sign in' : 'River Pilot'}
-          </span>
+          <NoticeKind notice={notice} />
         </div>
         <h2 className="dec-q">{notice.title}</h2>
         <p className="dec-ctx">{notice.text}</p>
+        {stopped && (
+          <div className="box ev">
+            <header>
+              <Icon name="pause" size={14} />
+              Stopped by the limit
+            </header>
+            <div className="bx">
+              <button
+                className="ev-row ev-link"
+                type="button"
+                onClick={() => go({ page: 'thread', id: stopped.id })}
+              >
+                <span>{titleOf(stopped)}</span>
+                <small>{modelParts(undefined, notice.overflowTarget!.model).name}</small>
+                <Icon name="right" size={14} stroke={2} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
-      <div className="dec-bar">
-        {notice.openProviders || notice.signIn ? (
-          <button className="btn pri lg" type="button" onClick={() => openSettings('models')}>
-            {notice.signIn ? 'Sign in again' : 'Open Models'}
-          </button>
-        ) : url ? (
-          <button
-            className="btn pri lg"
-            type="button"
-            onClick={() => void openWebUrl(url).catch(reportUnscoped)}
-          >
-            {notice.urlLabel ?? 'Open'}
-          </button>
-        ) : null}
-        <button
-          className="btn ring lg"
-          type="button"
-          onClick={() => void dismissNotice(notice.id).then(onDone, reportUnscoped)}
-        >
-          Set aside
-        </button>
-      </div>
+      {notice.signIn ? (
+        <SignInAgainBar account={notice.signIn}>
+          {openUrl}
+          {setAside}
+        </SignInAgainBar>
+      ) : (
+        <div className="dec-bar">
+          {notice.overflowTarget?.threadId && (
+            <div className="dec-cta">
+              <ContinueWithWalletCta
+                model={notice.overflowTarget.model}
+                threadId={notice.overflowTarget.threadId}
+                targetPreset={notice.overflowTarget.preset}
+                config={config}
+                openProviders={() => openSettings('models')}
+                fail={reportUnscoped}
+              />
+            </div>
+          )}
+          {notice.openProviders && (
+            <button
+              className={`btn ${notice.overflowTarget?.threadId ? 'ring' : 'pri'} lg`}
+              type="button"
+              onClick={() => openSettings('models')}
+            >
+              Open Models
+            </button>
+          )}
+          {openUrl}
+          {setAside}
+        </div>
+      )}
     </>
+  );
+}
+
+/**
+ * Sign in again, from the card: the account's own sign-in opens in the browser, and the card
+ * waits for it. Once the account is signed in, its host takes the card away.
+ */
+function SignInAgainBar({ account, children }: { account: string; children: ReactNode }) {
+  const { status, phase, error, perform } = useSignIn(account);
+  const failure = error || status?.error || '';
+  useEffect(() => {
+    if (failure) reportUnscoped(failure);
+  }, [failure]);
+  const waiting = phase === 'begin' || phase === 'sign_out' || !!status?.pending;
+  const signedIn = !!status?.signedIn && !status.requiresReauth && !waiting;
+  const again = async () => {
+    if (status?.signedIn && !status.requiresReauth && (await perform('sign_out')) === undefined)
+      return;
+    await perform('begin');
+  };
+  return (
+    <div className="dec-bar">
+      {signedIn ? (
+        <span className="badge ok">
+          <Icon name="check" size={12} stroke={2.4} />
+          Signed in
+        </span>
+      ) : (
+        <button
+          className="btn pri lg"
+          type="button"
+          disabled={!status || waiting}
+          aria-busy={waiting}
+          onClick={() => void again()}
+        >
+          {waiting ? (
+            <>
+              <span className="spin" aria-hidden="true" />
+              Waiting for the browser
+            </>
+          ) : (
+            'Sign in again'
+          )}
+        </button>
+      )}
+      {children}
+      <span className="dec-t" role="status">
+        {waiting
+          ? 'Finish signing in in the browser window that opened.'
+          : failure
+            ? 'That sign-in didn’t go through. Try again.'
+            : signedIn
+              ? 'The card goes once your threads can use the account again.'
+              : 'Opens your browser to sign in.'}
+      </span>
+    </div>
   );
 }
 

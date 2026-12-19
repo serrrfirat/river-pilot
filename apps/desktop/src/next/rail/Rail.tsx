@@ -78,6 +78,9 @@ export const Rail = memo(function Rail({
   const [closedOpen, setClosedOpen] = useState(false);
   const searchBox = useRef<HTMLInputElement>(null);
   const counts = useMemo(() => needsByThread(needs), [needs]);
+  // Cards about the app itself (a sign-in, a used-up limit) wait in Needs you too.
+  const notices = useApp((state) => state.notices.length);
+  const waiting = needs.length + notices;
   const current = route.page === 'thread' ? route.id : undefined;
 
   useEffect(() => {
@@ -212,7 +215,7 @@ export const Rail = memo(function Rail({
       >
         <Icon name="inbox" size={18} />
         <span>Needs you</span>
-        {needs.length ? <b className="count">{needs.length}</b> : <small>0</small>}
+        {waiting ? <b className="count">{waiting}</b> : <small>0</small>}
       </button>
       {query ? (
         <div className="rail-tree" role="list" aria-label="Threads found">

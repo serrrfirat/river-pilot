@@ -8,6 +8,7 @@ import type {
   Config,
   Item,
   KeyAction,
+  NeedsYouNotice,
   PhoneOfferState,
   Snapshot,
   Thread,
@@ -56,6 +57,8 @@ type StartupSnapshot = Omit<Snapshot, 'activity'> & {
   configPath: string;
   home: string;
   welcome: WelcomeState;
+  /** Cards only the user can act on, such as a sign-in that ran out. */
+  notices?: NeedsYouNotice[];
 };
 
 /** Everything the window can ask the lab host for. */
@@ -1690,6 +1693,72 @@ export const scenes = {
               checkedAt: new Date().toISOString(),
             },
           ],
+        },
+      },
+    },
+  ),
+  'needs-fixes': scene(
+    'Two cards only the user can act on: a sign-in that ran out, and a used-up limit that stopped a thread.',
+    {
+      rows,
+      snapshot: {
+        ...snapshot,
+        config: {
+          ...snapshot.config,
+          providers: [
+            {
+              id: 'example',
+              name: 'Example',
+              preset: 'example',
+              api: 'responses',
+              baseUrl: 'https://models.example.com/v1',
+              auth: 'bearer',
+              credential: 'session:example',
+            },
+            ...snapshot.config.providers,
+          ],
+          signIns: {
+            example: {
+              name: 'Example',
+              issuer: 'https://auth.example.com',
+              clientId: 'river-pilot',
+            },
+          },
+        },
+        notices: [
+          {
+            id: 'sign-in-example',
+            title: 'Sign in to Example again',
+            text: 'Example ended this computer’s sign-in, so threads on its models wait. Signing in again lets them carry on from where they stopped.',
+            signIn: 'example',
+            account: 'example',
+          },
+          {
+            id: 'limit-example',
+            title: 'Example’s free limit is used up',
+            text: 'The thread stopped on Model One until the limit resets. It can carry on with credits, or with another model from Models.',
+            openProviders: true,
+            overflowTarget: {
+              preset: 'example',
+              model: 'example/model-one',
+              threadId: finishedFix ?? undefined,
+            },
+          },
+        ],
+      },
+      selected: null,
+      destination: 'inbox',
+      commands: {
+        sign_in_status: {
+          signedIn: true,
+          ready: false,
+          requiresReauth: true,
+          email: 'sam@example.com',
+          plan: null,
+          pending: false,
+          error: null,
+          codeSignIn: false,
+          awaitingCode: false,
         },
       },
     },

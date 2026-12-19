@@ -1286,3 +1286,61 @@
 .rp .mb .mn > button.is-busy .i {
   animation: rp-spin 0.9s linear infinite;
 }
+
+/* Needs you: a card about the app itself. The thread a limit stopped opens from its row; the
+   classic "Continue with …" button that keeps it going takes the app's primary look. */
+.rp .dec-ctx + .box.ev {
+  margin-top: 16px;
+}
+.rp .ev-link {
+  width: 100%;
+  text-align: left;
+}
+.rp .ev-link:hover {
+  background: var(--wash);
+}
+.rp .ev-link > .i {
+  flex: none;
+  color: var(--mute);
+}
+.rp .ev-link small {
+  margin-left: auto;
+}
+.rp .dec-cta {
+  display: contents;
+}
+.rp .overflow-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.rp .overflow-cta > button {
+  display: inline-flex;
+  align-items: center;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: var(--btn);
+  color: var(--btnink);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+.rp .overflow-cta > button:hover:not(:disabled) {
+  opacity: 0.88;
+}
+.rp .overflow-cta > button:disabled {
+  opacity: 0.5;
+}
+.rp .overflow-cta :is(.muted, .overflow-cta-status) {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .overflow-cta .wallet-inline-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--bad);
+}

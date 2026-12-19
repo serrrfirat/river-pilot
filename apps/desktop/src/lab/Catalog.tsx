@@ -64,6 +64,7 @@ export const groups: Record<string, SceneName[]> = {
     'model-menu-empty',
     'model-sharing',
     'usage-limits',
+    'needs-fixes',
     'linked-hosts',
     'signed-in-by-host',
     'claude-artifacts',
