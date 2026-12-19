@@ -138,6 +138,120 @@ text { fill: var(--ink); font: 13px ui-sans-serif, system-ui, sans-serif; }
 </svg>
 </main></body></html>`;
 
+/** Pages made from the starters (`artifact-templates`): plain HTML with a marker, nothing else. */
+const deck = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Checkout reliability review</title></head><body>
+<main data-rp-deck="checkout-review">
+<section data-rp-slide data-layout="title">
+<h1>Checkout reliability, December</h1>
+<p>Why deploys failed, what we changed, and what's left</p>
+<aside data-rp-notes>Open with the headline number, then the one change that caused most of it.</aside>
+</section>
+<section data-rp-slide data-layout="big-number">
+<strong>12%</strong>
+<h2>of checkout deploys failed this month, against 3% elsewhere</h2>
+<p>17 of 142 deploys, all in the payment health check.</p>
+<aside data-rp-notes>Everyone has seen the dashboard; the point is that it is one service.</aside>
+</section>
+<section data-rp-slide data-layout="split">
+<div>
+<h2>Failures followed the retry change</h2>
+<p>The health check started timing out after retries doubled its budget on December 4.</p>
+</div>
+<figure>
+<svg viewBox="0 0 320 180" role="img" aria-label="Failures per day, rising after December 4">
+<line x1="20" y1="160" x2="310" y2="160" stroke="currentColor" stroke-opacity="0.2"/>
+<g fill="currentColor" fill-opacity="0.25"><rect x="28" y="150" width="22" height="10"/><rect x="62" y="146" width="22" height="14"/><rect x="96" y="150" width="22" height="10"/></g>
+<g style="fill: var(--accent)"><rect x="130" y="98" width="22" height="62"/><rect x="164" y="76" width="22" height="84"/><rect x="198" y="84" width="22" height="76"/><rect x="232" y="64" width="22" height="96"/><rect x="266" y="90" width="22" height="70"/></g>
+<line x1="124" y1="20" x2="124" y2="160" stroke="currentColor" stroke-dasharray="4 4" stroke-opacity="0.45"/>
+<text x="130" y="30" font-size="11" fill="currentColor" fill-opacity="0.7">Retry change</text>
+</svg>
+<figcaption>Failed deploys per day</figcaption>
+</figure>
+</section>
+<section data-rp-slide data-layout="section">
+<h2>What we changed</h2>
+</section>
+<section data-rp-slide>
+<h2>Three fixes, shipped this week</h2>
+<ul>
+<li>The health check waits on its own budget, not the retry's</li>
+<li>Smoke tests warm the cache before they run</li>
+<li>A failed check rolls back in one step instead of three</li>
+</ul>
+<aside data-rp-notes>PAY-412 and PAY-398 cover the first two; the rollback is in the deploy tool.</aside>
+</section>
+<section data-rp-slide>
+<h2>Where each service stands</h2>
+<table>
+<thead><tr><th>Service</th><th>Deploys</th><th>Failed</th><th>Rate</th></tr></thead>
+<tbody>
+<tr><td>checkout</td><td>38</td><td>11</td><td>29%</td></tr>
+<tr><td>billing</td><td>31</td><td>2</td><td>6%</td></tr>
+<tr><td>search</td><td>44</td><td>3</td><td>7%</td></tr>
+<tr><td>edge</td><td>29</td><td>1</td><td>3%</td></tr>
+</tbody>
+</table>
+</section>
+</main>
+</body></html>`;
+
+const sheet = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Launch checklist</title>
+<style>main { max-width: 920px; margin: 0 auto; padding: 32px 28px 48px; } h1 { margin: 0 0 6px; font-size: 22px; } main > p { margin: 0 0 18px; color: var(--muted); }</style>
+</head><body><main>
+<h1>Launch checklist</h1>
+<p>Everything left before the artifacts release. Edit a cell to update it; the agent reads the same rows.</p>
+<table data-rp-sheet="launch-checklist" data-rp-totals>
+<thead><tr><th>Task</th><th>Owner</th><th>Status</th><th data-type="number">Hours</th></tr></thead>
+<tbody>
+<tr><td>Write the changelog</td><td>Ana</td><td>In review</td><td>3</td></tr>
+<tr><td>Record the walkthrough video</td><td>Sam</td><td>Not started</td><td>5</td></tr>
+<tr><td>Check thumbnails in dark mode</td><td>Lee</td><td>Done</td><td>1.5</td></tr>
+<tr><td>Update the docs for folders</td><td>Ana</td><td>In progress</td><td>2</td></tr>
+<tr><td>Ship the desktop build</td><td>Kim</td><td>Not started</td><td>4</td></tr>
+</tbody>
+</table>
+</main></body></html>`;
+
+const board = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Sprint retro</title>
+<style>main { max-width: 1040px; margin: 0 auto; padding: 32px 28px 48px; } h1 { margin: 0 0 6px; font-size: 22px; } main > p { margin: 0 0 14px; color: var(--muted); }</style>
+</head><body><main>
+<h1>Sprint retro</h1>
+<p>Add a note, drag it where it belongs, and the agent sums it up afterwards.</p>
+<div data-rp-board="sprint-retro" aria-label="Sprint retro board">
+<div data-rp-frame data-label="Went well" style="left:16px;top:16px;width:264px;height:400px"></div>
+<div data-rp-frame data-label="To improve" style="left:296px;top:16px;width:264px;height:400px"></div>
+<div data-rp-frame data-label="Try next" style="left:576px;top:16px;width:264px;height:400px"></div>
+<div data-rp-note data-id="n1" data-color="green" style="left:40px;top:52px">Importer kept every project and title</div>
+<div data-rp-note data-id="n2" data-color="green" style="left:72px;top:176px">Versions saved us twice in review</div>
+<div data-rp-note data-id="n3" data-color="pink" style="left:320px;top:52px">Checkout deploys still flaky</div>
+<div data-rp-note data-id="n4" data-color="yellow" style="left:360px;top:176px">Too many settings pages</div>
+<div data-rp-note data-id="n5" data-color="blue" style="left:600px;top:52px">Pair on the health check fix</div>
+</div>
+</main></body></html>`;
+
+const longDoc = `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>How a deploy reaches production</title></head><body>
+<article data-rp-doc>
+<h1>How a deploy reaches production</h1>
+<p>A merge to main builds once, runs the smoke tests against a canary, and promotes the same build to every region only after the health check passes twice.</p>
+<nav data-rp-toc></nav>
+<h2>Build</h2>
+<p>CI builds one image per merge and tags it with the commit. Nothing later rebuilds it, so what passed the tests is what ships.</p>
+<h3>What the build checks</h3>
+<p>Unit tests, the type checker and the license scan. A failure stops the pipeline before anything is deployed.</p>
+<h2>Canary</h2>
+<p>The image goes to one instance per region with 2% of traffic. The smoke tests run against it with a warm cache.</p>
+<aside data-rp-callout><p>Checkout's health check fails here most often: its timeout is shorter than its retry budget. PAY-412 tracks the fix.</p></aside>
+<h2>Promote or roll back</h2>
+<p>Two passing health checks promote the build region by region. One failure rolls the canary back and pages the service's owner.</p>
+<h3>Rolling back by hand</h3>
+<p>Run the deploy tool's rollback with the previous tag. It takes under a minute and needs no new build.</p>
+</article>
+</body></html>`;
+
 const pages: Array<[string, string, string, string]> = [
   [
     'lab-artifact-deploys',
@@ -147,6 +261,15 @@ const pages: Array<[string, string, string, string]> = [
   ],
   ['lab-artifact-layouts', 'Settings panel layouts', 'Four layouts with their tradeoffs.', options],
   ['lab-artifact-turn', 'How a turn runs', 'The window, the daemon and the model.', diagram],
+  ['lab-artifact-deck', 'Checkout reliability review', 'Six slides for Monday’s review.', deck],
+  ['lab-artifact-sheet', 'Launch checklist', 'What’s left before the release, by owner.', sheet],
+  ['lab-artifact-board', 'Sprint retro', 'Notes from the team, in three columns.', board],
+  [
+    'lab-artifact-doc',
+    'How a deploy reaches production',
+    'Build, canary, then promote or roll back.',
+    longDoc,
+  ],
 ];
 
 const releaseNotes = [
@@ -240,6 +363,35 @@ export function artifactReads(artifacts: Artifact[]): Record<string, unknown> {
         ];
       });
       return { updated, unsupported: [], failed: [] };
+    },
+  };
+}
+
+/** `artifact_data` and `write_artifact_data` for one record at a time, kept while the lab runs. */
+export function artifactDataReads(): Record<string, unknown> {
+  type Record_ = { collection: string; key: string; value: unknown; revision: number; at: string };
+  const records = new Map<string, Record_>();
+  const where = (input: { id?: string; collection?: string; key?: string }) =>
+    `${input.id}\u0000${input.collection}\u0000${input.key}`;
+  return {
+    artifact_data: (input: { id?: string; collection?: string; key?: string }) => ({
+      record: records.get(where(input)) ?? null,
+    }),
+    write_artifact_data: (input: {
+      id?: string;
+      collection?: string;
+      key?: string;
+      value?: unknown;
+    }) => {
+      const record = {
+        collection: input.collection ?? '',
+        key: input.key ?? '',
+        value: input.value,
+        revision: (records.get(where(input))?.revision ?? 0) + 1,
+        at: new Date().toISOString(),
+      };
+      records.set(where(input), record);
+      return { record };
     },
   };
 }
