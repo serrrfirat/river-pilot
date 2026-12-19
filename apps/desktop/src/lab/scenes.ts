@@ -625,6 +625,102 @@ function artifactsScene(): Scene {
   };
 }
 
+/**
+ * The station thread on the user's own Claude Code, its Claude Code tab open to a synthetic
+ * session: the terminal replays a short exchange and echoes what is typed.
+ */
+function claudeTerminalScene(): Scene {
+  const id = stationWork ?? '';
+  const onClaude = (row: Record<string, unknown> | null) =>
+    row && row.body && typeof row.body === 'object'
+      ? { ...row, body: { ...(row.body as Record<string, unknown>), model: 'claude-code/opus' } }
+      : row;
+  const terminalRows: Batch = {
+    ...rows,
+    entries: rows.entries.map((entry) =>
+      entry.tbl === 'threads' && entry.key === id ? { ...entry, row: onClaude(entry.row) } : entry,
+    ),
+  };
+  const claudeSnapshot: StartupSnapshot = {
+    ...snapshot,
+    threads: snapshot.threads.map((thread) =>
+      thread.id === id ? { ...thread, model: 'claude-code/opus' } : thread,
+    ),
+    config: {
+      ...snapshot.config,
+      providers: [
+        ...snapshot.config.providers,
+        {
+          id: 'claude-code',
+          name: 'Claude Code',
+          preset: 'claude-code',
+          api: 'claude-code',
+          baseUrl: 'claude',
+          credential: 'none',
+        },
+      ],
+    },
+  };
+  const encoder = new TextEncoder();
+  const send = (channel: unknown, index: number, message: unknown) => {
+    const raw = typeof channel === 'string' ? channel : String((channel as { id?: number }).id);
+    const callback = Number(raw.replace('__CHANNEL__:', ''));
+    // The mocked IPC's callbacks (`@tauri-apps/api/mocks`), as the host's Channel sends reach them.
+    (
+      window as unknown as {
+        __TAURI_INTERNALS__: { runCallback(id: number, data: unknown): void };
+      }
+    ).__TAURI_INTERNALS__.runCallback(callback, { index, message });
+  };
+  // Like the host: one session for the thread, whose output goes to the channel opened last.
+  let output: unknown;
+  let index = 0;
+  let started = false;
+  let shown = '';
+  const emit = (text: string) => send(output, index++, encoder.encode(text).buffer);
+  const write = (text: string) => {
+    shown += text;
+    emit(text);
+  };
+  const session = [
+    '\x1b[1mClaude Code\x1b[0m \x1b[2m· opus · ~/Code/river-pilot-sandbox\x1b[0m\r\n\r\n',
+    '\x1b[2m> \x1b[0mMake an artifact that charts the station readings\r\n\r\n',
+    '\x1b[32m●\x1b[0m Reading \x1b[1mdata/stations.csv\x1b[0m (3 stations, 2,160 rows)\r\n',
+    '\x1b[32m●\x1b[0m Published \x1b[4mStation readings, last 30 days\x1b[0m\r\n',
+    '  \x1b[34mhttps://claude.ai/artifact/…\x1b[0m\r\n\r\n',
+    '\x1b[2m> \x1b[0m',
+  ];
+  return scene(
+    "The station thread on Claude Code, with its Claude Code tab open: the user's own claude, interactive.",
+    {
+      rows: terminalRows,
+      snapshot: claudeSnapshot,
+      selected: id,
+      commands: {
+        claude_terminal_open: (args: { output: unknown }) => {
+          output = args.output;
+          index = 0;
+          // Opened again, it shows what it showed, as the host replays its scrollback.
+          if (started) {
+            if (shown) emit(shown);
+            return { started: false, resumed: true };
+          }
+          started = true;
+          session.forEach((line, at) => setTimeout(() => write(line), 120 * (at + 1)));
+          return { started: true, resumed: true };
+        },
+        claude_terminal_input: (args: { data: string }) => {
+          write(args.data.replace(/\r/g, '\r\n'));
+          return null;
+        },
+        claude_terminal_resize: null,
+        claude_terminal_detach: null,
+        claude_terminal_close: null,
+      },
+    },
+  );
+}
+
 export const scenes = {
   threads: opened,
   turn: scene(
@@ -637,6 +733,7 @@ export const scenes = {
   ),
   populated: populated(),
   artifacts: artifactsScene(),
+  'claude-terminal': claudeTerminalScene(),
   crowded: crowded(),
   flight: flight(),
   chief: chiefHome(),

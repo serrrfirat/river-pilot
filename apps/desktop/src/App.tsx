@@ -2495,6 +2495,7 @@ export function App() {
         memory: 'Memory',
         analytics: 'Analytics',
         simulator: 'Simulator',
+        'claude-terminal': 'Claude Code',
         plan: 'Plan',
         'new-plan': 'New plan',
         browser: 'Web page',

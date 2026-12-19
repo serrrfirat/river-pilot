@@ -185,6 +185,7 @@ export const WORKSPACE_TAB_KINDS = [
   'needs',
   'analytics',
   'simulator',
+  'claude-terminal',
   'browser',
   'memory',
   'plan',
@@ -210,6 +211,7 @@ type WorkspaceTabBody =
         | 'needs'
         | 'analytics'
         | 'simulator'
+        | 'claude-terminal'
         | 'memory';
     }
   | {
