@@ -83,3 +83,65 @@ the preview has the keyboard; anything else is ignored:
 - **`river-pilot.open`** (optional): `{ type: "river-pilot.open", url: string }` opens an
   allowlisted URL (`https:`, `http:`, `mailto:`, `thread:`, or workspace path)
   on click.
+
+## The MCP Apps dialect
+
+River Pilot also speaks MCP Apps' JSON-RPC 2.0 over `postMessage`, so a page
+written for MCP Apps hosts works here unchanged. Use it for new pages that
+should also run elsewhere; the same gates apply (Always or Never, one message
+per click, the rate limit), and every request gets a JSON-RPC answer:
+
+```html
+<script>
+  let next = 1;
+  const pending = new Map();
+  const call = (method, params) =>
+    new Promise((resolve, reject) => {
+      const id = next++;
+      pending.set(id, { resolve, reject });
+      parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+    });
+  window.addEventListener('message', (event) => {
+    const { id, result, error } = event.data ?? {};
+    if (event.source !== window.parent || !pending.has(id)) return;
+    const { resolve, reject } = pending.get(id);
+    pending.delete(id);
+    error ? reject(new Error(error.message)) : resolve(result);
+  });
+  const host = call('ui/initialize', {
+    appInfo: { name: 'Caching choice', version: '1' },
+    appCapabilities: {},
+    protocolVersion: '2026-01-26',
+  });
+  // In a click handler:
+  // call('ui/message', { role: 'user', content: [{ type: 'text', text: 'Use the cache' }] })
+</script>
+```
+
+- `ui/initialize` answers `hostCapabilities` (`message` and `openLinks` only
+  when page replies are on) and `hostContext` (`theme`, `styles.variables`
+  with River Pilot's colours and fonts under the MCP Apps names, `locale`,
+  `timeZone`). Send `ui/notifications/initialized` after it.
+- `ui/message` (text blocks only) goes to the thread as a page reply;
+  `ui/open-link` opens a link as `river-pilot.open` does. Both answer `{}`
+  once done, or error `-32000` with the reason (declined, no click, rate
+  limit).
+- An artifact's page (a brief) also has two tools, through `tools/call`:
+  `read_data` and `write_data`, its shared data. Keep anything that grows or
+  that people add to (votes, rows, cards) there instead of in `localStorage`:
+  it holds far more, and you can read and edit it with your own `read_data`
+  and `write_data` tools. For example
+  `call('tools/call', { name: 'write_data', arguments: { collection: 'votes', key: voter, value: { choice } } })`
+  and `call('tools/call', { name: 'read_data', arguments: { collection: 'votes' } })`,
+  whose `structuredContent.records` lists `{ collection, key, value, revision }`.
+- An artifact's page also keeps the files the user picks in it: read an
+  `<input type="file">` with `FileReader`, then
+  `call('tools/call', { name: 'write_file', arguments: { name, mimeType, data: base64 } })`;
+  `list_files` and `read_file` (`structuredContent.data` is base64) bring
+  them back on the next visit. You read text files with `read_artifact_file`.
+- Offer a file the page made with
+  `call('ui/download-file', { contents: [{ type: 'resource', resource: { uri: 'votes.csv', mimeType: 'text/csv', text } }] })`
+  (or base64 `blob` for bytes) in a click handler: River Pilot asks the user
+  where to save it. `{ isError: true }` means they cancelled.
+- `ping` and `notifications/message` (logging) work; methods River Pilot does
+  not offer answer `-32601`.

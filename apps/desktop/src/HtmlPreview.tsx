@@ -46,6 +46,30 @@ import {
   type PageGrant,
   type ParsedPageMessage,
 } from './pageBridge';
+import { saveFile } from './saveFile';
+import {
+  deniedMessage,
+  downloadsFromRpc,
+  hostStyles,
+  initializeResult,
+  isJsonRpc,
+  isRpcNonce,
+  linkFromRpc,
+  malformedRequestId,
+  messageFromRpc,
+  parsePageRpc,
+  RPC_DENIED,
+  RPC_INVALID_PARAMS,
+  RPC_INVALID_REQUEST,
+  RPC_METHOD_NOT_FOUND,
+  rpcError,
+  rpcNonce,
+  rpcResult,
+  type PageRpc,
+  type RpcId,
+} from './pageRpc';
+import { currentDocumentTheme } from './briefHtml';
+import { ARTIFACT_TOOLS, callPageTool, MAX_PAGE_CALLS, toolCall, toolError } from './pageTools';
 import {
   buildDecisionSyncEntries,
   describeDecisionResolution,
@@ -494,6 +518,8 @@ function getOrRecordNonceRequestId(
   stableKey?: string,
 ): string | null {
   if (!docKey || !nonce || deletedAckThreads.has(ackKeyThreadId(docKey))) return null;
+  // A JSON-RPC request's nonce names one request of one page load: nothing to recover later.
+  if (isRpcNonce(nonce)) return null;
   loadCompletedNonceAcks();
   const list = persistedPendingRequests.get(docKey) ?? [];
   const existing = list.find(
@@ -757,7 +783,7 @@ function recordNonceAck(
   chatDelivered = false,
   stableKey?: string,
 ): void {
-  if (!key || !nonce || deletedAckThreads.has(ackKeyThreadId(key))) return;
+  if (!key || !nonce || deletedAckThreads.has(ackKeyThreadId(key)) || isRpcNonce(nonce)) return;
   loadCompletedNonceAcks();
   const list = completedNonceAcks.get(key) ?? [];
   const prior = list.find((entry) => entry.nonce === nonce);
@@ -1057,6 +1083,8 @@ export function HtmlPreview({
   const stateThreadId = target?.threadId ?? thread;
   const syntheticBrief = syntheticIdentity && !dir && isBriefPagePath(canonicalStatePath);
   const briefId = syntheticBrief ? briefIdFromPagePath(canonicalStatePath) : undefined;
+  /** The artifact whose tools its page calls, on its own thread's host. */
+  const pageToolsFor = briefId && thread ? { thread, artifact: briefId } : undefined;
   const [programmaticBindings, setProgrammaticBindings] = useState<{
     session: string;
     ids: string[];
@@ -1503,11 +1531,25 @@ export function HtmlPreview({
     };
   }, [shownSession]);
 
-  const handleLink = useEffectEvent((href: string, external = false) => {
+  const handleLink = useEffectEvent((href: string, external = false): boolean => {
     const linkOpeners = external ? { ...openers, externalBrowser: true } : openers;
-    if (!opensLink(href, linkOpeners)) return;
+    if (!opensLink(href, linkOpeners)) return false;
     void openLink(href, linkOpeners).catch((error: unknown) => report(error, thread));
+    return true;
   });
+
+  /** JSON-RPC requests riding the reply gates, by their nonce, until they are answered. */
+  const rpcRequests = useRef(new Map<string, { session: string; id: RpcId }>());
+  /** Tool calls each page session has on their way. */
+  const pageCalls = useRef(new Map<string, number>());
+  /** Whether a page's save dialog is open, and how often each page session's was cancelled. */
+  const savingFile = useRef(false);
+  const cancelledSaves = useRef(new Map<string, number>());
+  /** Answers request `id` of the page in `session`, if that page still shows. */
+  const answerRpc = (session: string, message: object) => {
+    if (activeSession.current !== session) return;
+    frame.current?.contentWindow?.postMessage(message, '*');
+  };
 
   const acknowledge = (
     session: string,
@@ -1521,6 +1563,19 @@ export function HtmlPreview({
     chatDelivered = false,
     stableKey?: string,
   ) => {
+    // A JSON-RPC request hears its answer once, in its own dialect.
+    if (isRpcNonce(nonce)) {
+      const request = rpcRequests.current.get(nonce);
+      rpcRequests.current.delete(nonce);
+      if (!request || request.session !== session) return;
+      answerRpc(
+        session,
+        status === 'sent'
+          ? rpcResult(request.id, {})
+          : rpcError(request.id, RPC_DENIED, deniedMessage(status)),
+      );
+      return;
+    }
     if (recordKey && nonce)
       recordNonceAck(
         recordKey,
@@ -1920,7 +1975,9 @@ export function HtmlPreview({
     if (!pageReplies || !shown || shown.session !== session || !targetFrame) return;
     if (document.activeElement !== targetFrame) return;
     if (message.type === 'river-pilot.open') {
-      handleLink(message.url);
+      if (message.nonce) acceptedNonces.current.add(message.nonce);
+      const opened = handleLink(message.url);
+      if (message.nonce) acknowledge(session, opened ? 'sent' : 'failed', message.nonce);
       return;
     }
     const nonce = message.nonce;
@@ -2485,11 +2542,186 @@ export function HtmlPreview({
     replayAndSync();
   });
 
+  /**
+   * Pairs a page's reply or link with the trusted gesture in the frame that
+   * authorizes it, or tells the page, when it waits for an answer, that it
+   * went nowhere.
+   */
+  const deliver = useEffectEvent(
+    (message: ParsedPageMessage, targetFrame: HTMLIFrameElement, session: string) => {
+      // A page without the keyboard speaks for no gesture, now or to come.
+      if (document.activeElement !== targetFrame) {
+        if (message.nonce) acknowledge(session, 'failed', message.nonce);
+        return;
+      }
+      const taken = gate.message(message, Date.now());
+      if (taken) {
+        accept(taken, session);
+        return;
+      }
+      if (message.nonce) {
+        const pendingNonce = message.nonce;
+        acceptedNonces.current.delete(pendingNonce);
+        const timer = setTimeout(() => {
+          unacceptedTimers.current.delete(timer);
+          if (acceptedNonces.current.has(pendingNonce)) return;
+          acknowledge(session, 'failed', pendingNonce);
+        }, GESTURE_REPORT_WAIT_MS + 50);
+        unacceptedTimers.current.add(timer);
+      }
+    },
+  );
+
+  /**
+   * A JSON-RPC message from the page, in the MCP Apps dialect (`pageRpc.ts`).
+   * Messages to the thread and links go through `deliver`, as the page's
+   * own `river-pilot.reply` and `river-pilot.open` do.
+   */
+  const handleRpc = useEffectEvent(
+    (raw: unknown, targetFrame: HTMLIFrameElement, session: string) => {
+      const rpc: PageRpc | null = parsePageRpc(raw);
+      if (!rpc) {
+        const id = malformedRequestId(raw);
+        if (id !== undefined)
+          answerRpc(session, rpcError(id, RPC_INVALID_REQUEST, 'Invalid request'));
+        return;
+      }
+      if (rpc.kind === 'notification') {
+        if (rpc.method === 'notifications/message') console.debug('page log', name, rpc.params);
+        return;
+      }
+      const { id, method, params } = rpc;
+      switch (method) {
+        case 'ui/initialize': {
+          const box = targetFrame.getBoundingClientRect();
+          answerRpc(
+            session,
+            rpcResult(
+              id,
+              initializeResult({
+                theme: currentDocumentTheme(),
+                replies: pageReplies,
+                tools: !!pageToolsFor,
+                width: Math.round(box.width),
+                height: Math.round(box.height),
+                styles: hostStyles(),
+              }),
+            ),
+          );
+          return;
+        }
+        case 'ping':
+          answerRpc(session, rpcResult(id, {}));
+          return;
+        case 'tools/list':
+          answerRpc(session, rpcResult(id, { tools: pageToolsFor ? ARTIFACT_TOOLS : [] }));
+          return;
+        case 'tools/call': {
+          const call = toolCall(params);
+          if (typeof call === 'string' || !pageToolsFor) {
+            const why = typeof call === 'string' ? call : 'This page has no tools to call';
+            answerRpc(session, rpcError(id, RPC_INVALID_PARAMS, why));
+            return;
+          }
+          const running = pageCalls.current.get(session) ?? 0;
+          if (running >= MAX_PAGE_CALLS) {
+            answerRpc(session, rpcResult(id, toolError('Too many calls at once; wait for some')));
+            return;
+          }
+          pageCalls.current.set(session, running + 1);
+          void callPageTool(pageToolsFor.thread, pageToolsFor.artifact, call.name, call.arguments)
+            .then((result) => answerRpc(session, rpcResult(id, result)))
+            .finally(() => {
+              const left = (pageCalls.current.get(session) ?? 1) - 1;
+              if (left > 0) pageCalls.current.set(session, left);
+              else pageCalls.current.delete(session);
+            });
+          return;
+        }
+        case 'ui/request-display-mode':
+          answerRpc(session, rpcResult(id, { mode: 'inline' }));
+          return;
+        case 'ui/download-file': {
+          const files = downloadsFromRpc(params);
+          if (typeof files === 'string') {
+            answerRpc(session, rpcError(id, RPC_INVALID_PARAMS, files));
+            return;
+          }
+          // The save dialog asks the user each time; these keep a page from opening it unasked.
+          const refusal =
+            document.activeElement !== targetFrame
+              ? 'A page saves files only while you use it'
+              : savingFile.current
+                ? 'A save dialog is already open'
+                : (cancelledSaves.current.get(session) ?? 0) >= 2
+                  ? 'The user cancelled this page’s saves'
+                  : undefined;
+          if (refusal) {
+            answerRpc(session, rpcError(id, RPC_DENIED, refusal));
+            return;
+          }
+          savingFile.current = true;
+          void (async () => {
+            for (const file of files) {
+              if (!(await saveFile(file.name, file.bytes))) {
+                cancelledSaves.current.set(session, (cancelledSaves.current.get(session) ?? 0) + 1);
+                return rpcResult(id, { isError: true });
+              }
+            }
+            return rpcResult(id, {});
+          })()
+            .catch((error: unknown) => {
+              console.debug('saving a page’s file', error);
+              return rpcError(
+                id,
+                RPC_DENIED,
+                error instanceof Error ? error.message : String(error),
+              );
+            })
+            .then((answer) => answerRpc(session, answer))
+            .finally(() => {
+              savingFile.current = false;
+            });
+          return;
+        }
+        case 'ui/message':
+        case 'ui/open-link': {
+          if (!pageReplies) {
+            answerRpc(
+              session,
+              rpcError(id, RPC_DENIED, 'Page replies are off in River Pilot’s Settings'),
+            );
+            return;
+          }
+          const nonce = rpcNonce();
+          const message =
+            method === 'ui/message' ? messageFromRpc(params, nonce) : linkFromRpc(params, nonce);
+          if (typeof message === 'string') {
+            answerRpc(session, rpcError(id, RPC_INVALID_PARAMS, message));
+            return;
+          }
+          rpcRequests.current.set(nonce, { session, id });
+          deliver(message, targetFrame, session);
+          return;
+        }
+        default:
+          answerRpc(
+            session,
+            rpcError(id, RPC_METHOD_NOT_FOUND, `River Pilot does not offer ${method}`),
+          );
+      }
+    },
+  );
+
   const handlePageMessage = useEffectEvent((event: MessageEvent) => {
     const targetFrame = frame.current;
     if (!targetFrame || !shown || event.source !== targetFrame.contentWindow) return;
     // Preview iframes run in an opaque `"null"` origin (`sandbox="allow-scripts"`).
     if (event.origin !== 'null') return;
+    if (isJsonRpc(event.data)) {
+      handleRpc(event.data, targetFrame, shown.session);
+      return;
+    }
     const raw = event.data as { type?: unknown } | null;
     if (raw?.type === 'river-pilot.decisions.register') {
       if (!syntheticBrief) return;
@@ -2565,30 +2797,7 @@ export function HtmlPreview({
     }
     if (!pageReplies) return;
     const message = parsePageMessage(event.data);
-    if (!message) return;
-    // A page without the keyboard speaks for no gesture, now or to come.
-    if (document.activeElement !== targetFrame) {
-      if (message.type !== 'river-pilot.open' && message.nonce) {
-        acknowledge(shown.session, 'failed', message.nonce);
-      }
-      return;
-    }
-    const taken = gate.message(message, Date.now());
-    if (taken) {
-      accept(taken, shown.session);
-      return;
-    }
-    if (message.type !== 'river-pilot.open' && message.nonce) {
-      const pendingNonce = message.nonce;
-      const pendingSession = shown.session;
-      acceptedNonces.current.delete(pendingNonce);
-      const timer = setTimeout(() => {
-        unacceptedTimers.current.delete(timer);
-        if (acceptedNonces.current.has(pendingNonce)) return;
-        acknowledge(pendingSession, 'failed', pendingNonce);
-      }, GESTURE_REPORT_WAIT_MS + 50);
-      unacceptedTimers.current.add(timer);
-    }
+    if (message) deliver(message, targetFrame, shown.session);
   });
 
   useLayoutEffect(() => {

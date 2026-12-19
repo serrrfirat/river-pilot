@@ -129,6 +129,11 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("resolve_artifact_comment", Replay::Unsafe),
     ("delete_artifact_comment", Replay::Unsafe),
     ("sent_artifact_comments", Replay::Unsafe),
+    ("artifact_data", Replay::Safe),
+    ("write_artifact_data", Replay::Unsafe),
+    ("artifact_files", Replay::Safe),
+    ("write_artifact_file", Replay::Unsafe),
+    ("read_artifact_file", Replay::Safe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -258,6 +263,9 @@ const AGENT_OPERATIONS: &[&str] = &[
     "artifact_comments",
     "comment_artifact",
     "resolve_artifact_comment",
+    "artifact_data",
+    "write_artifact_data",
+    "read_artifact_file",
     "delegate",
     "warp",
     "watch",
@@ -2714,6 +2722,22 @@ async fn execute_inner(
                 .as_i64()
                 .context("revision must be a whole number")?,
         )?,
+        "artifact_data" => state
+            .store
+            .lock()
+            .artifact_data(id, &input, data_writer(agent))?,
+        "write_artifact_data" => {
+            state
+                .store
+                .lock()
+                .write_artifact_data(id, &input, data_writer(agent))?
+        }
+        "artifact_files" | "write_artifact_file" if agent => {
+            bail!("Agents read an artifact's files with read_artifact_file")
+        }
+        "artifact_files" => state.store.lock().artifact_files(id, &input)?,
+        "write_artifact_file" => state.store.lock().write_artifact_file(id, &input)?,
+        "read_artifact_file" => state.store.lock().read_artifact_file(&input)?,
         "artifact_comments" => json!(state.store.lock().artifact_comments(
             id,
             required(&input, "id")?,
@@ -3946,6 +3970,12 @@ async fn execute_inner(
         "artifact_versions",
         "artifact_version",
         "artifact_comments",
+        // A page writes its records as the user uses it: nothing else changes.
+        "artifact_data",
+        "write_artifact_data",
+        "artifact_files",
+        "write_artifact_file",
+        "read_artifact_file",
         "export",
         "activity",
         "analytics",
@@ -3976,7 +4006,6 @@ async fn execute_inner(
     Ok(result)
 }
 
-/// Tells windows and peers that `operation` may have changed thread `id`.
 /// Who writes a comment through a workflow call: the agent, or the user.
 fn comment_author(agent: bool) -> crate::artifact_comments::Author {
     if agent {
@@ -3986,6 +4015,17 @@ fn comment_author(agent: bool) -> crate::artifact_comments::Author {
     }
 }
 
+/// Who writes an artifact's records through a workflow call: the agent, or
+/// the artifact's page.
+fn data_writer(agent: bool) -> crate::artifact_data::Writer {
+    if agent {
+        crate::artifact_data::Writer::Agent
+    } else {
+        crate::artifact_data::Writer::Page
+    }
+}
+
+/// Tells windows and peers that `operation` may have changed thread `id`.
 fn announce_change(core: &Core, id: &str, operation: &str) -> Result<()> {
     core.emit("river-pilot-changed", id)?;
     crate::needs_human::emit(core)?;

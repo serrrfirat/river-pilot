@@ -38,6 +38,12 @@ mod approval_grant_tests;
 pub mod artifact_comments;
 #[cfg(test)]
 mod artifact_comments_tests;
+pub mod artifact_data;
+#[cfg(test)]
+mod artifact_data_tests;
+pub mod artifact_files;
+#[cfg(test)]
+mod artifact_files_tests;
 pub mod artifact_shares;
 #[cfg(test)]
 mod artifact_shares_tests;
