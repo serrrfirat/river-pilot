@@ -1085,24 +1085,39 @@ export type PageGrantStore = ReturnType<typeof createPageGrantStore>;
 
 const defaultGrants = createPageGrantStore();
 
-/** `localStorage` key storing what the user answered artifacts asking the model. */
-export const PAGE_MODEL_GRANTS_KEY = 'river-pilot-page-model-grants';
+/**
+ * What an artifact's page may ask for beyond chat, each allowed or blocked by
+ * the user on its own: `model`, asking its thread's model; `connectors`,
+ * reading through the user's connectors.
+ */
+export type PagePermission = 'model' | 'connectors';
+
+/** The `localStorage` key keeping the user's answers for each permission. */
+export const PAGE_PERMISSION_KEYS: Readonly<Record<PagePermission, string>> = {
+  model: 'river-pilot-page-model-grants',
+  connectors: 'river-pilot-page-connector-grants',
+};
 
 /**
- * What the user answered an artifact asking its thread's model (Always or
- * Never), for one thread and one artifact, kept apart from page replies: a
- * page may talk to chat and not spend the user's model, or the other way.
+ * What the user answered an artifact asking for each permission (Always or
+ * Never), for one thread and one artifact, kept apart from page replies and
+ * from each other: a page may talk to chat and not spend the user's model.
  */
-const modelGrants = createPageGrantStore({ key: PAGE_MODEL_GRANTS_KEY });
+const permissionGrants: Readonly<Record<PagePermission, PageGrantStore>> = {
+  model: createPageGrantStore({ key: PAGE_PERMISSION_KEYS.model }),
+  connectors: createPageGrantStore({ key: PAGE_PERMISSION_KEYS.connectors }),
+};
+const permissionStores = Object.entries(permissionGrants) as [PagePermission, PageGrantStore][];
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('storage', (event) => {
     if (event.key === PAGE_GRANTS_KEY || event.key === null) defaultGrants.reload();
-    if (event.key === PAGE_MODEL_GRANTS_KEY || event.key === null) modelGrants.reload();
+    for (const [kind, store] of permissionStores)
+      if (event.key === PAGE_PERMISSION_KEYS[kind] || event.key === null) store.reload();
   });
   const flushOnLeave = () => {
     defaultGrants.flush();
-    modelGrants.flush();
+    for (const [, store] of permissionStores) store.flush();
   };
   window.addEventListener('pagehide', flushOnLeave);
   window.addEventListener('beforeunload', flushOnLeave);
@@ -1138,8 +1153,9 @@ export function revokePage(grant: PageGrant): boolean {
 
 /** Prunes every persisted answer for a permanently deleted thread. */
 export function revokeThreadPageGrants(threadId: string): boolean {
-  const replies = defaultGrants.revokeThread(threadId);
-  return modelGrants.revokeThread(threadId) && replies;
+  let saved = defaultGrants.revokeThread(threadId);
+  for (const [, store] of permissionStores) saved = store.revokeThread(threadId) && saved;
+  return saved;
 }
 
 /**
@@ -1176,34 +1192,39 @@ export function pageGrantsVersion(): number {
   return defaultGrants.version();
 }
 
-/** The user's answer to `grant`'s artifact asking its thread's model; none yet if unasked. */
-export function pageModelDecision(grant: PageGrant): PageDecision | undefined {
-  return modelGrants.decision(grant);
+/** The user's answer to `grant`'s artifact asking for permission `kind`; none yet if unasked. */
+export function pagePermission(kind: PagePermission, grant: PageGrant): PageDecision | undefined {
+  return permissionGrants[kind].decision(grant);
 }
 
-/** Records and persists the user's answer to `grant`'s artifact asking the model. */
-export function decidePageModel(grant: PageGrant, decision: PageDecision): boolean {
-  return modelGrants.decide(grant, decision);
+/** Records and persists the user's answer to `grant`'s artifact asking for `kind`. */
+export function decidePagePermission(
+  kind: PagePermission,
+  grant: PageGrant,
+  decision: PageDecision,
+): boolean {
+  return permissionGrants[kind].decide(grant, decision);
 }
 
-/** Whether `grant`'s model answer is durably persisted in storage (vs session-only). */
-export function pageModelDecisionPersisted(grant: PageGrant): boolean {
-  return modelGrants.isPersisted(grant);
+/** Whether `grant`'s answer for `kind` is durably persisted in storage (vs session-only). */
+export function pagePermissionPersisted(kind: PagePermission, grant: PageGrant): boolean {
+  return permissionGrants[kind].isPersisted(grant);
 }
 
-/** Clears every answer about the model in memory and `localStorage` (for tests). */
-export function clearPageModelGrants(): boolean {
-  return modelGrants.clear();
+/** Clears every answer about page permissions in memory and `localStorage` (for tests). */
+export function clearPagePermissions(): boolean {
+  return permissionStores.reduce((saved, [, store]) => store.clear() && saved, true);
 }
 
-/** Follows changes to the answers about the model, for `useSyncExternalStore`. */
-export function subscribePageModelGrants(listener: () => void): () => void {
-  return modelGrants.subscribe(listener);
+/** Follows changes to the answers about page permissions, for `useSyncExternalStore`. */
+export function subscribePagePermissions(listener: () => void): () => void {
+  const unsubscribe = permissionStores.map(([, store]) => store.subscribe(listener));
+  return () => unsubscribe.forEach((stop) => stop());
 }
 
-/** Changes with every change to the answers about the model. */
-export function pageModelGrantsVersion(): number {
-  return modelGrants.version();
+/** Changes with every change to the answers about page permissions. */
+export function pagePermissionsVersion(): number {
+  return permissionStores.reduce((sum, [, store]) => sum + store.version(), 0);
 }
 
 /** The path a preview names its document by, and keys its grants by: `path`, under `dir` unless absolute. */

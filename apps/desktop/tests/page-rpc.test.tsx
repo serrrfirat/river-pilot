@@ -10,10 +10,10 @@ import { workflow } from '../src/api';
 import { briefPagePath } from '../src/pageBridge';
 import {
   clearPageGrants,
-  clearPageModelGrants,
+  clearPagePermissions,
   decidePage,
   GESTURE_REPORT_WAIT_MS,
-  pageModelDecision,
+  pagePermission,
 } from '../src/pageBridge';
 import { questionFromRpc, samplingResult } from '../src/pageModel';
 import { deliverPagePreview } from '../src/pagePreview';
@@ -78,7 +78,7 @@ beforeEach(() => {
   vi.mocked(workflow).mockReset();
   localStorage.clear();
   clearPageGrants();
-  clearPageModelGrants();
+  clearPagePermissions();
   vi.mocked(openUrl).mockClear();
   container = document.createElement('div');
   toolbar = document.createElement('div');
@@ -349,7 +349,15 @@ it('lets an artifact’s page read and write its shared data as tools, and only 
   await request(frame, 2, 'tools/list');
   expect(
     (answer(heard, 2)?.result as { tools: { name: string }[] }).tools.map(({ name }) => name),
-  ).toEqual(['read_data', 'write_data', 'list_files', 'read_file', 'write_file']);
+  ).toEqual([
+    'read_data',
+    'write_data',
+    'list_files',
+    'read_file',
+    'write_file',
+    'connectors',
+    'connector_read',
+  ]);
 
   // No gesture needed: the page keeps its data as it keeps its localStorage.
   await request(frame, 3, 'tools/call', {
@@ -416,7 +424,7 @@ it('lets an artifact’s page ask its thread’s model once the user allows it',
   expect(workflow).not.toHaveBeenCalled();
   const stripe = container.querySelector('[aria-label="Model access"]')!;
   expect(stripe.textContent).toContain('Allow this artifact to ask this thread’s model?');
-  expect(toolbar.querySelector('.html-preview-model-toggle')).toBeNull();
+  expect(toolbar.querySelector('[data-permission="model"]')).toBeNull();
 
   const always = [...stripe.querySelectorAll('button')].find((b) => b.textContent === 'Always')!;
   await act(async () => always.click());
@@ -447,11 +455,11 @@ it('lets an artifact’s page ask its thread’s model once the user allows it',
   expect(answer(heard, 3)?.result).toMatchObject({ content: { text: 'Paris (3)' } });
 
   // The toolbar's model icon blocks it again, and the page hears why.
-  const toggle = toolbar.querySelector<HTMLButtonElement>('.html-preview-model-toggle')!;
+  const toggle = toolbar.querySelector<HTMLButtonElement>('[data-permission="model"]')!;
   expect(toggle.getAttribute('aria-pressed')).toBe('true');
   await act(async () => toggle.click());
   expect(
-    pageModelDecision({ threadId: 'thread-1', host: null, path: briefPagePath('quiz-1') }),
+    pagePermission('model', { threadId: 'thread-1', host: null, path: briefPagePath('quiz-1') }),
   ).toBe('never');
   await request(frame, 4, 'sampling/createMessage', { messages: [text('Hi')], maxTokens: 5 });
   expect(answer(heard, 4)?.error).toMatchObject({ code: -32000 });
@@ -471,7 +479,7 @@ it('refuses held questions when the user says Never, and a model failure reaches
   for (const id of [1, 2, 3, 4]) expect(answer(heard, id)?.error).toMatchObject({ code: -32000 });
   expect(workflow).not.toHaveBeenCalled();
 
-  const toggle = toolbar.querySelector<HTMLButtonElement>('.html-preview-model-toggle')!;
+  const toggle = toolbar.querySelector<HTMLButtonElement>('[data-permission="model"]')!;
   expect(toggle.getAttribute('aria-pressed')).toBe('false');
   await act(async () => toggle.click());
   await request(frame, 6, 'sampling/createMessage', { messages: [text('Q6')] });
@@ -479,6 +487,63 @@ it('refuses held questions when the user says Never, and a model failure reaches
   expect(answer(heard, 6)?.error).toEqual({
     code: -32603,
     message: 'This page asked the model 10 times',
+  });
+});
+
+it('lets an artifact’s page read the user’s connectors once allowed, apart from the model', async () => {
+  vi.mocked(workflow).mockImplementation(async (_thread, operation, input) => {
+    if (operation === 'artifact_tool') {
+      const asked = input as { tool: string };
+      return asked.tool === 'connectors'
+        ? { connectors: [{ connector: 'linear', name: 'Linear', tools: ['list_issues'] }] }
+        : '[{"id":"ENG-1","title":"Checkout times out"}]';
+    }
+    if (operation === 'artifact_data') return { records: [] };
+    throw new Error(`unexpected ${operation}`);
+  });
+  const { frame, heard } = await mount({ brief: 'board-1' });
+  // The artifact's own data needs no answer from the user.
+  await request(frame, 1, 'tools/call', { name: 'read_data', arguments: {} });
+  await settle();
+  expect(answer(heard, 1)?.result).toMatchObject({ structuredContent: { records: [] } });
+
+  await request(frame, 2, 'tools/call', {
+    name: 'connector_read',
+    arguments: { connector: 'linear', tool: 'list_issues', arguments: { team: 'ENG' } },
+  });
+  expect(answer(heard, 2)).toBeUndefined();
+  const stripe = container.querySelector('[aria-label="Connector access"]')!;
+  expect(stripe.textContent).toContain('Allow this artifact to read from your connectors?');
+  // Asking for the model is its own question.
+  expect(container.querySelector('[aria-label="Model access"]')).toBeNull();
+  const always = [...stripe.querySelectorAll('button')].find((b) => b.textContent === 'Always')!;
+  await act(async () => always.click());
+  await settle();
+  expect(workflow).toHaveBeenCalledWith('thread-1', 'artifact_tool', {
+    id: 'board-1',
+    tool: 'connector_read',
+    arguments: { connector: 'linear', tool: 'list_issues', arguments: { team: 'ENG' } },
+  });
+  expect(answer(heard, 2)?.result).toEqual({
+    content: [{ type: 'text', text: '[{"id":"ENG-1","title":"Checkout times out"}]' }],
+  });
+  await request(frame, 3, 'tools/call', { name: 'connectors', arguments: {} });
+  await settle();
+  expect(answer(heard, 3)?.result).toMatchObject({
+    structuredContent: { connectors: [{ connector: 'linear' }] },
+  });
+  const toggle = toolbar.querySelector<HTMLButtonElement>('[data-permission="connectors"]')!;
+  expect(toggle.getAttribute('aria-label')).toBe('Connector reads allowed');
+  expect(toolbar.querySelector('[data-permission="model"]')).toBeNull();
+  expect(
+    pagePermission('model', { threadId: 'thread-1', host: null, path: briefPagePath('board-1') }),
+  ).toBeUndefined();
+
+  await act(async () => toggle.click());
+  await request(frame, 4, 'tools/call', { name: 'connectors', arguments: {} });
+  expect(answer(heard, 4)?.error).toEqual({
+    code: -32000,
+    message: 'The user blocked this artifact from reading connectors',
   });
 });
 

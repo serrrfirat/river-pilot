@@ -54,16 +54,17 @@ struct Turn {
     text: String,
 }
 
-/// The questions each artifact asked in the last minute, by artifact.
+/// What each artifact's page asked for in the last minute, by artifact: a
+/// page's questions to the model, or its reads (`artifact_tools.rs`).
 #[derive(Default)]
 pub(crate) struct Rate {
     asked: HashMap<String, VecDeque<Instant>>,
 }
 
 impl Rate {
-    /// Counts a question from artifact `id` at `now`, or refuses it when the
-    /// artifact asked `PER_MINUTE` already in the minute before.
-    pub(crate) fn admit(&mut self, id: &str, now: Instant) -> Result<()> {
+    /// Counts a request from artifact `id` at `now`, or refuses it (`false`)
+    /// when the artifact made `limit` already in the minute before.
+    pub(crate) fn admit(&mut self, id: &str, now: Instant, limit: usize) -> bool {
         let minute = Duration::from_secs(60);
         self.asked.retain(|_, times| {
             while times
@@ -75,12 +76,11 @@ impl Rate {
             !times.is_empty()
         });
         let times = self.asked.entry(id.to_owned()).or_default();
-        ensure!(
-            times.len() < PER_MINUTE,
-            "This page asked the model {PER_MINUTE} times in the last minute; wait a moment and ask again"
-        );
+        if times.len() >= limit {
+            return false;
+        }
         times.push_back(now);
-        Ok(())
+        true
     }
 }
 
@@ -160,7 +160,10 @@ pub(crate) async fn ask_artifact_model(core: &Core, owner: &str, input: &Value) 
             );
         }
     }
-    RATE.lock().admit(&ask.id, Instant::now())?;
+    ensure!(
+        RATE.lock().admit(&ask.id, Instant::now(), PER_MINUTE),
+        "This page asked the model {PER_MINUTE} times in the last minute; wait a moment and ask again"
+    );
     let request = river_pilot_harness::responses::Request {
         model: model.clone(),
         instructions: instructions(ask.system.as_deref()),

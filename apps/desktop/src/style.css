@@ -9235,9 +9235,10 @@ body,
 .html-preview-replies-toggle:not([aria-pressed='true']):hover {
   color: var(--text);
 }
-/* The model icon while a page's question is with the model: a slow breath,
-   so a page never spends the user's model unseen. */
-.html-preview-model-toggle[aria-busy='true'] svg {
+/* A permission's icon while the page's request is out (a question with the
+   model, a read from a connector): a slow breath, so a page never spends the
+   user's model or reaches their work tools unseen. */
+.html-preview-permission-toggle[aria-busy='true'] svg {
   animation: html-preview-asking 900ms cubic-bezier(0.16, 1, 0.3, 1) infinite alternate;
 }
 @keyframes html-preview-asking {
@@ -9246,7 +9247,7 @@ body,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .html-preview-model-toggle[aria-busy='true'] svg {
+  .html-preview-permission-toggle[aria-busy='true'] svg {
     animation: none;
   }
 }

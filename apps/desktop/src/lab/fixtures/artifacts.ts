@@ -33,6 +33,7 @@ const dashboard = `<!DOCTYPE html>
 .ask { margin-top: 20px; }
 .ask button { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
 .ask p { color: var(--muted); margin: 10px 0 0; max-width: 65ch; }
+.ask ul { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
 </style></head><body><main>
 <h1>Deploy failures by service</h1>
 <p class="lede">Last 7 days across 142 deploys. Checkout is the outlier.</p>
@@ -48,7 +49,7 @@ const dashboard = `<!DOCTYPE html>
 <div class="row"><span>billing</span><div class="track"><div class="fill" style="width:22%"></div></div><output>2</output></div>
 <div class="row"><span>edge</span><div class="track"><div class="fill" style="width:11%"></div></div><output>1</output></div>
 </div>
-<section class="ask"><button type="button" id="why">Ask what to look at first</button><p id="said" aria-live="polite"></p></section>
+<section class="ask"><button type="button" id="why">Ask what to look at first</button> <button type="button" id="issues">Show open checkout issues</button><p id="said" aria-live="polite"></p><ul id="found"></ul></section>
 <script>
 // Asks the thread's model through the MCP Apps bridge (sampling/createMessage).
 let next = 1;
@@ -73,6 +74,27 @@ document.getElementById('why').addEventListener('click', async () => {
     maxTokens: 200,
   });
   said.textContent = answer.result ? answer.result.content.text : answer.error.message;
+});
+// Reads the team's issues through the user's Linear connector (read-only).
+document.getElementById('issues').addEventListener('click', async () => {
+  const said = document.getElementById('said');
+  const found = document.getElementById('found');
+  said.textContent = 'Reading Linear…';
+  const answer = await call('tools/call', {
+    name: 'connector_read',
+    arguments: { connector: 'linear', tool: 'list_issues', arguments: { query: 'checkout', state: 'open' } },
+  });
+  if (!answer.result || answer.result.isError) {
+    said.textContent = answer.result ? answer.result.content[0].text : answer.error.message;
+    return;
+  }
+  const issues = JSON.parse(answer.result.content[0].text);
+  said.textContent = issues.length + ' open checkout issues in Linear';
+  found.replaceChildren(...issues.map((issue) => {
+    const item = document.createElement('li');
+    item.textContent = issue.id + ' · ' + issue.title;
+    return item;
+  }));
 });
 </script>
 </main></body></html>`;
@@ -353,8 +375,25 @@ function labComments(artifacts: Artifact[]): Map<string, ArtifactComment[]> {
   ]);
 }
 
-/** `ask_artifact_model` for the threads owning artifacts: the dashboard's question, answered. */
+/** `ask_artifact_model` and `artifact_tool` for the threads owning artifacts: the dashboard's question, answered, and its Linear read. */
 export const artifactModelAnswers = {
+  artifact_tool: (asked: { tool?: string }) =>
+    asked.tool === 'connectors'
+      ? {
+          connectors: [
+            {
+              connector: 'linear',
+              name: 'Linear',
+              state: 'connected',
+              tools: ['list_issues', 'get_issue'],
+            },
+          ],
+        }
+      : JSON.stringify([
+          { id: 'PAY-412', title: 'Payment health check times out after retry change' },
+          { id: 'PAY-398', title: 'Checkout deploy smoke test flakes on cold cache' },
+          { id: 'WEB-1207', title: 'Cart total mismatch after currency switch' },
+        ]),
   ask_artifact_model: () => ({
     text: 'Start with checkout’s payment health check: 7 of its 9 failures timed out there after Tuesday’s retry change.',
     model: 'anthropic/claude-sonnet-4-6',

@@ -10926,6 +10926,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "write_artifact_file"
             | "read_artifact_file"
             | "ask_artifact_model"
+            | "artifact_tool"
             | "export"
             | "switch_workspace"
             | "workspace"

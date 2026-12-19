@@ -59,7 +59,7 @@ fn text_model(reply: &'static str) -> Result<(ModelServer, Arc<Mutex<Vec<Value>>
 }
 
 /// A thread on the test provider's model, with an artifact.
-fn thread_with_artifact(core: &Core, model: &str) -> Result<(String, String)> {
+pub(crate) fn thread_with_artifact(core: &Core, model: &str) -> Result<(String, String)> {
     let mut store = core.state.store.lock();
     let owner = Uuid::new_v4().to_string();
     store.create(
@@ -208,16 +208,15 @@ async fn a_thread_on_claude_code_cannot_be_asked_by_its_pages() -> Result<()> {
 }
 
 #[test]
-fn each_artifact_asks_at_most_its_rate_a_minute() -> Result<()> {
+fn each_artifact_asks_at_most_its_rate_a_minute() {
     let mut rate = Rate::default();
     let start = Instant::now();
     for _ in 0..PER_MINUTE {
-        rate.admit("a", start)?;
+        assert!(rate.admit("a", start, PER_MINUTE));
     }
-    assert!(rate.admit("a", start + Duration::from_secs(59)).is_err());
+    assert!(!rate.admit("a", start + Duration::from_secs(59), PER_MINUTE));
     // Another artifact has its own rate.
-    rate.admit("b", start + Duration::from_secs(59))?;
+    assert!(rate.admit("b", start + Duration::from_secs(59), PER_MINUTE));
     // A minute after the first questions, there is room again.
-    rate.admit("a", start + Duration::from_secs(60))?;
-    Ok(())
+    assert!(rate.admit("a", start + Duration::from_secs(60), PER_MINUTE));
 }

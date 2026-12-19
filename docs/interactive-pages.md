@@ -152,7 +152,7 @@ do. River Pilot is the host; `src/pageRpc.ts` reads the messages.
 | `ui/initialize` | `protocolVersion`, `hostInfo`, `hostCapabilities` (`logging`, plus `message` and `openLinks` while page replies are on, and `serverTools` and `sampling` for an artifact's page) and `hostContext` (`theme`, `displayMode: "inline"`, `platform: "desktop"`, `locale`, `timeZone`, the frame's size, and River Pilot's colours and fonts as MCP Apps style variables) |
 | `ui/message` | Sent to the thread as a page reply, text blocks only; `{}` once saved |
 | `ui/open-link` | Opened as `river-pilot.open` opens a link; `{}` once opened |
-| `tools/list`, `tools/call` | An artifact's page: `read_data` and `write_data`, its shared data, and `list_files`, `read_file` and `write_file`, its files (below). Other pages: no tools |
+| `tools/list`, `tools/call` | An artifact's page: `read_data` and `write_data`, its shared data, `list_files`, `read_file` and `write_file`, its files, and, once the user allows it, `connectors` and `connector_read`, reads through the user's connectors (below). Other pages: no tools |
 | `sampling/createMessage` | An artifact's page, once the user allows it: the answer of its thread's model, `{ role: "assistant", content: { type: "text", text }, model, stopReason }` (below). Other pages: error `-32000` |
 | `ui/download-file` | Each embedded file (`text`, or base64 `blob`; no links to fetch) saved where the user picks in the save dialog; `{}`, or `{ isError: true }` when cancelled |
 | `ui/request-display-mode` | `{ mode: "inline" }` |
@@ -218,6 +218,23 @@ The engine (`ask_artifact_model`, `crates/core/src/artifact_model.rs`) holds
 each artifact to 10 questions a minute, 50 messages and 64 KiB of text per
 question, an 8 KiB system prompt and a 2 minute wait, refuses agents, and
 stores nothing; a failure is answered `-32603` with its reason.
+
+### Reading connectors
+
+An artifact's page reads the work tools the user connected in Settings ›
+Connectors (Linear, GitHub, Notion, …) through two tools, the ones a
+thread's agent reads with: `connectors` lists them and their tools, and
+`connector_read` runs a tool its server marks read-only, answering with the
+tool's text. Nothing a page calls can change anything there.
+
+The first read waits on a stripe, **Allow this artifact to read from your
+connectors?**, answered and remembered like asking the model but on its own
+(`localStorage` key `river-pilot-page-connector-grants`), and changed with the
+plug icon in the artifact's toolbar. The artifact's own data and files need
+no answer. The engine (`artifact_tool`, `crates/core/src/artifact_tools.rs`)
+runs only those two tools, refuses agents and any thread whose agent may not
+use them (a shared or restricted thread, the memory agent), holds each
+artifact to 30 reads a minute with a 60 second wait, and stores nothing.
 
 ## Persistent `localStorage`
 
