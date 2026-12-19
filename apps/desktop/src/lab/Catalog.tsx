@@ -37,7 +37,7 @@ export const groups: Record<string, SceneName[]> = {
     'approval',
     'approval-thread',
   ],
-  Workspace: ['plan', 'brief', 'document-reader', 'changes', 'quick-open', 'palette'],
+  Workspace: ['plan', 'brief', 'artifacts', 'document-reader', 'changes', 'quick-open', 'palette'],
   'Overview & activity': [
     'overview',
     'history',
@@ -63,6 +63,7 @@ export const groups: Record<string, SceneName[]> = {
     'usage-limits',
     'linked-hosts',
     'signed-in-by-host',
+    'claude-artifacts',
   ],
   Phones: [
     'phones',
@@ -81,6 +82,7 @@ export const groups: Record<string, SceneName[]> = {
     'setup-history',
     'setup-inbox',
     'setup-prs',
+    'setup-artifacts',
     'update',
     'update-behind',
     'update-restart-failed',

@@ -1216,7 +1216,7 @@ export const scenes = {
       {
         rows,
         selected: finishedFix,
-        opens: 'river-pilot-open-settings',
+        settingsPage: 'agent',
         snapshot: { ...snapshot, config },
         backend: {
           ...recorded.backend,
