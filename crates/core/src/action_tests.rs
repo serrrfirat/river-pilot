@@ -1816,13 +1816,13 @@ async fn imported_sessions_keep_their_project_as_a_warp() -> anyhow::Result<()> 
         )
     };
     let warp_of = |answer: &serde_json::Value| answer["warp"].as_str().map(str::to_owned);
-    let first = import(Some("chief-of-staff")).await?;
-    let second = import(Some("Chief-of-Staff")).await?;
+    let first = import(Some("release-train")).await?;
+    let second = import(Some("Release-Train")).await?;
     let loose = import(None).await?;
     let blank = import(Some("  ")).await?;
     let warps = core.state.store.lock().warps()?;
     assert_eq!(warps.len(), 1, "one warp for the project: {warps:?}");
-    assert_eq!(warps[0].name, "chief-of-staff");
+    assert_eq!(warps[0].name, "release-train");
     assert_eq!(warp_of(&first).as_deref(), Some(warps[0].id.as_str()));
     assert_eq!(warp_of(&second), warp_of(&first));
     assert_eq!(warp_of(&loose), None, "no project, no warp");
@@ -1830,6 +1830,69 @@ async fn imported_sessions_keep_their_project_as_a_warp() -> anyhow::Result<()> 
     let store = core.state.store.lock();
     let stored = store.thread(first["id"].as_str().unwrap())?;
     assert_eq!(stored.warp.as_deref(), Some(warps[0].id.as_str()));
+    Ok(())
+}
+
+/// A session the Claude or Codex app nested under another comes in under the thread that one was
+/// imported as, in its warp, as a finished sub-task; one whose parent was never imported stands in
+/// its own project. The import list can tell which sessions are already threads.
+#[tokio::test]
+async fn imported_sessions_nest_under_the_session_they_were_spawned_from() -> anyhow::Result<()> {
+    let (root, core) = crate::session_tests::core()?;
+    let transcript = |session: &str| -> anyhow::Result<std::path::PathBuf> {
+        let path = root.path().join(format!("{session}.jsonl"));
+        fs_err::write(
+            &path,
+            json!({"type": "user", "cwd": root.path(), "message": {"role": "user", "content": format!("Work on {session}")}})
+                .to_string(),
+        )?;
+        Ok(path)
+    };
+    let import = |path: std::path::PathBuf, warp: &'static str, parent: Option<&'static str>| {
+        let mut input = json!({"source": "claude", "path": path, "cwd": root.path(), "warp": warp});
+        if let Some(parent) = parent {
+            input["parent"] = json!(parent);
+        }
+        crate::session::handle(
+            &core,
+            Actor::User,
+            crate::session::Request::Workflow {
+                thread_id: uuid::Uuid::new_v4().to_string(),
+                operation: "import".into(),
+                input: Some(input),
+            },
+        )
+    };
+    let lead = import(transcript("lead")?, "Releases", None).await?;
+    let child = import(transcript("child")?, "elsewhere", Some("lead")).await?;
+    let orphan = import(transcript("orphan")?, "elsewhere", Some("never-imported")).await?;
+    let store = core.state.store.lock();
+    let (lead, child, orphan) = (
+        store.thread(lead["id"].as_str().unwrap())?,
+        store.thread(child["id"].as_str().unwrap())?,
+        store.thread(orphan["id"].as_str().unwrap())?,
+    );
+    assert_eq!(child.parent.as_deref(), Some(lead.id.as_str()));
+    assert_eq!(
+        child.delegation,
+        Some(crate::model::Delegation::Finished),
+        "nothing is owed back to the parent"
+    );
+    assert_eq!(child.warp, lead.warp, "a child sits in its parent's warp");
+    assert_eq!(orphan.parent, None);
+    assert_ne!(orphan.warp, lead.warp);
+    assert_eq!(store.resolve_warp("elsewhere")?.id, orphan.warp.unwrap());
+    assert_eq!(
+        store
+            .imported_session(&json!("claude"), "lead")?
+            .map(|thread| thread.id),
+        Some(lead.id.clone())
+    );
+    assert!(
+        store
+            .imported_paths()?
+            .contains(transcript("child")?.to_str().unwrap())
+    );
     Ok(())
 }
 

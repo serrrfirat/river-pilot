@@ -2810,6 +2810,37 @@ impl Store {
         }
     }
 
+    /// The paths of the sessions imported as threads that still exist, for the import list to
+    /// say which would come over a second time.
+    pub fn imported_paths(&self) -> Result<std::collections::HashSet<String>> {
+        self.conn
+            .prepare(
+                "SELECT DISTINCT json_extract(j.data,'$.path') FROM journal j JOIN threads t ON t.id=j.thread_id
+                 WHERE j.kind='import' AND coalesce(json_extract(t.body,'$.deleted'),0)=0
+                 AND json_extract(j.data,'$.path') IS NOT NULL",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect::<rusqlite::Result<_>>()
+            .context("reading imported sessions")
+    }
+
+    /// The thread the tool's session `session` was last imported as, while it exists.
+    pub fn imported_session(&self, source: &Value, session: &str) -> Result<Option<Thread>> {
+        let id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT j.thread_id FROM journal j JOIN threads t ON t.id=j.thread_id
+                 WHERE j.kind='import' AND json_extract(j.data,'$.session')=?1
+                 AND json_extract(j.data,'$.source')=?2
+                 AND coalesce(json_extract(t.body,'$.deleted'),0)=0
+                 ORDER BY j.id DESC LIMIT 1",
+                params![session, source.as_str().unwrap_or_default()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        id.map_or(Ok(None), |id| self.find_thread(&id))
+    }
+
     /// Removes what an import of the session at `path` left of thread `id` when it stopped
     /// partway: only a thread whose journal proves it is that import (`import_started` for
     /// `path`) and that it never finished (no `import`). Any other thread, ordinary work

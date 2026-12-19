@@ -74,6 +74,9 @@ mod tests {
             title: "First prompt, not the session name".to_owned(),
             modified: String::new(),
             project: None,
+            session: None,
+            parent: None,
+            imported: false,
         }
     }
 

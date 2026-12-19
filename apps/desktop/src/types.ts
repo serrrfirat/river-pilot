@@ -1236,6 +1236,12 @@ export interface ImportCandidate {
    * Absent from a daemon too old to name projects.
    */
   project?: string | null;
+  /** Its id in its tool: Claude Code's session id or Codex's thread id. */
+  session?: string;
+  /** The session it was spawned from, which the Claude or Codex app nests it under. */
+  parent?: string;
+  /** Already imported as a thread that still exists. */
+  imported?: boolean;
 }
 
 export interface Attachment {

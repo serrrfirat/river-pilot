@@ -52,6 +52,7 @@ mod briefs_tests;
 #[cfg(river_pilot_chatgpt_sign_in)]
 pub mod chatgpt;
 pub mod client_view;
+pub mod codex_app;
 pub mod compose;
 #[cfg(all(test, unix))]
 mod compose_tests;

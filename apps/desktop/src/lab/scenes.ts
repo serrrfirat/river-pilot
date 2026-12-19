@@ -72,7 +72,7 @@ const transcripts = recorded.transcripts as unknown as Record<string, Transcript
 /** Sessions other tools left on the lab's machine, for first-run setup to offer. */
 const recentSessions = [
   ['claude', 'Fix the flaky retry test in the scheduler', 'scheduler', '2026-11-24'],
-  ['codex', 'Add pagination to the orders endpoint', 'storefront', '2026-11-24'],
+  ['claude', 'Add pagination to the orders endpoint', 'storefront', '2026-11-24'],
   ['claude', 'Why does the build cache miss on CI?', 'backend', '2026-11-23'],
   ['codex', 'Port the settings page to the new form components', 'dashboard', '2026-11-22'],
   ['claude', 'Draft the migration plan for Postgres 17', 'infra', '2026-11-21'],
@@ -90,6 +90,11 @@ const recentSessions = [
   title,
   modified: `${day}T09:00:00Z`,
   project: folder,
+  session: `lab-${index}`,
+  // Spawned from the pagination session, so the list nests it there.
+  ...(index === 6 ? { parent: 'lab-1' } : {}),
+  // Brought over before.
+  ...(index === 7 ? { imported: true } : {}),
 }));
 
 const startup = {

@@ -2157,12 +2157,13 @@ it('keeps an open split in the list under Needs you, and no group of only its hi
   const threads = [
     { ...thread('lead'), title: 'Lead' },
     { ...thread('asking'), title: 'Asking', status: 'waiting' as const, warp: 'side' },
-    // A finished delegation draws no row under its parent.
+    // A finished delegation, retired as finishing leaves it, draws no row under its parent.
     {
       ...thread('done'),
       title: 'Done',
       parent: 'asking',
       delegation: 'finished' as const,
+      placement: 'retired' as const,
       warp: 'side',
     },
     { ...thread('idle'), title: 'Idle', warp: 'side' },
