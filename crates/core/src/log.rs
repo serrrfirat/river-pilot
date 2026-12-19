@@ -93,6 +93,8 @@ pub const LOCAL: &[&str] = &[
     // Records an artifact's page and agents keep (`crate::artifact_data`):
     // read and written through the host owning the artifact.
     "artifact_data",
+    // Files an artifact's page keeps (`crate::artifact_files`), bytes and all.
+    "artifact_files",
     // Local-only, non-secret share provider state (owner bindings, remote IDs, revision watermarks; never secrets/tokens).
     "share_provider_state",
     // Receipts of the commands this host ran, so a repeat runs nothing.

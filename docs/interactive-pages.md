@@ -152,7 +152,8 @@ do. River Pilot is the host; `src/pageRpc.ts` reads the messages.
 | `ui/initialize` | `protocolVersion`, `hostInfo`, `hostCapabilities` (`logging`, plus `message` and `openLinks` while page replies are on) and `hostContext` (`theme`, `displayMode: "inline"`, `platform: "desktop"`, `locale`, `timeZone`, the frame's size, and River Pilot's colours and fonts as MCP Apps style variables) |
 | `ui/message` | Sent to the thread as a page reply, text blocks only; `{}` once saved |
 | `ui/open-link` | Opened as `river-pilot.open` opens a link; `{}` once opened |
-| `tools/list`, `tools/call` | An artifact's page: `read_data` and `write_data`, its shared data (below). Other pages: no tools |
+| `tools/list`, `tools/call` | An artifact's page: `read_data` and `write_data`, its shared data, and `list_files`, `read_file` and `write_file`, its files (below). Other pages: no tools |
+| `ui/download-file` | Each embedded file (`text`, or base64 `blob`; no links to fetch) saved where the user picks in the save dialog; `{}`, or `{ isError: true }` when cancelled |
 | `ui/request-display-mode` | `{ mode: "inline" }` |
 | `ping` | `{}` |
 | `notifications/message`, `ui/notifications/*` | No answer; logs go to the debug log |
@@ -179,6 +180,22 @@ since) and who wrote it last (`page` or `agent`). An artifact keeps at most
 deleted, and travel in the thread's archive. A page has at most 16 calls on
 their way at once. A failed call answers a result with `isError: true` and
 the reason, as MCP tools do.
+
+### Files in and out
+
+A page offers a file it made (a CSV, a chart as PNG) with `ui/download-file`:
+up to 8 files of at most 20 MiB each, saved one save dialog at a time where the
+user picks. River Pilot opens the dialog only while the page has the keyboard,
+never two at once, and after the user cancels twice refuses the page's next
+saves until it reloads.
+
+An artifact's page keeps files the user picks in it (an `<input type="file">`
+read with `FileReader`) with `write_file`, and reads them back with
+`read_file` and `list_files`: at most 10 MiB a file, 200 files and 50 MiB per
+artifact, in `artifact_files` on the host owning the artifact
+(`crates/core/src/artifact_files.rs`). Agents list them and read text files
+with `read_artifact_file`. They go with the artifact, and travel in the
+thread's archive.
 
 ## Persistent `localStorage`
 

@@ -197,6 +197,7 @@ export function initializeResult(options: {
     hostInfo: { name: 'River Pilot', version: '1' },
     hostCapabilities: {
       logging: {},
+      downloadFile: {},
       ...(replies ? { message: { text: {} }, openLinks: {} } : {}),
       ...(tools ? { serverTools: {} } : {}),
     },
@@ -212,4 +213,85 @@ export function initializeResult(options: {
       ...(styles && Object.keys(styles).length ? { styles: { variables: styles } } : {}),
     },
   };
+}
+
+/** Most files one `ui/download-file` saves, and the largest of them, in bytes. */
+export const MAX_DOWNLOAD_FILES = 8;
+export const MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+/** Longest file name a page suggests, in characters. */
+const MAX_FILE_NAME = 120;
+
+const EXTENSIONS: Record<string, string> = {
+  'text/csv': 'csv',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'text/html': 'html',
+  'application/json': 'json',
+  'application/pdf': 'pdf',
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/svg+xml': 'svg',
+};
+
+/**
+ * The name a page's file saves as: the last part of its URI, without
+ * anything a file name cannot hold, or `download` with an extension for its
+ * type.
+ */
+export function downloadName(uri: string, mimeType?: string): string {
+  let last = uri.split(/[?#]/)[0].split(/[/\\]/).pop() ?? '';
+  try {
+    last = decodeURIComponent(last);
+  } catch {
+    // Kept as written.
+  }
+  const name = [...last.replace(/[\p{Cc}<>:"/\\|?*]+/gu, '-').replace(/^[\s.]+|[\s.]+$/g, '')]
+    .slice(0, MAX_FILE_NAME)
+    .join('');
+  if (name) return name;
+  const extension = mimeType ? EXTENSIONS[mimeType.split(';')[0].trim().toLowerCase()] : undefined;
+  return extension ? `download.${extension}` : 'download';
+}
+
+/** The bytes of base64 `text`, or undefined when it is not base64. */
+function base64Bytes(text: string): Uint8Array | undefined {
+  try {
+    const binary = atob(text.replace(/\s+/g, ''));
+    return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The files a `ui/download-file` request offers, each with the name it saves
+ * as, or why it cannot: River Pilot saves only what the page includes (MCP
+ * embedded resources, as `text` or base64 `blob`), never a link to fetch.
+ */
+export function downloadsFromRpc(
+  params: Record<string, unknown>,
+): { name: string; bytes: Uint8Array }[] | string {
+  const { contents } = params;
+  if (!Array.isArray(contents) || !contents.length) return 'Name at least one file in contents';
+  if (contents.length > MAX_DOWNLOAD_FILES) return `At most ${MAX_DOWNLOAD_FILES} files at once`;
+  const files: { name: string; bytes: Uint8Array }[] = [];
+  for (const content of contents) {
+    if (isRecord(content) && content.type === 'resource_link')
+      return 'River Pilot saves only files the page includes, not links to fetch';
+    const resource =
+      isRecord(content) && content.type === 'resource' ? content.resource : undefined;
+    if (!isRecord(resource) || typeof resource.uri !== 'string')
+      return 'Each file is an embedded resource with a uri';
+    const mimeType = typeof resource.mimeType === 'string' ? resource.mimeType : undefined;
+    const bytes =
+      typeof resource.text === 'string'
+        ? new TextEncoder().encode(resource.text)
+        : typeof resource.blob === 'string'
+          ? base64Bytes(resource.blob)
+          : undefined;
+    if (!bytes) return 'Each file has its text, or its bytes as base64 in blob';
+    if (bytes.length > MAX_DOWNLOAD_BYTES) return 'A file is at most 20 MiB';
+    files.push({ name: downloadName(resource.uri, mimeType), bytes });
+  }
+  return files;
 }

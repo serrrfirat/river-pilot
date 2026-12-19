@@ -46,8 +46,10 @@ import {
   type PageGrant,
   type ParsedPageMessage,
 } from './pageBridge';
+import { saveFile } from './saveFile';
 import {
   deniedMessage,
+  downloadsFromRpc,
   hostStyles,
   initializeResult,
   isJsonRpc,
@@ -67,7 +69,7 @@ import {
   type RpcId,
 } from './pageRpc';
 import { currentDocumentTheme } from './briefHtml';
-import { callPageTool, DATA_TOOLS, MAX_PAGE_CALLS, toolCall, toolError } from './pageTools';
+import { ARTIFACT_TOOLS, callPageTool, MAX_PAGE_CALLS, toolCall, toolError } from './pageTools';
 import {
   buildDecisionSyncEntries,
   describeDecisionResolution,
@@ -1540,6 +1542,9 @@ export function HtmlPreview({
   const rpcRequests = useRef(new Map<string, { session: string; id: RpcId }>());
   /** Tool calls each page session has on their way. */
   const pageCalls = useRef(new Map<string, number>());
+  /** Whether a page's save dialog is open, and how often each page session's was cancelled. */
+  const savingFile = useRef(false);
+  const cancelledSaves = useRef(new Map<string, number>());
   /** Answers request `id` of the page in `session`, if that page still shows. */
   const answerRpc = (session: string, message: object) => {
     if (activeSession.current !== session) return;
@@ -2609,7 +2614,7 @@ export function HtmlPreview({
           answerRpc(session, rpcResult(id, {}));
           return;
         case 'tools/list':
-          answerRpc(session, rpcResult(id, { tools: pageToolsFor ? DATA_TOOLS : [] }));
+          answerRpc(session, rpcResult(id, { tools: pageToolsFor ? ARTIFACT_TOOLS : [] }));
           return;
         case 'tools/call': {
           const call = toolCall(params);
@@ -2636,6 +2641,49 @@ export function HtmlPreview({
         case 'ui/request-display-mode':
           answerRpc(session, rpcResult(id, { mode: 'inline' }));
           return;
+        case 'ui/download-file': {
+          const files = downloadsFromRpc(params);
+          if (typeof files === 'string') {
+            answerRpc(session, rpcError(id, RPC_INVALID_PARAMS, files));
+            return;
+          }
+          // The save dialog asks the user each time; these keep a page from opening it unasked.
+          const refusal =
+            document.activeElement !== targetFrame
+              ? 'A page saves files only while you use it'
+              : savingFile.current
+                ? 'A save dialog is already open'
+                : (cancelledSaves.current.get(session) ?? 0) >= 2
+                  ? 'The user cancelled this page’s saves'
+                  : undefined;
+          if (refusal) {
+            answerRpc(session, rpcError(id, RPC_DENIED, refusal));
+            return;
+          }
+          savingFile.current = true;
+          void (async () => {
+            for (const file of files) {
+              if (!(await saveFile(file.name, file.bytes))) {
+                cancelledSaves.current.set(session, (cancelledSaves.current.get(session) ?? 0) + 1);
+                return rpcResult(id, { isError: true });
+              }
+            }
+            return rpcResult(id, {});
+          })()
+            .catch((error: unknown) => {
+              console.debug('saving a page’s file', error);
+              return rpcError(
+                id,
+                RPC_DENIED,
+                error instanceof Error ? error.message : String(error),
+              );
+            })
+            .then((answer) => answerRpc(session, answer))
+            .finally(() => {
+              savingFile.current = false;
+            });
+          return;
+        }
         case 'ui/message':
         case 'ui/open-link': {
           if (!pageReplies) {

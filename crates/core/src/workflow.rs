@@ -131,6 +131,9 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("sent_artifact_comments", Replay::Unsafe),
     ("artifact_data", Replay::Safe),
     ("write_artifact_data", Replay::Unsafe),
+    ("artifact_files", Replay::Safe),
+    ("write_artifact_file", Replay::Unsafe),
+    ("read_artifact_file", Replay::Safe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -262,6 +265,7 @@ const AGENT_OPERATIONS: &[&str] = &[
     "resolve_artifact_comment",
     "artifact_data",
     "write_artifact_data",
+    "read_artifact_file",
     "delegate",
     "warp",
     "watch",
@@ -2728,6 +2732,12 @@ async fn execute_inner(
                 .lock()
                 .write_artifact_data(id, &input, data_writer(agent))?
         }
+        "artifact_files" | "write_artifact_file" if agent => {
+            bail!("Agents read an artifact's files with read_artifact_file")
+        }
+        "artifact_files" => state.store.lock().artifact_files(id, &input)?,
+        "write_artifact_file" => state.store.lock().write_artifact_file(id, &input)?,
+        "read_artifact_file" => state.store.lock().read_artifact_file(&input)?,
         "artifact_comments" => json!(state.store.lock().artifact_comments(
             id,
             required(&input, "id")?,
@@ -3963,6 +3973,9 @@ async fn execute_inner(
         // A page writes its records as the user uses it: nothing else changes.
         "artifact_data",
         "write_artifact_data",
+        "artifact_files",
+        "write_artifact_file",
+        "read_artifact_file",
         "export",
         "activity",
         "analytics",
