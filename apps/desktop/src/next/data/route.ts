@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 /** Where the new app is: one of its screens, and what is open on it. */
 export type Route =
-  | { page: 'chief'; tab?: ChiefTab }
+  | { page: 'chief'; tab?: ChiefTab; artifact?: string }
   | { page: 'needs'; id?: string }
   | { page: 'project'; key: string }
   | { page: 'thread'; id: string; tab?: ThreadTab }

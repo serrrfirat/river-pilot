@@ -1,0 +1,1083 @@
+/* Artifacts in the new app: the pane an artifact opens in, its card in the chat, and the
+   library. The pieces the classic app built (versions, comments, a page's permissions, read
+   aloud, the gallery's thumbnails) keep their own markup and stylesheets; the tokens they read
+   are given here in the near.com look, and their controls are drawn as the board's
+   ("River Pilot design", round 8: "Artifacts, in depth"). */
+
+/* ---------------------------------------------------------------- the classic pieces' tokens */
+.rp,
+:root[data-surface='next'] body {
+  --canvas: var(--card);
+  --surface: var(--frame);
+  --panel: var(--frame);
+  --text: var(--ink);
+  --muted: var(--mute);
+  --border: var(--line);
+  --hover: var(--wash);
+  --accent: var(--btn);
+  --accent-ink: var(--btnink);
+  --accent-hover: color-mix(in srgb, var(--btn) 84%, var(--card));
+  --overlay: rgb(0 0 0 / 0.22);
+  --error: var(--bad);
+  --error-bg: var(--badbg);
+  --warning: #f5a524;
+  --brief: var(--ink);
+  --unread: var(--brand);
+}
+:root[data-theme='dark'] .rp,
+:root[data-theme='dark'][data-surface='next'] body {
+  --overlay: rgb(0 0 0 / 0.5);
+}
+
+/* Buttons the classic pieces draw, in the board's shapes: a ring by default, black when primary. */
+:root[data-surface='next']
+  :is(
+    .comments-panel,
+    .version-banner,
+    .versions-popover,
+    .artifact-folder-prompt,
+    .html-preview-permission,
+    .html-preview-notice,
+    .version-changes,
+    .versions-failed
+  )
+  button {
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+:root[data-surface='next']
+  :is(
+    .comments-panel,
+    .version-banner,
+    .artifact-folder-prompt,
+    .html-preview-permission,
+    .versions-failed
+  )
+  button:not(.brief-bar-icon, .comment-quote, .comments-new, .comments-filter, .link) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--field);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 0.12s;
+}
+:root[data-surface='next']
+  :is(
+    .comments-panel,
+    .version-banner,
+    .artifact-folder-prompt,
+    .html-preview-permission,
+    .versions-failed
+  )
+  button:not(.brief-bar-icon, .comment-quote, .comments-new, .comments-filter, .link):hover:not(
+    :disabled
+  ) {
+  background: var(--frame);
+}
+:root[data-surface='next']
+  :is(.comments-panel, .version-banner, .artifact-folder-prompt, .html-preview-permission)
+  button.primary {
+  background: var(--btn);
+  color: var(--btnink);
+  box-shadow: none;
+}
+:root[data-surface='next']
+  :is(.comments-panel, .version-banner, .artifact-folder-prompt, .html-preview-permission)
+  button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+:root[data-surface='next']
+  :is(.comments-panel, .version-banner, .artifact-folder-prompt)
+  button.danger {
+  color: var(--bad);
+}
+:root[data-surface='next']
+  :is(.comments-panel, .version-banner, .artifact-folder-prompt, .html-preview-permission)
+  button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* The small square buttons the classic pieces share (versions, comments, read aloud). */
+.rp .brief-bar-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 7px;
+  color: var(--mid);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.rp .brief-bar-icon:hover:not(:disabled) {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .brief-bar-icon.active {
+  background: var(--wash2);
+  color: var(--ink);
+}
+.rp .brief-bar-icon:disabled {
+  opacity: 0.35;
+}
+.rp .brief-bar-icon svg {
+  flex: none;
+}
+.rp .comments-trigger-count {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.rp .read-aloud.active .read-aloud-wave {
+  animation: rp-read-aloud 1100ms ease-in-out infinite;
+}
+.rp .read-aloud.active .read-aloud-wave-far {
+  animation-delay: 160ms;
+}
+@keyframes rp-read-aloud {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+/* ---------------------------------------------------------------- the pane an artifact opens in */
+.rp .rec.art-side {
+  position: relative;
+  width: min(var(--art-w, 520px), calc(100% - 360px));
+  min-width: 0;
+  animation: rp-art-in 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes rp-art-in {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+.rp .rec.art-side .rec-h {
+  flex: none;
+}
+.rp .rec.art-side .rec-h > div {
+  min-width: 0;
+}
+.rp .rec.art-side .rec-h small,
+.rp .rec.art-side .rec-h b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .rec-h .sq-btn {
+  flex: none;
+  background: none;
+}
+.rp .rec-h .sq-btn:hover {
+  background: var(--wash);
+}
+/* its left edge drags; it takes the arrow keys when focused */
+.rp .art-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  z-index: 5;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.rp .art-resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.15s;
+}
+.rp .art-resize:hover::after,
+.rp .art-resize:focus-visible::after {
+  background: var(--field);
+}
+.rp .art-resize:focus-visible {
+  outline: none;
+}
+
+.rp .art-reader {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rp .art-bar {
+  position: relative;
+  flex-wrap: nowrap;
+  gap: 6px;
+  padding: 10px 10px 10px 16px;
+}
+.rp .art-bar .seg {
+  flex: none;
+}
+.rp .art-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.rp .art-perms {
+  display: contents;
+}
+/* what a page may use: its replies, the model, connectors; green while it may */
+.rp .art-perms .html-preview-replies-toggle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--mute);
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.rp .art-perms .html-preview-replies-toggle svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rp .art-perms .html-preview-replies-toggle:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .art-perms .html-preview-replies-toggle[aria-pressed='true'] {
+  background: var(--okbg);
+  color: var(--ok);
+}
+.rp .art-perms .html-preview-permission-toggle[aria-busy='true'] svg {
+  animation: rp-asking 1.4s ease-in-out infinite;
+}
+@keyframes rp-asking {
+  50% {
+    opacity: 0.35;
+    transform: scale(0.86);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .art-perms .html-preview-permission-toggle[aria-busy='true'] svg,
+  .rp .read-aloud.active .read-aloud-wave {
+    animation: none;
+  }
+}
+
+/* the page and, when open, its comments beside it */
+.rp .art-cols {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.rp .art-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--card);
+}
+.rp .art-frame {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rp .art-frame .html-preview {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: var(--card);
+}
+.rp .art-doc {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 28px;
+  scrollbar-width: thin;
+}
+.rp .art-doc > article.doc {
+  max-width: 68ch;
+  margin: 0 auto;
+  font-size: 14.5px;
+}
+.rp .art-doc > article.doc .doc-lead {
+  margin-bottom: 12px;
+  font-size: 15.5px;
+  color: var(--mid);
+}
+.rp .art-doc.is-code {
+  padding: 14px 16px 24px;
+  background: var(--frame);
+}
+.rp .art-code code {
+  display: block;
+  counter-reset: line;
+}
+.rp .art-code .cl {
+  padding-left: 42px;
+  text-indent: -42px;
+}
+.rp .art-code .cl::before {
+  counter-increment: line;
+  content: counter(line);
+  display: inline-block;
+  width: 42px;
+  padding-right: 14px;
+  text-indent: 0;
+  text-align: right;
+  color: var(--mute);
+  opacity: 0.7;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* while the artifact opens, or when it cannot */
+.rp .art-note {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px;
+  text-align: center;
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .art-note.is-wait {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 26px 24px;
+}
+.rp .art-note.is-wait span {
+  height: 10px;
+  border-radius: 4px;
+  background: var(--wash);
+  animation: rp-art-wait 1.3s ease-in-out infinite alternate;
+}
+.rp .art-note.is-wait span:first-child {
+  width: 52%;
+  height: 16px;
+  margin-bottom: 8px;
+}
+.rp .art-note.is-wait span:nth-child(3) {
+  width: 78%;
+  animation-delay: 0.12s;
+}
+@keyframes rp-art-wait {
+  from {
+    opacity: 0.5;
+  }
+}
+
+/* an older version open: which one, the page or what changed, Restore */
+.rp .version-banner {
+  position: relative;
+  top: auto;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 12px 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--frame);
+  font-size: 12.5px;
+  color: var(--mid);
+}
+.rp .version-banner-what {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 28px;
+}
+.rp .version-banner-what strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.rp .version-banner-of {
+  font-weight: 500;
+  color: var(--mid);
+}
+.rp .version-banner-time::before {
+  content: '· ';
+}
+.rp .version-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+.rp .version-banner-modes {
+  display: inline-flex;
+  gap: 2px;
+  margin-right: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--wash);
+}
+.rp .version-banner-modes button {
+  height: 24px !important;
+  padding: 0 9px !important;
+  border-radius: 6px !important;
+  background: none !important;
+  box-shadow: none !important;
+  font-size: 12px !important;
+  color: var(--mid);
+}
+.rp .version-banner-modes button.active {
+  background: var(--card) !important;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08) !important;
+  color: var(--ink);
+}
+.rp .version-banner-step {
+  display: inline-flex;
+}
+.rp .version-banner-restore {
+  margin-left: auto;
+  background: var(--btn) !important;
+  color: var(--btnink) !important;
+  box-shadow: none !important;
+}
+.rp .version-banner-actions > .brief-bar-icon:last-child {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+}
+/* a version restored: it is the newest again, and Undo puts the one before back */
+.rp .art-ban {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px 9px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--okbg);
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  animation: rp-fade 0.18s ease-out both;
+}
+.rp .art-ban > .i {
+  color: var(--ok);
+}
+.rp .art-ban > span {
+  flex: 1;
+  min-width: 0;
+}
+.rp .art-ban .btn.sm {
+  flex: none;
+  height: 28px;
+}
+.rp .version-changes,
+.rp .version-loading,
+.rp .versions-failed {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 18px;
+  font-size: 13px;
+}
+
+/* the versions menu, drawn on the body */
+:root[data-surface='next'] .versions-popover {
+  border: 0;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 40px -16px rgb(0 0 0 / 0.32);
+  font:
+    500 13px/1.45 Figtree,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+
+/* comments take the conversation's place while the user reviews, so the page keeps a reading width */
+.rp .tv:has(> .art-side .comments-panel) > .tv-main {
+  display: none;
+}
+.rp .tv > .rec.art-side:has(.comments-panel) {
+  flex: 1;
+  width: auto;
+  border-left: 0;
+}
+.rp .art-side:has(.comments-panel) .art-resize {
+  display: none;
+}
+.rp .art-cols > .comments-panel {
+  position: static;
+  flex: none;
+  width: 300px;
+  max-width: 46%;
+  border-left: 1px solid var(--line);
+  background: var(--frame);
+  box-shadow: none;
+  font-size: 13px;
+  animation: rp-fade 0.18s ease-out both;
+}
+.rp .comments-header {
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+}
+.rp .comments-header h2 {
+  font-size: 13.5px;
+}
+.rp .comments-filter {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--wash);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mid);
+}
+.rp .comments-filter[aria-pressed='true'] {
+  background: var(--wash2);
+  color: var(--ink);
+}
+.rp .comments-scroll {
+  padding: 10px;
+}
+.rp .comments-new {
+  height: 36px;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--field);
+  font-size: 13px;
+  color: var(--mid);
+}
+.rp .comments-new:hover {
+  background: var(--card);
+  color: var(--ink);
+}
+.rp .comments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rp .comment-card {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.rp .comment-quote {
+  border: 0;
+  background: rgb(245 165 36 / 0.14);
+  color: var(--mid);
+  font-size: 12.5px;
+}
+.rp button.comment-quote:hover {
+  background: rgb(245 165 36 / 0.26);
+  color: var(--ink);
+}
+.rp .comment-text {
+  font-size: 13.5px;
+}
+.rp .comment-composer {
+  border: 0;
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.rp .comment-composer:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+.rp .comment-composer textarea {
+  font: inherit;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+.rp .comments-send {
+  border-top: 1px solid var(--line);
+}
+.rp .comment-actions button {
+  height: auto;
+  padding: 0;
+  box-shadow: none;
+  background: none;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mute);
+}
+.rp .comment-actions button:hover:not(:disabled) {
+  background: none;
+  color: var(--ink);
+}
+
+/* a page asks first, the first time, above itself */
+.rp .html-preview-permission {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 11px 14px 11px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--frame);
+  font-size: 13px;
+  color: var(--ink);
+  animation: rp-fade 0.18s ease-out both;
+}
+.rp .html-preview-permission-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  color: var(--ink);
+}
+.rp .html-preview-permission-question {
+  flex: 1;
+  min-width: 12em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.rp .html-preview-permission-info {
+  display: none;
+}
+.rp .html-preview-permission-actions {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+.rp .html-preview-permission-actions button:not(.primary) {
+  background: none !important;
+  box-shadow: none !important;
+  color: var(--mid);
+}
+.rp .html-preview-permission-actions button:not(.primary):hover {
+  color: var(--ink);
+}
+.rp .html-preview-notice {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 7px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--frame);
+  font-size: 12.5px;
+  color: var(--mid);
+}
+.rp .html-preview-notice button.link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rp .html-preview-notice-close {
+  margin-left: auto;
+  color: var(--mute);
+}
+
+.rp .art-f {
+  gap: 10px;
+}
+.rp .art-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+/* ---------------------------------------------------------------- in the library, an artifact fills the page */
+.rp .art-page-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.rp .art-page-h {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 22px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.rp .art-page-h > div {
+  flex: 1;
+  min-width: 0;
+}
+.rp .art-page-h h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.rp .art-page-h p {
+  margin-top: 2px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .art-page-h > .btn.ghost {
+  margin: 1px 0 0 -8px;
+}
+.rp .art-page-view .art-bar {
+  padding-left: 22px;
+}
+
+/* ---------------------------------------------------------------- an artifact's card in the chat */
+.rp .ac {
+  margin: 4px 0 6px;
+}
+.rp .ac-pic {
+  position: relative;
+  display: block;
+  background: var(--frame);
+}
+.rp .ac-pic .artifact-tile-page {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+}
+.rp .ac-pic .artifact-tile-text {
+  padding: 9px 10px 0;
+  font-size: 5.5px;
+  line-height: 1.45;
+}
+.rp .ac-pic .artifact-tile-text strong {
+  margin-bottom: 4px;
+  font-size: 8px;
+}
+.rp .ac-kind {
+  text-transform: none;
+}
+
+/* ---------------------------------------------------------------- the library */
+.rp .lib {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.rp .lib .page-col {
+  padding-bottom: 40px;
+}
+.rp .lib .page-h.has-seg {
+  align-items: flex-end;
+}
+.rp .page-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rp .tpls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 18px;
+}
+.rp .tpls > span:first-child {
+  margin-right: 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.rp .tpl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 13px;
+  color: var(--mid);
+  transition:
+    box-shadow 0.12s,
+    color 0.12s;
+}
+.rp .tpl:hover {
+  box-shadow: inset 0 0 0 1px var(--field);
+  color: var(--ink);
+}
+.rp .tpls .grow {
+  flex: 1;
+}
+.rp .selbtn.sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 1px var(--field);
+  font-size: 13px;
+  color: var(--mid);
+}
+.rp .selbtn.sm:hover,
+.rp .selbtn.sm[aria-expanded='true'] {
+  color: var(--ink);
+}
+.rp .selbtn.sm.is-on {
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+}
+
+.rp .gals {
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+}
+.rp .gal-w {
+  position: relative;
+  display: flex;
+  min-width: 0;
+}
+.rp .gal-w > .gal {
+  flex: 1;
+}
+.rp .gal-pic.is-live {
+  position: relative;
+  display: block;
+  padding: 0;
+}
+.rp .gal-pic.is-live .artifact-tile-page {
+  position: absolute;
+  inset: 0;
+  aspect-ratio: auto;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  transform: none;
+}
+.rp .gal-pic.is-live .artifact-tile-text {
+  padding: 14px 14px 0;
+  font-size: 8.5px;
+}
+.rp .gal-pin {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line);
+  pointer-events: none;
+}
+.rp .gal-more {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line);
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.rp .gal-w:hover .gal-more,
+.rp .gal-more:focus-visible,
+.rp .gal-more[aria-expanded='true'] {
+  opacity: 1;
+}
+.rp .gal-more:hover,
+.rp .gal-more[aria-expanded='true'] {
+  background: var(--card);
+  color: var(--ink);
+}
+.rp .gal-f {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 6px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.rp .gal .gal-t b {
+  color: var(--ink);
+}
+.rp .gal.is-unread .gal-t b {
+  font-weight: 600;
+}
+
+.rp .br-w {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.rp .br-w:last-child {
+  border-bottom: 0;
+}
+.rp .br-w > .br {
+  flex: 1;
+  border-bottom: 0;
+  padding-right: 48px;
+}
+.rp .br-w > .gal-more {
+  top: 50%;
+  right: 10px;
+  translate: 0 -50%;
+}
+.rp .br-w:hover .gal-more {
+  opacity: 1;
+}
+.rp .br b .i {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 6px;
+  color: var(--ink);
+}
+.rp .br .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp .br .chip .i {
+  color: var(--mute);
+}
+
+/* the folder a new artifact folder is named in, drawn on the body */
+:root[data-surface='next'] .artifact-folder-prompt {
+  position: fixed;
+  z-index: 210;
+  display: grid;
+  gap: 8px;
+  width: 260px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 18px 40px -16px rgb(0 0 0 / 0.32);
+  font:
+    500 13px/1.45 Figtree,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  color: var(--ink);
+  animation: rp-card 0.14s ease-out both;
+}
+:root[data-surface='next'] .artifact-folder-prompt label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+}
+:root[data-surface='next'] .artifact-folder-prompt input {
+  height: 34px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1.5px var(--ink);
+  font: inherit;
+  color: inherit;
+  outline: none;
+}
+:root[data-surface='next'] .artifact-folder-problem {
+  margin: 0;
+  font-size: 12px;
+  color: var(--bad);
+}
+:root[data-surface='next'] .artifact-folder-prompt-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+/* the toast a copy or a save says "Saved" with */
+:root[data-surface='next'] .toast {
+  position: fixed;
+  z-index: 260;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--btn);
+  color: var(--btnink);
+  font:
+    600 12.5px/1.3 Figtree,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  pointer-events: none;
+  animation: rp-card 0.14s ease-out both;
+}
+
+/* a tile's project gives way before its time does */
+.rp .gal > small.gal-m {
+  display: flex;
+  min-width: 0;
+}
+.rp .gal-m > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp .gal-m > span + span {
+  flex: none;
+  white-space: pre;
+}
+/* a pinned page's opening starts below its pin */
+.rp .gal-w.is-pin .gal-pic.is-live .artifact-tile-text {
+  padding-top: 46px;
+}
+
+/* the menu item that is the current choice, such as the folder an artifact is in */
+:root[data-surface='next'] .context-menu button[aria-current='true'] {
+  font-weight: 600;
+}
+:root[data-surface='next'] .context-menu button[aria-current='true'] svg {
+  color: var(--ink);
+  stroke-width: 1.8;
+}

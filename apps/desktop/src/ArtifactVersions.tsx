@@ -52,6 +52,7 @@ export function VersionsTrigger({
   revision,
   viewing,
   onView,
+  position = false,
 }: {
   /** Receives the button, for focus to return to once a version closes. */
   buttonRef?: RefObject<HTMLButtonElement | null>;
@@ -62,6 +63,8 @@ export function VersionsTrigger({
   /** The revision shown in place of the current one, if any. */
   viewing?: number;
   onView(revision: number | undefined): void;
+  /** Writes which version shows, of how many, beside the icon ("2 / 3"). */
+  position?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const own = useRef<HTMLButtonElement>(null);
@@ -86,6 +89,11 @@ export function VersionsTrigger({
         onClick={() => (open ? close() : setOpen(true))}
       >
         <HistoryIcon />
+        {position && (
+          <span className="versions-position">
+            {viewing ?? revision} / {revision}
+          </span>
+        )}
       </button>
       {open &&
         createPortal(

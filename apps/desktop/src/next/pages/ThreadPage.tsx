@@ -5,6 +5,7 @@ import type { HumanNeed } from '../../NeedsYou';
 import { reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
 import { Composer } from '../conversation/Composer';
+import { Beside } from './ChiefPage';
 import { Conversation, type Speaker } from '../conversation/Conversation';
 import { timeOf } from '../ui/time';
 import { markRead } from '../data/actions';
@@ -131,6 +132,7 @@ export function ThreadPage({
           <ThreadDocument thread={thread} kind={tab} />
         )}
       </div>
+      <Beside thread={thread} />
     </div>
   );
 }

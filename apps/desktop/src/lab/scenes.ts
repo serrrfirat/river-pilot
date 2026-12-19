@@ -758,8 +758,45 @@ function artifactsScene(): Scene {
   const comments = artifactCommentReads(artifacts);
   const data = artifactDataReads();
   const startupSnapshot = base.commands.snapshot as StartupSnapshot;
+  // The station thread ends by making its page, so its conversation shows the artifact's card.
+  const made = artifacts.find((artifact) => artifact.threadId === stationWork && artifact.html);
+  const station = stationWork ? base.transcripts[stationWork] : undefined;
+  const transcripts =
+    made && station && stationWork
+      ? {
+          ...base.transcripts,
+          [stationWork]: {
+            ...station,
+            items: [
+              ...station.items,
+              {
+                id: 'lab-made-artifact',
+                threadId: stationWork,
+                kind: 'tool',
+                text: '',
+                state: 'complete',
+                tool: {
+                  name: 'create_brief',
+                  arguments: { title: made.title },
+                  output: JSON.stringify({ id: made.id, title: made.title, summary: made.summary }),
+                },
+                at: made.at,
+              },
+              {
+                id: 'lab-made-artifact-answer',
+                threadId: stationWork,
+                kind: 'assistant',
+                text: 'The failures are easier to see than to read, so they are on one page now. Most come from two services; the page lists them first.',
+                state: 'complete',
+                at: made.at,
+              },
+            ] as Item[],
+          },
+        }
+      : base.transcripts;
   return {
     ...base,
+    transcripts,
     about:
       'The busy week with pages and notes agents made, open in the Artifacts library beside the chat, some with comments.',
     runs: 'open_briefs',
@@ -789,7 +826,14 @@ function artifactsScene(): Scene {
       ...Object.fromEntries(
         owners.map((id) => [
           id,
-          { ...base.threads[id], ...versions, ...comments, ...data, ...artifactModelAnswers },
+          {
+            ...base.threads[id],
+            ...versions,
+            ...comments,
+            ...data,
+            ...artifactModelAnswers,
+            set_brief_state: reads.set_brief_state,
+          },
         ]),
       ),
     },

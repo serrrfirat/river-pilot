@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { briefArchived } from '../../briefState';
+import { useBriefSummaries } from '../../planStore';
 import { reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
 import { send, startThread } from '../data/actions';
@@ -37,6 +39,7 @@ export function Palette({
   const [on, setOn] = useState(0);
   const list = useRef<HTMLDivElement>(null);
 
+  const artifacts = useBriefSummaries(true);
   const entries = useMemo<Entry[]>(() => {
     const places: Entry[] = [
       {
@@ -46,6 +49,12 @@ export function Palette({
         run: () => go({ page: 'chief' }),
       },
       { group: 'Go to', title: 'Needs you', icon: 'inbox', run: () => go({ page: 'needs' }) },
+      {
+        group: 'Go to',
+        title: 'Artifacts',
+        icon: 'book',
+        run: () => go({ page: 'chief', tab: 'artifacts' }),
+      },
     ];
     for (const project of projects) {
       places.push({
@@ -75,6 +84,18 @@ export function Palette({
         side: 'Closed',
         run: () => go({ page: 'thread', id: thread.id }),
       });
+    const kept = artifacts
+      .filter((brief) => !brief.trashed && !briefArchived(brief))
+      .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+    for (const brief of kept.slice(0, 40)) {
+      places.push({
+        group: 'Go to',
+        title: brief.title,
+        icon: 'book',
+        side: 'Artifact',
+        run: () => go({ page: 'chief', tab: 'artifacts', artifact: brief.id }),
+      });
+    }
     const actions: Entry[] = [
       {
         group: 'Do',
@@ -111,7 +132,7 @@ export function Palette({
       run: () => openSettings(page as SettingsPage),
     }));
     return [...places, ...actions, ...settings];
-  }, [projects, closed, onNewThread]);
+  }, [projects, closed, artifacts, onNewThread]);
 
   const text = query.trim();
   const shown = useMemo(() => {

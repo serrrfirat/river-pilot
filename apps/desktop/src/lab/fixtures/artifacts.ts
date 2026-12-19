@@ -322,7 +322,7 @@ export function labArtifacts(threadIds: string[]): Artifact[] {
 
 /**
  * `plans` and `plan` answers for `artifacts`, and `set_brief_states`, which pins
- * and files them in place as a daemon does.
+ * and files them in place as a daemon does (`set_brief_state` for one, asked of its owner).
  */
 export function artifactReads(artifacts: Artifact[]): Record<string, unknown> {
   const summaries = () =>
@@ -363,6 +363,14 @@ export function artifactReads(artifacts: Artifact[]): Record<string, unknown> {
         ];
       });
       return { updated, unsupported: [], failed: [] };
+    },
+    // One artifact read or archived, asked of the thread that owns it.
+    set_brief_state: (update: Update) => {
+      const artifact = artifacts.find((each) => each.id === update.id);
+      if (!artifact) throw new Error(`No artifact ${update.id}`);
+      if (update.unread !== undefined) artifact.unread = update.unread;
+      if (update.archived !== undefined) artifact.archived = update.archived;
+      return null;
     },
   };
 }

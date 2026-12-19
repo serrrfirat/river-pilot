@@ -36,3 +36,16 @@ export function ago(at: string, now = Date.now()): string {
   const days = Math.round(hours / 24);
   return days === 1 ? 'yesterday' : `${days} days ago`;
 }
+
+/** When something last changed, briefly: the time today, the day this week, else "Dec 14". */
+export function whenOf(at: string, now = new Date()): string {
+  const day = dayLabel(at, now);
+  if (day === 'Today') return timeOf(at);
+  const date = new Date(at);
+  if (!day || now.getTime() - date.getTime() < 6 * 86_400_000) return day;
+  return date.toLocaleDateString(undefined, {
+    day: 'numeric',
+    month: 'short',
+    ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
+  });
+}

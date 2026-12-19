@@ -3,6 +3,9 @@ import { act } from '../../api';
 import type { HumanNeed } from '../../NeedsYou';
 import { report, reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
+import { ArtifactPane } from '../artifacts/ArtifactPane';
+import { ArtifactsPage, useUnreadArtifacts } from '../artifacts/ArtifactsPage';
+import { closeBeside, useBeside } from '../artifacts/beside';
 import { Composer } from '../conversation/Composer';
 import { Conversation } from '../conversation/Conversation';
 import { createThread, send } from '../data/actions';
@@ -10,7 +13,7 @@ import { isWorking, projectThreads, type Project } from '../data/model';
 import { go, openSettings, type ChiefTab } from '../data/route';
 import { useApp } from '../data/store';
 import { ChiefAvatar } from '../ui/brand';
-import { Head, StatePill } from '../ui/Head';
+import { Head, StatePill, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { modelLabel } from '../ui/models';
 
@@ -21,14 +24,19 @@ import { modelLabel } from '../ui/models';
  */
 export function ChiefPage({
   chief,
+  tab,
+  artifact,
   projects,
   needs,
 }: {
   chief: Thread | undefined;
   tab: ChiefTab;
+  /** The artifact the Artifacts tab has open as a page. */
+  artifact?: string;
   projects: readonly Project[];
   needs: readonly HumanNeed[];
 }) {
+  const unread = useUnreadArtifacts();
   const config = useApp((state) => state.config);
   const ready = useApp((state) => state.ready);
   const model = modelLabel(chief?.model || config.defaultModel, config);
@@ -50,6 +58,17 @@ export function ChiefPage({
       lead={<ChiefAvatar size={30} />}
       title="Chief of Staff"
       meta={`Runs your projects · ${model.name || 'no model yet'}`}
+      tabs={
+        <Tabs
+          label="Chief of Staff"
+          tabs={[
+            ['conversation', 'Conversation'],
+            ['artifacts', 'Artifacts', unread],
+          ]}
+          value={tab === 'artifacts' ? 'artifacts' : 'conversation'}
+          onChange={(next) => go({ page: 'chief', tab: next }, { replace: true })}
+        />
+      }
       side={
         waiting ? (
           <StatePill {...state} label="Open Needs you" onClick={() => go({ page: 'needs' })} />
@@ -59,6 +78,13 @@ export function ChiefPage({
       }
     />
   );
+  if (tab === 'artifacts')
+    return (
+      <>
+        {head}
+        <ArtifactsPage chief={chief} projects={projects} artifact={artifact} />
+      </>
+    );
   if (!chief)
     return (
       <>
@@ -73,7 +99,25 @@ export function ChiefPage({
         <Conversation thread={chief} speaker="chief" />
         <Composer thread={chief} placeholder="Message your Chief of Staff" />
       </div>
+      <Beside thread={chief} />
     </div>
+  );
+}
+
+/** The artifact open beside `thread`'s conversation, if one is. */
+export function Beside({ thread }: { thread: Thread }) {
+  const open = useBeside(thread.id);
+  if (!open) return null;
+  return (
+    <ArtifactPane
+      key={open}
+      id={open}
+      // What opens beside a conversation, its own card or a new one, its thread made.
+      threadHint={thread.id}
+      layout="side"
+      beside={thread}
+      onClose={() => closeBeside(thread.id)}
+    />
   );
 }
 

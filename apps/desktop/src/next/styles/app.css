@@ -1434,3 +1434,9 @@
   color: #ffffff;
   background: rgb(255 255 255 / 0.05);
 }
+
+/* The conversation keeps to the latest itself (Conversation.tsx): the browser's own scroll
+   anchoring would move it first when the column narrows, and read as the user scrolling away. */
+.rp .th-body.tail {
+  overflow-anchor: none;
+}

@@ -10,10 +10,10 @@ import type { Artifact, PlanSummary } from './types';
 import './artifactGallery.css';
 
 /** The width a thumbnail lays its page out at, before it is scaled down to the tile. */
-const PAGE_WIDTH = 720;
+export const PAGE_WIDTH = 720;
 
 /** What a tile shows: the page's HTML, or the opening of a Markdown artifact's text. */
-type Face = { html: string } | { text: string };
+export type Face = { html: string } | { text: string };
 
 /** Faces already read, by id and revision, so scrolling back or reopening the library is instant. */
 const faces = new Map<string, Face>();
@@ -44,7 +44,7 @@ function cachedFace(brief: PlanSummary): Face | undefined {
 }
 
 /** Whether `element` is on screen or near it; tiles far below the fold read and render nothing. */
-function useNearScreen(element: HTMLElement | null): boolean {
+export function useNearScreen(element: HTMLElement | null): boolean {
   // With no observer to ask (an old engine), every tile counts as near.
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
   useEffect(() => {
@@ -97,7 +97,7 @@ function thumbnailSlot(start: () => void): () => void {
  * A page drawn small: its HTML in a scriptless, offline `river-pilot-page:` frame laid out at
  * `PAGE_WIDTH` and scaled to the tile. The preview session closes when the tile leaves the screen.
  */
-function PageThumbnail({
+export function PageThumbnail({
   html,
   title,
   onDrawn,
@@ -156,26 +156,16 @@ function PageThumbnail({
   ) : null;
 }
 
-const ArtifactTile = memo(function ArtifactTile({
-  brief,
-  unread,
-  pinned,
-  owner,
-  open,
-  menu,
-}: {
-  brief: PlanSummary;
-  unread: boolean;
-  pinned: boolean;
-  owner: string;
-  open(options?: { newTab?: boolean }): void;
-  menu?(at: MenuPlace): void;
-}) {
-  const [element, setElement] = useState<HTMLButtonElement | null>(null);
-  const near = useNearScreen(element);
-  // The last read this tile made, for the revision it made it for.
+/**
+ * What `brief` looks like drawn small, read once it is `near` the screen: its page's HTML or its
+ * text's opening, and whether the read found nothing to draw.
+ */
+export function useArtifactFace(
+  brief: PlanSummary,
+  near: boolean,
+): { face: Face | undefined; missing: boolean } {
+  // The last read made, for the revision it was made for.
   const [read, setRead] = useState<{ key: string; face?: Face }>();
-  const [drawn, setDrawn] = useState(false);
   const key = faceKey(brief);
   const face = (read?.key === key ? read.face : undefined) ?? cachedFace(brief);
   const missing = !face && read?.key === key;
@@ -201,6 +191,28 @@ const ArtifactTile = memo(function ArtifactTile({
     // `brief` is read through `key`: a new revision is a new face.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, near]);
+  return { face, missing };
+}
+
+const ArtifactTile = memo(function ArtifactTile({
+  brief,
+  unread,
+  pinned,
+  owner,
+  open,
+  menu,
+}: {
+  brief: PlanSummary;
+  unread: boolean;
+  pinned: boolean;
+  owner: string;
+  open(options?: { newTab?: boolean }): void;
+  menu?(at: MenuPlace): void;
+}) {
+  const [element, setElement] = useState<HTMLButtonElement | null>(null);
+  const near = useNearScreen(element);
+  const [drawn, setDrawn] = useState(false);
+  const { face, missing } = useArtifactFace(brief, near);
   const label = [brief.title, unread && '(unread)', pinned && '(pinned)'].filter(Boolean).join(' ');
   return (
     <li className="artifact-tile">

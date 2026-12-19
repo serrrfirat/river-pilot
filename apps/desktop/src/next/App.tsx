@@ -4,6 +4,7 @@ import { DaemonCapabilities, OpenThread, OpenWarp, ThreadTitles } from '../hooks
 import { ownerRuns, useAttachState, useDaemonCapabilities } from '../HostChip';
 import { REQUEST_OUTCOMES, followOutcomes } from '../outbox';
 import { reportUnscoped } from '../report';
+import { Toast } from '../Toast';
 import { WindowControls, useWindowMaximized } from '../WindowControls';
 import { WindowResizeEdges } from '../WindowResizeEdges';
 import { createThread } from './data/actions';
@@ -179,6 +180,7 @@ export function App() {
       <ChiefPage
         chief={chief}
         tab={route.page === 'chief' ? (route.tab ?? 'conversation') : 'conversation'}
+        artifact={route.page === 'chief' ? route.artifact : undefined}
         projects={projects}
         needs={needs}
       />
@@ -213,6 +215,7 @@ export function App() {
               )}
             </div>
             {customHeader && <WindowResizeEdges active={!maximized} fail={fail} />}
+            <Toast />
           </OpenWarp>
         </OpenThread>
       </ThreadTitles>

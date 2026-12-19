@@ -17,12 +17,16 @@ import { fileHost } from '../../hosts';
 import { CodeHeader, Markdown } from '../../Markdown';
 import { PictureThumbnail } from '../../PictureThumbnail';
 import { acknowledge, acknowledgeListed, pendingSends, settleHeld, useOutbox } from '../../outbox';
+import { useQuoteRequests } from '../../QuoteSelection';
 import { reportUnscoped } from '../../report';
 import { useThreadReferences } from '../../threadReferences';
 import type { Item, Thread } from '../../types';
 import { useTranscript } from '../../useTranscript';
 import { groupWork, type WorkRun } from '../../WorkBlock';
 import { isMac } from '../../keys';
+import { ArtifactCard } from '../artifacts/ArtifactCard';
+import { openBeside } from '../artifacts/beside';
+import { madeDocument } from '../artifacts/library';
 import { askInBranch, forkThread } from '../data/actions';
 import { isWorking, titleOf } from '../data/model';
 import { go } from '../data/route';
@@ -121,15 +125,42 @@ export const Conversation = memo(function Conversation({
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const [away, setAway] = useState(false);
+  // Where the view last went to the latest on its own: a scroll that lands there is not the
+  // user's, even when the column changed size again before it was heard.
+  const kept = useRef(-1);
+  const size = useRef({ width: 0, height: 0 });
+  const keepLatest = useCallback((element: HTMLDivElement) => {
+    element.scrollTop = element.scrollHeight;
+    kept.current = element.scrollTop;
+    size.current = { width: element.clientWidth, height: element.clientHeight };
+  }, []);
   // Keeps to the latest while the user is there: after each change, and on open.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element && pinned.current) element.scrollTop = element.scrollHeight;
-  }, [entries, pending]);
+    if (element && pinned.current) keepLatest(element);
+  }, [entries, pending, keepLatest]);
+  // ...and when the column changes size, as when an artifact opens beside it or a picture loads.
+  useEffect(() => {
+    const element = scroller.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const keep = new ResizeObserver(() => {
+      if (pinned.current) keepLatest(element);
+    });
+    keep.observe(element);
+    if (element.firstElementChild) keep.observe(element.firstElementChild);
+    return () => keep.disconnect();
+  }, [keepLatest]);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
-    const bottom = element.scrollHeight - element.scrollTop - element.clientHeight < AT_BOTTOM;
+    // A scroll heard after the column changed size, before the size change was, is the layout's.
+    const resized =
+      element.clientWidth !== size.current.width || element.clientHeight !== size.current.height;
+    size.current = { width: element.clientWidth, height: element.clientHeight };
+    if (pinned.current && resized) keepLatest(element);
+    const bottom =
+      (pinned.current && element.scrollTop === kept.current) ||
+      element.scrollHeight - element.scrollTop - element.clientHeight < AT_BOTTOM;
     pinned.current = bottom;
     setAway(!bottom);
     if (element.scrollTop < 400 && history.before !== null && !history.loading) {
@@ -144,7 +175,7 @@ export const Conversation = memo(function Conversation({
         })
         .catch(reportUnscoped);
     }
-  }, [history]);
+  }, [history, keepLatest]);
 
   const quote = useCallback(
     (text: string) => {
@@ -162,6 +193,10 @@ export const Conversation = memo(function Conversation({
     },
     [thread],
   );
+
+  // "Quote in message" on an artifact's page beside this conversation writes here.
+  useQuoteRequests(thread.id, quote);
+  useOpensNewArtifacts(thread.id, items);
 
   // A day divider goes before the first entry of each day.
   const days = useMemo(() => {
@@ -458,6 +493,9 @@ function Entry({
     case 'question':
     case 'approval':
       return <Asks item={item} />;
+    case 'tool':
+      // Of the tool calls kept out of the work, an artifact or plan it made shows as its card.
+      return madeDocument(item) ? <ArtifactCard item={item} thread={thread} /> : null;
     case 'compaction':
       return (
         <div className="day-div compact">
@@ -467,6 +505,40 @@ function Entry({
     default:
       return null;
   }
+}
+
+// How far back a new artifact may have been made and still open on its own: the time it takes
+// the transcript to arrive after the conversation opens.
+const NEW_ENOUGH_MS = 5000;
+
+/**
+ * Opens each artifact the conversation's thread makes while the user is on it, beside the chat,
+ * as the Claude app does. Ones already made when the conversation opened, and older ones that
+ * load as the user scrolls up, stay as their cards.
+ */
+function useOpensNewArtifacts(threadId: string, items: readonly Item[]) {
+  const seen = useRef<Set<string> | null>(null);
+  // When the conversation opened: the first time it heard its items.
+  const opened = useRef(0);
+  useEffect(() => {
+    if (!opened.current) opened.current = Date.now();
+    const made = items.flatMap((item) => {
+      const document = item.kind === 'tool' ? madeDocument(item) : undefined;
+      return document?.kind === 'brief' ? [{ id: document.id, at: item.at }] : [];
+    });
+    if (!seen.current) {
+      seen.current = new Set(
+        made
+          .filter(({ at }) => !at || Date.parse(at) < opened.current - NEW_ENOUGH_MS)
+          .map(({ id }) => id),
+      );
+    }
+    for (const { id, at } of made) {
+      if (seen.current.has(id)) continue;
+      seen.current.add(id);
+      if (at && Date.parse(at) >= opened.current - NEW_ENOUGH_MS) openBeside(threadId, id);
+    }
+  }, [threadId, items]);
 }
 
 /** A question or an approval in the conversation: answered there, or in Needs you. */
