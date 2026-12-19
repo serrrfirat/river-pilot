@@ -64,6 +64,10 @@ pub enum Api {
     Interactions,
     /// `POST /chat/completions`.
     Chat,
+    /// The user's own installed Claude Code, run as the thread's whole agent
+    /// (`river_pilot_harness::claude_code`): `baseUrl` names the program.
+    #[serde(rename = "claude-code")]
+    ClaudeCode,
 }
 
 impl Api {
@@ -73,6 +77,7 @@ impl Api {
             Self::Messages => "Messages",
             Self::Interactions => "Interactions",
             Self::Chat => "Chat Completions",
+            Self::ClaudeCode => "Claude Code",
         }
     }
 }
@@ -319,13 +324,26 @@ impl Provider {
             "providers: {:?} is not a valid provider id; use lowercase letters, digits and `-`",
             self.id
         );
-        let url = reqwest::Url::parse(&self.base_url)
-            .with_context(|| format!("providers.{}.baseUrl is not a URL", self.id))?;
-        ensure!(
-            matches!(url.scheme(), "http" | "https"),
-            "providers.{}.baseUrl must be an http or https URL",
-            self.id
-        );
+        if self.api == Api::ClaudeCode {
+            ensure!(
+                !self.base_url.trim().is_empty(),
+                "providers.{}.baseUrl names the Claude Code program; use `claude` or a path to it",
+                self.id
+            );
+            ensure!(
+                self.credential == Credential::None,
+                "providers.{}: Claude Code signs in on its own (`claude`, then /login); it takes no credential",
+                self.id
+            );
+        } else {
+            let url = reqwest::Url::parse(&self.base_url)
+                .with_context(|| format!("providers.{}.baseUrl is not a URL", self.id))?;
+            ensure!(
+                matches!(url.scheme(), "http" | "https"),
+                "providers.{}.baseUrl must be an http or https URL",
+                self.id
+            );
+        }
         for dialect in std::iter::once(&self.dialect).chain(self.owner_dialects.values()) {
             ensure!(
                 !river_pilot_harness::item::ReasoningSource::reserved(&dialect.reasoning_scope),

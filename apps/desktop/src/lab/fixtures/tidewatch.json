@@ -2962,6 +2962,30 @@
         "default": false
       },
       {
+        "id": "claude-code",
+        "name": "Claude Code",
+        "description": "Your installed Claude Code runs a thread on your own Claude plan.",
+        "connect": "local",
+        "order": 35,
+        "notice": "In a thread, Claude Code can't stop to ask before it uses a tool. Allow the tools it may use in its own settings, ~/.claude/settings.json.",
+        "noticeUrl": "https://code.claude.com/docs/en/permissions",
+        "icon": "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z",
+        "recommendedModel": "opus",
+        "providers": [
+          {
+            "id": "claude-code",
+            "name": "Claude Code",
+            "api": "claude-code",
+            "baseUrl": "claude",
+            "credential": "none",
+            "models": {
+              "fixed": ["opus", "sonnet", "haiku", "default"]
+            }
+          }
+        ],
+        "default": false
+      },
+      {
         "id": "ollama",
         "name": "Ollama",
         "description": "Models running locally in Ollama. No key needed.",

@@ -1,0 +1,33 @@
+# Your own installed Claude Code, run as a thread's whole agent: the
+# unmodified `claude` program on this computer, signed in on its own with
+# your Claude plan (`claude`, then /login). River Pilot never sees that
+# sign-in; it starts `claude` in the thread's folder and shows what it does
+# (`river_pilot_harness::claude_code`). Claude Code uses its own tools and
+# its own permission settings (~/.claude/settings.json).
+id = "claude-code"
+name = "Claude Code"
+description = "Your installed Claude Code runs a thread on your own Claude plan."
+connect = "local"
+order = 35
+notice = "In a thread, Claude Code can't stop to ask before it uses a tool. Allow the tools it may use in its own settings, ~/.claude/settings.json."
+noticeUrl = "https://code.claude.com/docs/en/permissions"
+# Its logo in Settings: Anthropic's, Claude Code being Anthropic's, from
+# Simple Icons (https://simpleicons.org).
+# SPDX-SnippetBegin
+# SPDX-SnippetCopyrightText: Simple Icons contributors
+# SPDX-License-Identifier: CC0-1.0
+icon = "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z"
+# SPDX-SnippetEnd
+recommendedModel = "opus"
+
+[[providers]]
+id = "claude-code"
+name = "Claude Code"
+api = "claude-code"
+# The program to run: `claude` along PATH, or a path to it.
+baseUrl = "claude"
+credential = "none"
+
+# Claude Code's own model aliases; `default` leaves the choice to it.
+[providers.models]
+fixed = ["opus", "sonnet", "haiku", "default"]

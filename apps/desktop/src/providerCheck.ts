@@ -2,17 +2,19 @@ import { backend } from './api';
 import type { ProviderConfig } from './types';
 
 /** What the user can do about a provider that could not list its models. */
-export type Problem = 'key' | 'env' | 'url' | 'network' | 'sign-in' | 'other';
+export type Problem = 'key' | 'env' | 'url' | 'network' | 'sign-in' | 'program' | 'other';
 
 /**
  * What an error listing a provider's models says the user can fix, by the
  * words the host's listing uses (`crates/core/src/providers.rs`, `fetch`,
  * and `river_pilot_harness::auth`): a key refused or not found, an address with
- * no model list, a server out of reach, an account to sign in to.
+ * no model list, a server out of reach, an account to sign in to, a program
+ * this computer does not have (`crates/core/src/claude_code.rs`).
  */
 export function problemOf(error: string): Problem {
   const text = error.toLowerCase();
   if (/is not set in the environment/.test(text)) return 'env';
+  if (/is not installed on this computer|did not start/.test(text)) return 'program';
   if (/sign in to |no sign-in named|account is not available/.test(text)) return 'sign-in';
   if (
     /http 40[13]\b/.test(text) ||
@@ -66,6 +68,8 @@ export function problemText(
         : `Couldn’t reach ${hostOf(provider.baseUrl)}. Check the address and your connection.`;
     case 'sign-in':
       return `Sign in to ${provider.name} to use it.`;
+    case 'program':
+      return `${provider.name} isn’t installed on this computer, or didn’t start. Install it, then try again.`;
     case 'other':
       return `Couldn’t list ${provider.name}’s models.`;
   }
@@ -84,6 +88,8 @@ export function problemLabel(error: string, local = false): string {
       return local ? 'Not running' : 'Can’t reach it';
     case 'sign-in':
       return 'Not signed in';
+    case 'program':
+      return 'Not installed';
     case 'other':
       return 'Can’t list models';
   }
