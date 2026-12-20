@@ -1421,6 +1421,7 @@ pub const EVENTS: &[&str] = &[
     crate::provider_billing::VERSION_EVENT,
     "river-pilot-chatgpt",
     crate::claude_account::EVENT,
+    crate::claude_import::EVENT,
     crate::peers::HOST_MODELS_CHANGED,
     "river-pilot-open-document",
     "river-pilot-peer-synced",
@@ -2985,6 +2986,8 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "claude_account_code"
                     | "claude_account_cancel"
                     | "claude_account_sign_out"
+                    | "claude_artifacts_list"
+                    | "claude_artifacts_import"
                     | "provider_sharing_set"
                     | "provider_billing"
                     | "provider_billing_checkout_subscription"
@@ -5708,6 +5711,8 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("claude_account_code", Replay::Unsafe),
     ("claude_account_cancel", Replay::Unsafe),
     ("claude_account_sign_out", Replay::Unsafe),
+    ("claude_artifacts_list", Replay::Unsafe),
+    ("claude_artifacts_import", Replay::Unsafe),
     ("web_search_remove_key", Replay::Unsafe),
     #[cfg(river_pilot_chatgpt_sign_in)]
     ("chatgpt_cancel", Replay::Unsafe),
@@ -5892,6 +5897,8 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("claude_account_code", &["code"]),
     ("claude_account_cancel", &[]),
     ("claude_account_sign_out", &[]),
+    ("claude_artifacts_list", &[]),
+    ("claude_artifacts_import", &["threadId", "artifacts"]),
     ("web_search_remove_key", &[]),
     ("open_external", &["path", "cwd", "host"]),
     ("open_image", &["path", "cwd", "host"]),
@@ -6693,6 +6700,16 @@ async fn backend_method(
         "claude_account_sign_out" => {
             crate::claude_account::account().sign_out(core).await?;
             Ok(json!({}))
+        }
+        "claude_artifacts_list" => {
+            crate::claude_import::list(core, &crate::share_claude::ClaudeAiShareProvider::new())
+                .await
+        }
+        "claude_artifacts_import" => {
+            let thread = params["threadId"]
+                .as_str()
+                .context("claude_artifacts_import takes the thread")?;
+            crate::claude_import::start(core, thread, crate::claude_import::picks(&params)?)
         }
         "web_search_set_key" => {
             let key = params["key"]

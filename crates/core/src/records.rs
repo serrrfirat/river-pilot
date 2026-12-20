@@ -472,7 +472,7 @@ pub(crate) const READ_THREAD_RESOLVED_QUESTIONS_LIMIT: usize = 5;
 /// Indexed predicate matching artifacts whose owning thread is not deleted.
 /// Uses `NOT EXISTS` on `threads(id)` primary key instead of scanning every
 /// thread row via `NOT IN (SELECT id FROM threads WHERE ...)`.
-const LIVE_ARTIFACT_PREDICATE: &str = "NOT EXISTS(\
+pub(crate) const LIVE_ARTIFACT_PREDICATE: &str = "NOT EXISTS(\
     SELECT 1 FROM threads t WHERE t.id=artifacts.thread_id AND json_extract(t.body,'$.deleted')=1\
 )";
 
@@ -1925,6 +1925,14 @@ impl Store {
                 .filter(|folder| !folder.is_empty())
             {
                 artifact["folder"] = json!(folder);
+            }
+            // Where it was brought over from on claude.ai stays with it.
+            if let Some(url) = existing
+                .as_ref()
+                .and_then(|v| v.get("claudeUrl"))
+                .and_then(Value::as_str)
+            {
+                artifact["claudeUrl"] = json!(url);
             }
             match input.get("html") {
                 Some(Value::String(html)) if !html.is_empty() => {
