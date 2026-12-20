@@ -571,6 +571,14 @@ impl Request {
             Self::Workflow { operation, .. } if operation == "start_voice_call" => {
                 crate::voice_call::TIMEOUT.as_secs() + 15
             }
+            Self::Workflow { operation, .. } if operation == "voice_talk" => {
+                crate::voice_parts::TALK_TIMEOUT.as_secs() + 15
+            }
+            Self::Workflow { operation, .. }
+                if operation == "voice_transcribe" || operation == "voice_speak" =>
+            {
+                crate::voice_parts::AUDIO_TIMEOUT.as_secs() + 15
+            }
             Self::Workflow { operation, .. } if operation == "artifact_tool" => {
                 crate::artifact_tools::TIMEOUT.as_secs() + 15
             }
@@ -629,6 +637,8 @@ impl Request {
                         | "welcome_connectivity"
                         // These ask the sign-in server.
                         | "provider_limits"
+                        | "chatgpt_resets"
+                        | "chatgpt_use_reset"
                         | "provider_billing"
                         | "provider_billing_checkout_subscription"
                         | "provider_billing_change_subscription"
@@ -860,6 +870,16 @@ impl Request {
             }
             Request::Backend { method, .. } if method == "process_memory" => {
                 Some(crate::link::PROCESS_MEMORY)
+            }
+            Request::Backend { method, params }
+                if method == "provider_limits" && params.get("chatgpt").is_some() =>
+            {
+                Some(crate::link::wire::CHATGPT_USAGE)
+            }
+            Request::Backend { method, .. }
+                if matches!(method.as_str(), "chatgpt_resets" | "chatgpt_use_reset") =>
+            {
+                Some(crate::link::wire::CHATGPT_RESETS)
             }
             Request::Backend { method, .. } if method == "check_provider" => {
                 Some(crate::link::CHECK_PROVIDER)
@@ -2992,6 +3012,8 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "claude_artifacts_copies"
                     | "open_page_in_browser"
                     | "provider_sharing_set"
+                    | "chatgpt_resets"
+                    | "chatgpt_use_reset"
                     | "provider_billing"
                     | "provider_billing_checkout_subscription"
                     | "provider_billing_change_subscription"
@@ -5701,6 +5723,10 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     #[cfg(river_pilot_chatgpt_sign_in)]
     ("chatgpt_status", Replay::Unsafe),
     #[cfg(river_pilot_chatgpt_sign_in)]
+    ("chatgpt_resets", Replay::Unsafe),
+    #[cfg(river_pilot_chatgpt_sign_in)]
+    ("chatgpt_use_reset", Replay::Unsafe),
+    #[cfg(river_pilot_chatgpt_sign_in)]
     ("chatgpt_relay_begin", Replay::Unsafe),
     #[cfg(river_pilot_chatgpt_sign_in)]
     ("chatgpt_relay_finish", Replay::Unsafe),
@@ -5801,6 +5827,8 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("team.pair.cancel", Replay::Unsafe),
     ("team.pair.join", Replay::Unsafe),
     ("team.metrics", Replay::Safe),
+    ("team.directory.status", Replay::Safe),
+    ("team.directory.sync", Replay::Unsafe),
 ];
 
 /// Backend method `method`'s `Replay`; `None` for a name that is no method.
@@ -5836,7 +5864,7 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("sign_in_relay_fail", &["account", "state", "error"]),
     ("sign_in_cancel", &["account"]),
     ("sign_in_sign_out", &["account"]),
-    ("provider_limits", &[]),
+    ("provider_limits", &["chatgpt"]),
     ("provider_billing", &[]),
     (
         "provider_billing_checkout_subscription",
@@ -5888,6 +5916,8 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("worktree_cleanup_report", &[]),
     ("worktree_cleanup_run", &[]),
     ("chatgpt_status", &[]),
+    ("chatgpt_resets", &[]),
+    ("chatgpt_use_reset", &["choice"]),
     ("chatgpt_relay_begin", &[]),
     ("chatgpt_relay_finish", &["state", "code"]),
     ("chatgpt_relay_fail", &["state", "error"]),
@@ -6505,7 +6535,20 @@ async fn backend_method(
             state.sign_ins.get(account(&params)?)?.sign_out().await?;
             Ok(json!({}))
         }
-        "provider_limits" => Ok(json!(crate::provider_limits::read_all(core).await)),
+        "provider_limits" => {
+            #[cfg(river_pilot_chatgpt_sign_in)]
+            if let Some(mode) = params.get("chatgpt") {
+                let force = match mode.as_str() {
+                    Some("read") => false,
+                    Some("refresh") => true,
+                    _ => bail!("Invalid ChatGPT usage mode"),
+                };
+                return Ok(json!(
+                    crate::provider_limits::read_with_chatgpt(core, force).await
+                ));
+            }
+            Ok(json!(crate::provider_limits::read_all(core).await))
+        }
         "provider_billing" => Ok(json!(crate::provider_billing::read_all(core).await)),
         "provider_billing_checkout_subscription" => Ok(json!(
             crate::provider_billing::checkout_subscription(
@@ -6655,6 +6698,15 @@ async fn backend_method(
         "extension_metadata" => Ok(serde_json::to_value(crate::modules::ui_metadata())?),
         #[cfg(river_pilot_chatgpt_sign_in)]
         "chatgpt_status" => Ok(serde_json::to_value(state.chatgpt.status())?),
+        #[cfg(river_pilot_chatgpt_sign_in)]
+        "chatgpt_resets" => Ok(json!(state.chatgpt.saved_resets().await?)),
+        #[cfg(river_pilot_chatgpt_sign_in)]
+        "chatgpt_use_reset" => Ok(json!(
+            state
+                .chatgpt
+                .use_reset(params["choice"].as_str().context("takes choice")?)
+                .await?
+        )),
         #[cfg(river_pilot_chatgpt_sign_in)]
         "chatgpt_relay_begin" => Ok(json!(state.chatgpt.begin_relayed().await?)),
         #[cfg(river_pilot_chatgpt_sign_in)]

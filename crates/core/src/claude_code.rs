@@ -87,6 +87,8 @@ pub(crate) struct Start {
     pub instructions: String,
     pub read_only: bool,
     pub history: Vec<river_pilot_harness::Item>,
+    /// The model's provider, id and display name, stamped on its calls.
+    pub provider: Option<(String, String)>,
 }
 
 /// Starts the session for a thread, its events on `events`.
@@ -107,6 +109,7 @@ pub(crate) fn spawn(
         claude_home: claude_code::default_claude_home(),
         artifacts: crate::share_claude::enabled(core),
         mcp: Some(mcp),
+        provider: start.provider,
     };
     let notified = core.clone();
     let signed_in: claude_code::SignedIn = Arc::new(move |signed_in| {

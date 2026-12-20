@@ -22,9 +22,11 @@ import { ComputersGroups } from './ComputersPage';
 import { PhonesGroup } from './PhonesPage';
 import { ConnectorsPage } from './ConnectorsPage';
 import { Providers } from './ProvidersPage';
+import { UsagePage } from './UsagePage';
 import { DeleteRows, UpdateRows } from './PrivacyParts';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
 import { Group, Row, Select, SettingsContext, Switch } from './parts';
+import { VoiceCalls } from '../voice/VoiceCalls';
 
 const save = (patch: Record<string, unknown>) => void setConfig(patch).catch(reportUnscoped);
 
@@ -170,6 +172,7 @@ export function SettingsPanel({ page }: { page: SettingsPage }) {
                 <SettingsContext.Provider value={highlight}>
                   {page === 'general' && <General />}
                   {page === 'models' && <Models />}
+                  {page === 'usage' && <UsagePage />}
                   {page === 'connectors' && <ConnectorsPage />}
                   {page === 'agents' && <Agents />}
                   {page === 'computers' && <Computers />}
@@ -424,6 +427,7 @@ function Models() {
           />
         </Row>
       </Group>
+      <VoiceCalls models={options('')} />
     </>
   );
 }

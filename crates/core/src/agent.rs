@@ -981,7 +981,9 @@ impl Agent {
     /// - a failed wake's Failed (`settle_failed_wake`);
     /// - a held wake's stale mark cleared to Idle (`clear_stale_running`);
     /// - an ended session's Disconnected (`finish_session`);
-    /// - a dismissed question's Idle (`settle_dismissed`).
+    /// - a dismissed question's Idle (`settle_dismissed`);
+    /// - a refused/held reserved delivery's Running unwound to Idle
+    ///   (`unwind_reserved_running`).
     ///
     /// The caller holds the thread's delivery lock (`_delivery`), so no Send
     /// is starting a session, and passes the store's lock it held for its own
@@ -1066,6 +1068,65 @@ impl Agent {
             Err(error) => {
                 crate::errors::internal(core, Some(id), "Recording agent activity failed", &error);
             }
+        }
+        Ok(())
+    }
+
+    /// Unwinds a reservation's `Status::Running` mark back to `Status::Idle`
+    /// when a reserved delivery was refused or held without a Stop (`stop_epoch`
+    /// unchanged) and no turn was admitted (`admissions == reserved_at`).
+    ///
+    /// Unlike `emit_unless_stopped`, this runs even when `queue_paused` was set
+    /// by the refusal itself (for example, revoking an external turn on a
+    /// persistent thread sets `queue_paused = true`). Uses `LiveSession::Busy`
+    /// so a cached idle session from an earlier finished turn does not block
+    /// the unwind while active turns and shutdown stay protected, and updates
+    /// only the thread's shown state (like `clear_stale_running`) rather than
+    /// recording a full `Status::Idle` turn-end event so unrelated open
+    /// requests from other callers are never spuriously settled.
+    pub(crate) fn unwind_reserved_running(
+        &self,
+        core: &Core,
+        id: &str,
+        stops: u64,
+        reserved_at: u64,
+        delivery: &OwnedMutexGuard<()>,
+    ) -> Result<()> {
+        let unwound = {
+            let store = core.state.store.lock();
+            let Some(mut thread) = store.find_thread(id)? else {
+                return Ok(());
+            };
+            if self.stop_epoch(id) != stops
+                || self.admissions(id) != reserved_at
+                || thread.status != Status::Running
+            {
+                return Ok(());
+            }
+            self.unless_turn_live(store, delivery, id, LiveSession::Busy, |store| {
+                thread.status = if !thread.queue_paused && store.unresolved_work(id)? {
+                    Status::Delegating
+                } else {
+                    Status::Idle
+                };
+                thread.active_turn = false;
+                thread.compacting = false;
+                thread.running_tools.clear();
+                thread.waiting_on_tools = false;
+                store.arm_tick(&mut thread)?;
+                store.atomically("unwind_reserved_running", |store| {
+                    store.save_thread(&thread)?;
+                    store.sync_flag_schema_version()
+                })?;
+                Ok(thread)
+            })?
+        };
+        if let Some(thread) = unwound {
+            let _ = crate::warps::emit_threads(core, std::slice::from_ref(&thread));
+            let _ = core.emit(
+                "river-pilot-event",
+                json!({"threadId": id, "kind": "status", "status": thread.status}),
+            );
         }
         Ok(())
     }
@@ -1601,7 +1662,12 @@ impl Agent {
             && provider.api == crate::provider::Api::ClaudeCode
         {
             let (program, id) = (provider.base_url.trim().to_owned(), id.to_owned());
-            return self.start_claude_code(core, thread, epoch, config, shape, stored, program, id);
+            let leads = crate::provider::group_leads(&config.providers);
+            let lead = leads.get(provider.id.as_str()).copied().unwrap_or(provider);
+            let identity = (lead.id.clone(), lead.display_name().to_owned());
+            return self.start_claude_code(
+                core, thread, epoch, config, shape, stored, program, id, identity,
+            );
         }
         config.validate_context_window(&model, thread.context_window)?;
         let window = shape.window;
@@ -1820,6 +1886,7 @@ impl Agent {
         stored: Stored,
         program: String,
         model: String,
+        provider: (String, String),
     ) -> Result<Handle> {
         anyhow::ensure!(
             !shape.external_team,
@@ -1846,6 +1913,7 @@ impl Agent {
                 instructions: thread.instructions.clone(),
                 read_only,
                 history: stored.history.active,
+                provider: Some(provider),
             },
             events_tx,
         );

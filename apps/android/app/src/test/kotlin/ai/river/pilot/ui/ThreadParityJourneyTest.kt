@@ -9,6 +9,7 @@ import ai.river.pilot.kit.cleanHostDisplayName
 import android.app.Application
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
@@ -28,6 +29,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -87,9 +89,15 @@ class ThreadParityJourneyTest : RiverPilotJourneyBase() {
         connect()
         val key = ThreadKey(host.id, host.runningThread)
         menu(key.thread)
-        compose.onNodeWithTag("row-thread-alerts").performClick()
+        val alerts = compose.onNodeWithTag("row-thread-alerts")
+        alerts.assertHeightIsAtLeast(48.dp).assertTextContains("Default").performClick()
         compose.onNodeWithTag("thread-alert-Default").assertIsSelected()
-        compose.onNodeWithTag("thread-alert-Mute").performClick()
+        compose.onNodeWithTag("thread-alert-back").performClick()
+        compose.onNodeWithTag("thread-alert-Default").assertDoesNotExist()
+        compose.onNodeWithText("Peek latest").assertIsDisplayed()
+        alerts.performClick()
+        compose.onNodeWithTag("thread-alert-Mute").assertHeightIsAtLeast(48.dp).performClick()
+        alerts.assertDoesNotExist()
         assertNull(model.route)
         assertEquals(ThreadAlertChoice.Mute, model.alerts.choice(key))
         assertEquals(
@@ -99,11 +107,28 @@ class ThreadParityJourneyTest : RiverPilotJourneyBase() {
         assertNull(model.alerts.choice(ThreadKey(host.secondHost, key.thread)))
         open(key.thread)
         compose.onNodeWithTag("thread-menu").performClick()
-        compose.onNodeWithTag("menu-thread-alerts").performScrollTo().performClick()
+        compose
+            .onNodeWithTag("menu-thread-alerts")
+            .performScrollTo()
+            .assertTextContains("Mute")
+            .performClick()
         compose.onNodeWithTag("thread-alert-Mute").assertIsSelected()
         compose.onNodeWithTag("thread-alert-Always").performClick()
         assertEquals(ThreadAlertChoice.Always, model.alerts.choice(key))
         assertFalse(model.alerts.enabled)
+    }
+
+    @Test
+    fun notificationChoicesStayOpenWhenTheHostDisconnects() {
+        connect()
+        val key = ThreadKey(host.id, host.runningThread)
+        menu(key.thread)
+        compose.onNodeWithTag("row-thread-alerts").performClick()
+        compose.onNodeWithTag("thread-alert-Default").assertIsSelected()
+        host.publishOffline()
+        settled { model.store.host(host.id)?.online == false }
+        compose.onNodeWithTag("thread-alert-Mute").performClick()
+        assertEquals(ThreadAlertChoice.Mute, model.alerts.choice(key))
     }
 
     @Test
@@ -138,7 +163,7 @@ class ThreadParityJourneyTest : RiverPilotJourneyBase() {
     }
 
     @Test
-    fun rowsCountOnlyOpenRequestsAndAlertsAndAnnounceTheOwnersPullRequest() {
+    fun rowsCountOpenControlsSeparatelyFromAlertsAndAnnounceTheOwnersPullRequest() {
         connect()
         settled { model.dashboard.snapshots.value.containsKey(host.id) }
         fun state(id: String) =
@@ -149,17 +174,17 @@ class ThreadParityJourneyTest : RiverPilotJourneyBase() {
         assertTrue(state(host.waitingThread).contains("Pull request 12, Ready to merge"))
         assertTrue(state(host.waitingThread).contains("1 waiting"))
         assertFalse(state(host.approvalThread).contains("Pull request"))
-        assertTrue(state(host.approvalThread).contains("2 waiting"))
+        assertTrue(state(host.approvalThread).contains("1 waiting"))
         compose
             .onNode(
-                hasAnyAncestor(hasTestTag("thread-${host.approvalThread}")) and hasText("2"),
+                hasAnyAncestor(hasTestTag("thread-${host.approvalThread}")) and hasText("1"),
                 useUnmergedTree = true,
             )
             .assertIsDisplayed()
         host.resolveRequest("ap1")
         host.resolveRequest("q1")
         settled { model.store.host(host.id)?.snapshot?.items?.none { it.isPendingRequest } == true }
-        assertTrue(state(host.approvalThread).contains("1 waiting"))
+        assertFalse(state(host.approvalThread).contains("waiting"))
         assertFalse(state(host.waitingThread).contains("waiting"))
         assertTrue(state(host.waitingThread).contains("Pull request 12"))
 
@@ -173,7 +198,8 @@ class ThreadParityJourneyTest : RiverPilotJourneyBase() {
         compose.onNodeWithTag("sidebar-options").performClick()
         compose.onNodeWithText("Retired").performScrollTo().performClick()
         waitFor("thread-$id")
-        assertTrue(state(id).contains("1 waiting"))
+        assertTrue(state(id).contains("Retired"))
+        assertFalse(state(id).contains("waiting"))
     }
 
     @Test
@@ -187,11 +213,22 @@ class ThreadParityJourneyTest : RiverPilotJourneyBase() {
                 threadHost = host.secondHost,
                 lastCheckedAt = "2026-10-01T10:00:00Z",
             )
+        val first = pr.copy(url = "https://github.com/a/project/pull/2", lastCheckedAt = null)
         val rows =
-            listOf(HostedPR(host.id, newer), HostedPR(host.secondHost, pr), HostedPR(host.id, pr))
-        val latest = latestThreadPRs(rows)
-        assertEquals(newer, latest[ThreadKey(host.secondHost, pr.threadId)])
-        assertEquals(pr, latest[ThreadKey(host.id, pr.threadId)])
+            listOf(
+                HostedPR(host.id, newer),
+                HostedPR(host.secondHost, pr),
+                HostedPR(host.id, pr),
+                HostedPR(host.id, first),
+            )
+        val grouped = openThreadPRs(rows)
+        assertEquals(listOf(newer), grouped[ThreadKey(host.secondHost, pr.threadId)])
+        assertEquals(listOf(first, pr), grouped[ThreadKey(host.id, pr.threadId)])
+        val key = ThreadKey(host.secondHost, pr.threadId)
+        assertTrue(openThreadPRs(rows, setOf(host.id)).getValue(key).single().checkUnavailable)
+        assertFalse(
+            openThreadPRs(rows, setOf(host.secondHost)).getValue(key).single().checkUnavailable
+        )
     }
 
     @Test

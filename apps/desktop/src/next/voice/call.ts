@@ -6,6 +6,15 @@ import { send } from '../data/actions';
 import { isWorking } from '../data/model';
 import { appStore, transcripts } from '../data/store';
 import { chiefNews } from './news';
+import { partsPeer } from './parts';
+import {
+  deviceListener,
+  deviceSpeaker,
+  providerListener,
+  providerSpeaker,
+  talkThrough,
+} from './partsBrowser';
+import { canListenHere, partModel, voiceSettings, wayOf } from './settings';
 import {
   chiefNote,
   handedOver,
@@ -38,7 +47,11 @@ export type CallFailure =
   /** No ChatGPT sign-in or OpenAI key to call with. */
   | 'account'
   /** OpenAI could not be reached, or the call dropped. */
-  | 'connection';
+  | 'connection'
+  /** A call built from parts has no way to hear the user: no speech recognition here, no provider. */
+  | 'listening'
+  /** A call built from parts has no model to talk with: the Chief's is Claude Code, and none is picked. */
+  | 'talking';
 
 export interface CallState {
   /** The Chief's thread the call is with. */
@@ -69,12 +82,14 @@ export interface Peer {
   /** Sends a message on the data channel, once it is open. */
   send(message: object): void;
   close(): void;
+  /** Mutes listening that does not run on the microphone's tracks (a call built from parts). */
+  setMuted?(muted: boolean): void;
 }
 
 export interface PeerEvents {
   message(data: string): void;
-  /** The connection is gone, unasked. */
-  dropped(): void;
+  /** The connection is gone, unasked; why, when the connection knows. */
+  dropped(failure?: CallFailure): void;
   /** The voice's audio arrived. */
   audio(stream: MediaStream): void;
 }
@@ -82,7 +97,7 @@ export interface PeerEvents {
 /** What a call needs from the world, so tests can stand in for it. */
 export interface CallDeps {
   microphone(): Promise<MediaStream>;
-  peer(microphone: MediaStream, events: PeerEvents): Peer;
+  peer(microphone: MediaStream, events: PeerEvents, threadId: string): Peer;
   open(threadId: string, sdp: string): Promise<{ sdp: string; wire: Wire; via: string }>;
   tell(threadId: string, words: string): Promise<void>;
   items(threadId: string): readonly Item[];
@@ -98,6 +113,7 @@ let current: CallState | null = null;
 const listeners = new Set<() => void>();
 let hangup: (() => void) | null = null;
 let microphoneTracks: MediaStreamTrack[] = [];
+let currentPeer: Peer | null = null;
 
 function set(next: CallState | null) {
   current = next;
@@ -127,7 +143,14 @@ export function failureOf(error: unknown): CallFailure {
   const name = (error as { name?: unknown } | null)?.name;
   if (name === 'NotAllowedError' || name === 'NotFoundError' || name === 'SecurityError')
     return 'microphone';
-  if (/ChatGPT sign-in or an OpenAI API key/.test(String(error))) return 'account';
+  if (
+    /ChatGPT sign-in or an OpenAI API key|not among your providers|has no voice calls|Sign in to .* again/.test(
+      String(error),
+    )
+  )
+    return 'account';
+  if (/cannot listen|no speech recognition/i.test(String(error))) return 'listening';
+  if (/No model can talk/.test(String(error))) return 'talking';
   return 'connection';
 }
 
@@ -224,7 +247,7 @@ export function startCall(threadId: string, deps: CallDeps = browserDeps) {
         sendAll(silenced(wire, event.id));
         break;
       case 'heard':
-        heard = event.final ? event.text : heard + event.text;
+        heard = event.final || event.whole ? event.text : heard + event.text;
         patch(threadId, { heard, last: 'user' });
         if (event.final) heard = '';
         break;
@@ -261,6 +284,7 @@ export function startCall(threadId: string, deps: CallDeps = browserDeps) {
       sendAll(hangUp(wire));
       peer.close();
     }
+    if (currentPeer === peer) currentPeer = null;
     microphoneTracks.forEach((track) => track.stop());
     microphoneTracks = [];
     deps.play(null);
@@ -286,11 +310,16 @@ export function startCall(threadId: string, deps: CallDeps = browserDeps) {
     microphoneTracks = microphone.getTracks();
     microphoneTracks.forEach((track) => (track.enabled = !current?.muted));
     try {
-      peer = deps.peer(microphone, {
-        message: (data) => readEvent(wire, data).forEach(onEvent),
-        dropped: () => fail('connection'),
-        audio: (stream) => deps.play(stream),
-      });
+      peer = deps.peer(
+        microphone,
+        {
+          message: (data) => readEvent(wire, data).forEach(onEvent),
+          dropped: (failure) => fail(failure ?? 'connection'),
+          audio: (stream) => deps.play(stream),
+        },
+        threadId,
+      );
+      currentPeer = peer;
       const offer = await peer.offer();
       const opened = await deps.open(threadId, offer);
       if (ended) return;
@@ -316,6 +345,7 @@ export function endCall() {
 export function setMuted(muted: boolean) {
   if (!current) return;
   microphoneTracks.forEach((track) => (track.enabled = !muted));
+  currentPeer?.setMuted?.(muted);
   set({ ...current, muted });
 }
 
@@ -328,7 +358,11 @@ export function setMuted(muted: boolean) {
 let player: HTMLAudioElement | null = null;
 
 /** The voice's audio, and the microphone's, for the call bar's levels. */
-const streams: { out: MediaStream | null; mic: MediaStream | null } = { out: null, mic: null };
+const streams: { out: MediaStream | null; mic: MediaStream | null; speaking: boolean } = {
+  out: null,
+  mic: null,
+  speaking: false,
+};
 export const callStreams = () => streams;
 
 function browserPeer(microphone: MediaStream, events: PeerEvents): Peer {
@@ -377,14 +411,104 @@ function browserPeer(microphone: MediaStream, events: PeerEvents): Peer {
   };
 }
 
+/** `reference` (`provider/model`) as people read it: `model · Provider`. */
+export function modelLabel(reference: string, providers: readonly { id: string; name?: string }[]) {
+  const slash = reference.indexOf('/');
+  if (slash < 0) return reference;
+  const id = reference.slice(0, slash);
+  const provider = providers.find((entry) => entry.id === id);
+  return `${reference.slice(slash + 1)} · ${provider?.name || id}`;
+}
+
+/**
+ * The model that talks on a call built from parts with the Chief in `threadId`: the one picked,
+ * else the Chief's own, else the default for new threads; never Claude Code, which cannot talk.
+ */
+export function talkingModel(threadId: string): string {
+  const { config, threads } = appStore.get();
+  const talks = (reference: string | undefined) => {
+    if (!reference) return false;
+    const id = reference.split('/')[0];
+    const provider = config.providers.find((entry) => entry.id === id);
+    return !!provider && provider.api !== 'claude-code';
+  };
+  const picked = voiceSettings().talk;
+  if (picked) return picked;
+  const chief = threads.find((entry) => entry.id === threadId)?.model;
+  if (talks(chief)) return chief ?? '';
+  return talks(config.defaultModel) ? config.defaultModel : '';
+}
+
 export const browserDeps: CallDeps = {
   microphone: () =>
     navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
     }),
-  peer: browserPeer,
-  open: (threadId, sdp) =>
-    workflow<{ sdp: string; wire: Wire; via: string }>(threadId, 'start_voice_call', { sdp }),
+  peer(microphone, events, threadId) {
+    const providers = appStore.get().config.providers;
+    const settings = voiceSettings();
+    if (wayOf(settings, providers) === 'one') return browserPeer(microphone, events);
+    streams.mic = microphone;
+    const listen = partModel(settings.listen, providers, 'listen');
+    const speakWith = partModel(settings.speak, providers, 'speak');
+    const peer = partsPeer(events, {
+      listener: (heard) =>
+        listen
+          ? providerListener(heard, microphone, (audio) =>
+              workflow<{ text: string }>(threadId, 'voice_transcribe', {
+                audio,
+                mime: 'audio/wav',
+                model: listen,
+                language: navigator.language.split('-')[0],
+              }).then((written) => written.text),
+            )
+          : deviceListener(heard),
+      speaker: () =>
+        speakWith
+          ? providerSpeaker((text) =>
+              workflow<{ audio: string; mime: string }>(threadId, 'voice_speak', {
+                text,
+                model: speakWith,
+                voice: settings.speak.voice ?? '',
+              }),
+            )
+          : deviceSpeaker(settings.speak.voice),
+      talk: talkThrough(threadId, talkingModel(threadId)),
+      speaking: (on) => (streams.speaking = on),
+    });
+    return {
+      ...peer,
+      close() {
+        peer.close();
+        streams.mic = null;
+        streams.speaking = false;
+      },
+    };
+  },
+  open(threadId, sdp) {
+    const { config } = appStore.get();
+    const settings = voiceSettings();
+    if (wayOf(settings, config.providers) === 'one')
+      return workflow<{ sdp: string; wire: Wire; via: string }>(threadId, 'start_voice_call', {
+        sdp,
+        provider: settings.realtime.provider,
+        model: settings.realtime.model,
+      });
+    if (!settings.listen.provider && !canListenHere())
+      return Promise.reject(
+        new Error('This computer cannot listen: pick a provider for Listen under Voice calls'),
+      );
+    const talk = talkingModel(threadId);
+    if (!talk)
+      return Promise.reject(
+        new Error('No model can talk on calls: pick one for Talk under Voice calls'),
+      );
+    return Promise.resolve({
+      sdp: '',
+      wire: 'realtime' as const,
+      via: modelLabel(talk, config.providers),
+    });
+  },
   tell: (threadId, words) => send({ id: threadId }, words),
   items: (threadId) => transcripts.get(threadId).items,
   subscribeItems: (threadId, listener) => transcripts.subscribe(threadId, listener),

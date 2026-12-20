@@ -42,7 +42,8 @@ pub const SILENCE_TOOL: &str = "remain_silent";
 const BOUNDARY: &str = "river-pilot-voice-call";
 
 /// What the voice model is told: who it is, and that the thread does the work.
-const INSTRUCTIONS: &str = "You are the voice of River Pilot's Chief of Staff, talking with the \
+pub(crate) const INSTRUCTIONS: &str =
+    "You are the voice of River Pilot's Chief of Staff, talking with the \
 user in a live call. The Chief runs the user's projects through worker threads; you are how the \
 user talks to it. Speak as the Chief, in the first person, and never mention a backend, a second \
 model, or tools.
@@ -87,6 +88,14 @@ impl Wire {
 #[derive(Deserialize)]
 struct Start {
     sdp: String,
+    /// A provider the user picked for calls (Settings › Models › Voice
+    /// calls): any server that speaks the Realtime API. Without one, the
+    /// call picks ChatGPT, then an OpenAI key.
+    #[serde(default)]
+    provider: Option<String>,
+    /// The realtime model to ask that provider for.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 /// The provider and wire a call opens with: a signed-in ChatGPT account
@@ -112,11 +121,42 @@ pub(crate) fn pick_route(
         .map(|provider| (provider.clone(), Wire::Realtime))
 }
 
-/// The session a call on the Realtime API opens with.
-pub(crate) fn realtime_session() -> Value {
+/// The provider the user picked for calls, `id`: a ChatGPT sign-in holds a
+/// `live` call, any other provider a Realtime API one at its own address.
+pub(crate) fn chosen_route(
+    providers: &[Provider],
+    id: &str,
+    signed_in: impl Fn(&Provider) -> bool,
+) -> Result<(Provider, Wire)> {
+    let provider = providers
+        .iter()
+        .find(|provider| provider.id == id)
+        .with_context(|| format!("The voice provider {id:?} is not among your providers"))?;
+    ensure!(
+        provider.api != crate::provider::Api::ClaudeCode,
+        "Claude Code cannot hold a voice call; pick another voice provider"
+    );
+    if provider.account().is_some() {
+        ensure!(
+            provider.preset == "chatgpt",
+            "{} has no voice calls; pick another voice provider",
+            provider.display_name()
+        );
+        ensure!(
+            signed_in(provider),
+            "Sign in to {} again to call with it",
+            provider.display_name()
+        );
+        return Ok((provider.clone(), Wire::Live));
+    }
+    Ok((provider.clone(), Wire::Realtime))
+}
+
+/// The session a call on the Realtime API opens with, on `model`.
+pub(crate) fn realtime_session(model: &str) -> Value {
     json!({
         "type": "realtime",
-        "model": REALTIME_MODEL,
+        "model": model,
         "instructions": INSTRUCTIONS,
         "output_modalities": ["audio"],
         "audio": {
@@ -132,36 +172,42 @@ pub(crate) fn realtime_session() -> Value {
             },
             "output": {"voice": VOICE},
         },
-        "tools": [
-            {
-                "type": "function",
-                "name": ASK_TOOL,
-                "description": "Hand the user's request to the Chief of Staff, which does the \
-    work. Use it for every task, question about their work, or change of plan. Pass the user's own \
-    words. While the Chief works, this steers its work; the Chief's updates arrive as [CHIEF] \
-    messages, and the call's result says when it is done.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "request": {
-                            "type": "string",
-                            "description": "The user's request, in their own words.",
-                        },
-                    },
-                    "required": ["request"],
-                    "additionalProperties": false,
-                },
-            },
-            {
-                "type": "function",
-                "name": SILENCE_TOOL,
-                "description": "Say nothing. Use it after a hidden or control message, or \
-    when speaking would interrupt the user.",
-                "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
-            },
-        ],
+        "tools": tools(),
         "tool_choice": "auto",
     })
+}
+
+/// The voice model's two tools: hand the user's words to the Chief, or say
+/// nothing. A call built from parts gives them to its talking model too.
+pub(crate) fn tools() -> Vec<Value> {
+    vec![
+        json!({
+            "type": "function",
+            "name": ASK_TOOL,
+            "description": "Hand the user's request to the Chief of Staff, which does the \
+        work. Use it for every task, question about their work, or change of plan. Pass the user's own \
+        words. While the Chief works, this steers its work; the Chief's updates arrive as [CHIEF] \
+        messages, and the call's result says when it is done.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "request": {
+                        "type": "string",
+                        "description": "The user's request, in their own words.",
+                    },
+                },
+                "required": ["request"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
+            "type": "function",
+            "name": SILENCE_TOOL,
+            "description": "Say nothing. Use it after a hidden or control message, or \
+        when speaking would interrupt the user.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": false},
+        }),
+    ]
 }
 
 /// The session a call on the ChatGPT backend opens with: the window hands
@@ -215,16 +261,28 @@ pub(crate) async fn start_voice_call(core: &Core, thread: &str, input: &Value) -
         .context("Thread not found")?;
     let accounts = core.state.catalog.accounts.clone();
     let providers = core.state.config.lock().providers.clone();
-    let Some((provider, wire)) = pick_route(&providers, |provider| {
+    let signed_in = |provider: &Provider| {
         provider
             .account()
             .and_then(|name| accounts.get(name))
             .is_some_and(|account| account.ready())
-    }) else {
+    };
+    let picked = match start.provider.as_deref().filter(|id| !id.is_empty()) {
+        Some(id) => Some(chosen_route(&providers, id, signed_in)?),
+        None => pick_route(&providers, signed_in),
+    };
+    let Some((provider, wire)) = picked else {
         bail!(
             "Voice calls need a ChatGPT sign-in or an OpenAI API key. Add one under Settings → Providers."
         );
     };
+    let model = start
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .unwrap_or(REALTIME_MODEL)
+        .to_owned();
     let session: Option<Arc<dyn SessionAuth>> = provider
         .account()
         .and_then(|name| accounts.get(name))
@@ -259,7 +317,7 @@ pub(crate) async fn start_voice_call(core: &Core, thread: &str, input: &Value) -
         }
         Wire::Realtime => {
             let url = format!("{base}/realtime/calls");
-            let body = multipart(&start.sdp, &realtime_session());
+            let body = multipart(&start.sdp, &realtime_session(&model));
             authorizer
                 .send(
                     "OpenAI Realtime",
@@ -309,7 +367,7 @@ pub(crate) async fn start_voice_call(core: &Core, thread: &str, input: &Value) -
         "callId": call_id(location.as_deref()),
         "wire": wire.label(),
         "via": provider.display_name(),
-        "model": matches!(wire, Wire::Realtime).then_some(REALTIME_MODEL),
+        "model": matches!(wire, Wire::Realtime).then_some(model),
     }))
 }
 

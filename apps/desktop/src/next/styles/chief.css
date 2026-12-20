@@ -70,6 +70,90 @@
   transform: translateY(0.07em);
 }
 
+/* the dot display on a line of work (ui/workDots.tsx): light moves through a 4 by 4 grid,
+   brightest in the Chief's colour, in a way of its own for each kind of work */
+.rp .wd {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, 2px);
+  grid-auto-rows: 2px;
+  gap: 1.5px;
+  width: 12.5px;
+  height: 12.5px;
+  --wd-hot: var(--chief-ink);
+}
+.rp .wd i {
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.25;
+  transform: scale(0.8);
+  animation: wd-wave 1.6s linear infinite;
+}
+.rp .wd i.off {
+  animation: none;
+}
+.rp .wd.is-trail i:not(.off) {
+  animation-name: wd-trail;
+}
+.rp .wd.is-fill i:not(.off) {
+  animation-name: wd-fill;
+}
+.rp .wd[data-kind='retry'] {
+  --wd-hot: var(--warn, #f5a524);
+}
+@keyframes wd-wave {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  18% {
+    opacity: 1;
+    transform: scale(1.15);
+    background: var(--wd-hot);
+  }
+  45%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+}
+@keyframes wd-trail {
+  0% {
+    opacity: 1;
+    transform: scale(1.15);
+    background: var(--wd-hot);
+  }
+  35%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+}
+@keyframes wd-fill {
+  0% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  6%,
+  80% {
+    opacity: 1;
+    transform: scale(1);
+    background: var(--wd-hot);
+  }
+  90%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .wd i:not(.off) {
+    animation: none;
+    opacity: var(--still, 0.25);
+    transform: none;
+  }
+}
+
 /* Settings › Look: the accent swatches */
 .rp .swatches {
   display: flex;

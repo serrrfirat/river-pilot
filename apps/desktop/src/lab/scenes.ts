@@ -48,6 +48,7 @@ import { claudeArtifactsLab } from './fixtures/claudeArtifacts';
 import { dailyLab } from './fixtures/daily';
 import { memoryLab } from './fixtures/memory';
 import { decisionsLab } from './fixtures/decisions';
+import { usageAnalytics, usageProviders } from './fixtures/usage';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
 import palette from './fixtures/palette.json';
@@ -574,6 +575,37 @@ function populated(): Scene {
   return { ...base, threads: { ...base.threads, ...threadReads } };
 }
 
+/** Settings › Usage in the new app: two subscriptions' windows, a month of models across four projects. */
+function usageScene(): Scene {
+  const { threadReads, ...state } = crowdedScene(
+    rows,
+    snapshot,
+    transcripts,
+    recorded.threads as Record<string, Record<string, unknown>>,
+  );
+  const base = scene(
+    'Settings › Usage in the new app (open Settings, then Usage): ChatGPT runs out before its week resets, Claude Code lasts, and a month of six models across four projects.',
+    {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        config: {
+          ...state.snapshot.config,
+          providers: [...usageProviders, ...state.snapshot.config.providers],
+        },
+      },
+    },
+  );
+  return {
+    ...base,
+    threads: {
+      ...base.threads,
+      ...threadReads,
+      '': { ...base.threads[''], ...threadReads[''], analytics: usageAnalytics },
+    },
+  };
+}
+
 /** About eighty threads in four projects, run by a Chief of Staff. */
 function crowded(): Scene {
   const { threadReads, ...state } = crowdedScene(
@@ -659,7 +691,7 @@ function chiefInWarp(): Scene {
   return { ...base, threads: { ...base.threads, ...threadReads } };
 }
 
-function chiefDecisions(delegate = true): Scene {
+function chiefDecisions(delegate = true, lone?: string): Scene {
   const { threadReads, ...state } = staffScene(
     rows,
     snapshot,
@@ -680,11 +712,21 @@ function chiefDecisions(delegate = true): Scene {
     ) as typeof state.rows.entries,
   };
   const chief = threads.find((thread) => thread.id === CHIEF)!;
-  const { page, needs } = chiefEvening(chief, threads);
+  const evening = chiefEvening(chief, threads);
+  const open = (item: Item) => !lone || item.kind !== 'question' || item.state !== 'pending';
+  const page = lone
+    ? {
+        ...evening.page,
+        items: evening.page.items.filter((item) => open(item) || item.id === lone),
+      }
+    : evening.page;
+  const needs = lone ? evening.needs.filter((need) => need.itemId === lone) : evening.needs;
   const base = scene(
-    delegate
-      ? "A Chief of Staff's evening: its open decisions sit over the message box."
-      : 'The same evening on a thread that does not act for the user: its decisions sit over the message box too.',
+    lone
+      ? 'A thread with one open decision: it shows open over the message box, and the message box keeps the keyboard.'
+      : delegate
+        ? "A Chief of Staff's evening: its open decisions sit over the message box."
+        : 'The same evening on a thread that does not act for the user: its decisions sit over the message box too.',
     {
       ...state,
       rows: shown,
@@ -1048,12 +1090,14 @@ export const scenes = {
   memory: memoryScene(),
   decisions: decisionsScene(),
   crowded: crowded(),
+  usage: usageScene(),
   flight: flight(),
   'chief-hint': { ...opened, about: 'The first invitation to set up a Chief of Staff.' },
   chief: chiefHome(),
   'chief-warp': chiefInWarp(),
   'chief-decisions': chiefDecisions(),
   'thread-decisions': chiefDecisions(false),
+  'thread-decision': chiefDecisions(false, 'eve-repeats'),
   ...setupScenes(),
   settings: {
     ...opened,
@@ -1070,7 +1114,16 @@ export const scenes = {
     about: 'Sharing providers and default audience.',
     settingsPage: 'sharing',
   },
-  'settings-privacy': { ...opened, about: 'Privacy and local history.', settingsPage: 'privacy' },
+  'settings-privacy': scene('Privacy and local history, in a build that updates itself.', {
+    rows,
+    snapshot: {
+      ...snapshot,
+      config: { ...snapshot.config, updates: { automatic: true } },
+    },
+    selected: finishedFix,
+    settingsPage: 'privacy',
+    commands: { update_status: signedBuild(false) },
+  }),
   'settings-keys': { ...opened, about: 'Keyboard shortcuts and bindings.', settingsPage: 'keys' },
   'settings-about': {
     ...opened,

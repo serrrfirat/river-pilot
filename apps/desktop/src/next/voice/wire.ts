@@ -30,8 +30,11 @@ export type VoiceEvent =
   | { type: 'handoff'; id: string; request: string }
   /** The model chose to say nothing; the call answers `id` and lets it be. */
   | { type: 'silence'; id: string }
-  /** What the user said, so far (`final` once the turn is written down). */
-  | { type: 'heard'; text: string; final: boolean }
+  /**
+   * What the user said, so far (`final` once the turn is written down): more words, or all of
+   * them so far when `whole`.
+   */
+  | { type: 'heard'; text: string; final: boolean; whole?: boolean }
   /** What the model said, so far (`final` once it has said it all). */
   | { type: 'said'; text: string; final: boolean }
   /** The user started talking: anything the model was saying stops. */
@@ -114,6 +117,9 @@ function readRealtime(type: string, message: Json): VoiceEvent[] {
       return [{ type: 'interrupted' }];
     case 'conversation.item.input_audio_transcription.delta':
       return [{ type: 'heard', text: text(message.delta), final: false }];
+    // A call built from parts (`parts.ts`) reports the user's words whole as they come.
+    case 'river.heard':
+      return [{ type: 'heard', text: text(message.text), final: false, whole: true }];
     case 'conversation.item.input_audio_transcription.completed':
       return [{ type: 'heard', text: text(message.transcript), final: true }];
     case 'response.output_audio_transcript.delta':

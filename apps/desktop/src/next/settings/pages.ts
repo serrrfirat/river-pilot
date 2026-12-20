@@ -1,10 +1,16 @@
 import type { SettingsPage } from '../data/route';
 import type { IconName } from '../ui/icons';
 
-/** Settings' seven pages, in order: key, title, icon, and what each holds. */
+/** Settings' eight pages, in order: key, title, icon, and what each holds. */
 export const SETTINGS_PAGES: readonly (readonly [SettingsPage, string, IconName, string])[] = [
   ['general', 'General', 'gear', 'Where projects live, what tells you things, and this computer.'],
   ['models', 'Models', 'cpu', 'Your providers, and the model each new thread starts with.'],
+  [
+    'usage',
+    'Usage',
+    'gauge',
+    'How much of your subscriptions you have used, where this pace leads, and what each model went to.',
+  ],
   [
     'connectors',
     'Connectors',
@@ -85,6 +91,36 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['models', 'New threads', 'effort', 'Effort', 'reasoning thinking'],
     ['models', 'New threads', 'reviewer', 'Reviews', 'reviewer model'],
     ['models', 'Web search', 'web', 'Web search', 'search serper hosted'],
+    [
+      'models',
+      'Voice calls',
+      'voiceWay',
+      'How a call runs',
+      'voice call talk realtime speech parts local',
+    ],
+    [
+      'models',
+      'Voice calls',
+      'listen',
+      'Listen',
+      'voice speech to text transcribe whisper microphone',
+    ],
+    ['models', 'Voice calls', 'talk', 'Talk', 'voice call model ollama openrouter local fast'],
+    ['models', 'Voice calls', 'speak', 'Speak', 'voice text to speech tts kokoro piper voices'],
+    [
+      'usage',
+      'Subscriptions',
+      'subscriptions',
+      'Subscriptions',
+      'plan limit quota usage chatgpt claude code weekly 5-hour rate pace runs out reset',
+    ],
+    [
+      'usage',
+      'Models',
+      'models-usage',
+      'Tokens by model',
+      'usage statistics stats tokens calls breakdown project cost spend',
+    ],
     ['connectors', 'Connected', 'connected', 'Your connectors', 'mcp linear notion signed in'],
     [
       'connectors',

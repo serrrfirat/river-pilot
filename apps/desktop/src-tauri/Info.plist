@@ -4,6 +4,8 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>River Pilot listens while you are on a voice call with your Chief of Staff.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>River Pilot writes down what you say on a voice call with your Chief of Staff, on this Mac where it can.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoadsInWebContent</key>

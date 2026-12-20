@@ -99,6 +99,7 @@ fn settings(program: &Path, cwd: &Path, home: Option<PathBuf>) -> Settings {
         claude_home: home,
         artifacts: false,
         mcp: None,
+        provider: None,
     }
 }
 
@@ -532,6 +533,7 @@ async fn claude_code_gets_river_pilot_s_mcp_servers_asked_for_as_each_process_st
     let handle = claude_code::spawn(
         Settings {
             mcp: Some(source),
+            provider: None,
             ..settings(&first.program, cwd.path(), None)
         },
         Vec::new(),
@@ -565,6 +567,7 @@ async fn claude_code_gets_river_pilot_s_mcp_servers_asked_for_as_each_process_st
     let handle = claude_code::spawn(
         Settings {
             mcp: Some(McpSource::new(|| Box::pin(async { None }))),
+            provider: None,
             ..settings(&second.program, cwd.path(), None)
         },
         Vec::new(),
@@ -577,4 +580,86 @@ async fn claude_code_gets_river_pilot_s_mcp_servers_asked_for_as_each_process_st
     assert!(!args.contains("--mcp-config"));
     assert!(!args.contains("--allowedTools"));
     handle.kill();
+}
+
+/// A turn as a current Claude Code streams it whole: its plan's limits,
+/// then one message with its usage growing as it streams.
+const METERED: &str = r#"{"type":"system","subtype":"init","cwd":"/w","session_id":"s","tools":["Bash"],"model":"claude-sonnet-4-5","parent_tool_use_id":null}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1793930400,"utilization":0.82,"rateLimitType":"five_hour","isUsingOverage":false},"uuid":"u","session_id":"s"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day"},"uuid":"u","session_id":"s"}
+{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg_1","model":"claude-sonnet-4-5","role":"assistant","content":[],"usage":{"input_tokens":4,"cache_read_input_tokens":200,"cache_creation_input_tokens":30,"output_tokens":1}}},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Done."}},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":4,"cache_read_input_tokens":200,"cache_creation_input_tokens":30,"output_tokens":2}},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"stream_event","event":{"type":"content_block_stop","index":0},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":42}},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"stream_event","event":{"type":"message_stop"},"parent_tool_use_id":null,"session_id":"s"}
+{"type":"result","subtype":"success","is_error":false,"result":"Done.","session_id":"s","num_turns":1}
+"#;
+
+#[tokio::test]
+async fn each_claude_code_message_counts_as_one_call_with_its_model_tokens_and_plan_limits() {
+    let fake = fake(METERED, None);
+    let cwd = tempfile::TempDir::new().unwrap();
+    let (events_tx, events) = mpsc::channel(256);
+    let mut events = acked(events);
+    let (signed_in, _, _) = quiet();
+    let handle = claude_code::spawn(
+        Settings {
+            provider: Some(("claude-code".into(), "Claude Code".into())),
+            ..settings(&fake.program, cwd.path(), None)
+        },
+        Vec::new(),
+        events_tx,
+        signed_in,
+    );
+    handle.send(user("m1", "Go")).await.unwrap();
+    let seen = turn(&mut events).await;
+
+    // The call starts as its message does, then names where it went.
+    let start = seen
+        .iter()
+        .position(|e| matches!(e, Event::Raw(raw) if raw["type"] == "message_start" && raw["message"]["id"] == "msg_1"))
+        .expect("the call starts");
+    let Some(Event::Answered(routing)) = seen.get(start + 1) else {
+        panic!("{:?}", seen.get(start + 1));
+    };
+    assert_eq!(routing.model.as_deref(), Some("claude-sonnet-4-5"));
+    assert_eq!(routing.provider.as_deref(), Some("claude-code"));
+    assert_eq!(routing.provider_name.as_deref(), Some("Claude Code"));
+    assert!(routing.sent_at.is_some());
+    assert_eq!(
+        routing
+            .headers
+            .get("anthropic-ratelimit-unified-5h-utilization")
+            .map(String::as_str),
+        Some("0.82")
+    );
+    assert_eq!(
+        routing
+            .headers
+            .get("anthropic-ratelimit-unified-5h-reset")
+            .map(String::as_str),
+        Some("1793930400")
+    );
+    // A reading without its utilization says nothing of how much is used.
+    assert!(!routing.headers.keys().any(|key| key.contains("unified-7d")));
+
+    // Its usage counts once, with the output it ended with.
+    let usages: Vec<_> = seen
+        .iter()
+        .filter_map(|e| match e {
+            Event::Usage(usage) => Some(usage),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(usages.len(), 1, "{usages:?}");
+    assert_eq!(usages[0].output_tokens, 42);
+    assert_eq!(usages[0].cached_input_tokens, 200);
+    assert_eq!(usages[0].input_tokens, 234);
+    let used = seen
+        .iter()
+        .position(|e| matches!(e, Event::Usage(_)))
+        .unwrap();
+    assert!(used > start);
 }

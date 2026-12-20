@@ -1221,7 +1221,7 @@ async fn requests_carry_the_provider_s_model_id_effort_search_and_tier_settings(
 /// Each Gemini model, on each preset's provider that serves Gemini, is
 /// listed with the efforts it takes, and a request sends `thinking_level` as
 /// the model takes the thread's effort (`agent` sends the thread's saved
-/// effort as it is): `xhigh` to Neon and Hydrogen, and `high` to Carbon and
+/// effort as it is): `xhigh` to Neon, Helium, and Hydrogen, and `high` to Carbon and
 /// Argon for a thread left at `xhigh` or `max`, as one at `xhigh` on Neon
 /// is when it moves to Carbon.
 #[tokio::test]
@@ -1260,6 +1260,7 @@ async fn gemini_thinking_levels_follow_the_model() {
     }
     let cases = [
         ("gemini-4-neon", "xhigh", "xhigh"),
+        ("gemini-helium", "xhigh", "xhigh"),
         ("gemini-4-hydrogen", "xhigh", "xhigh"),
         ("gemini-4-neon", "low", "low"),
         ("gemini-4-carbon", "xhigh", "high"),
@@ -2648,6 +2649,151 @@ async fn first_start_excludes_the_old_chatgpt_pick_but_preserves_a_pin() -> Resu
     let answer = availability(catalog, &config, &config.default_model).await;
     assert_eq!(answer["available"], false);
     assert_eq!(answer["default"], replacement);
+    Ok(())
+}
+
+/// The picker offers a ChatGPT sign-in every model its preset names,
+/// GPT-6.3 Astra among them, also where the configuration holds a copy of a
+/// catalog the preset shipped earlier; a list the user wrote stays theirs.
+#[cfg(river_pilot_chatgpt_sign_in)]
+#[tokio::test]
+async fn a_chatgpt_sign_in_is_offered_the_presets_current_models() -> Result<()> {
+    let preset = &crate::provider::preset("chatgpt").unwrap().providers[0];
+    let current: Vec<&str> = preset.models.fixed.iter().map(String::as_str).collect();
+    assert!(current.contains(&"gpt-6.3-astra"), "{current:?}");
+    assert!(
+        !super::CHATGPT_EARLIER_CATALOGS.contains(&current.as_slice()),
+        "the current catalog is listed as an earlier one"
+    );
+    let offered = async |fixed: &[&str]| -> Result<Vec<String>> {
+        let mut provider = preset.clone();
+        provider.models.fixed = fixed.iter().map(|id| (*id).to_owned()).collect();
+        let config = config_with(vec![provider]);
+        let (_root, core) = core_with(config.clone(), Some(true));
+        let list = crate::app::models(&config, &core.state.catalog, true).await?;
+        Ok(ids(&list).into_iter().map(str::to_owned).collect())
+    };
+    let expected = offered(&current).await?;
+    assert!(
+        expected.contains(&"chatgpt/gpt-6.3-astra".to_owned()),
+        "{expected:?}"
+    );
+    for earlier in super::CHATGPT_EARLIER_CATALOGS {
+        assert_eq!(offered(earlier).await?, expected, "{earlier:?}");
+    }
+    assert_eq!(
+        offered(&["gpt-6.2-astra"]).await?,
+        ["chatgpt/gpt-6.2-astra"]
+    );
+    Ok(())
+}
+
+/// A ChatGPT sign-in is asked what its plan may run, at the Codex backend's
+/// own catalog, and the picker offers what that lists after the preset's
+/// models: a model OpenAI adds needs no new River Pilot. A model the backend
+/// hides is not offered, one the sign-in cannot run stays out, and a listing
+/// that fails or does not read takes nothing away.
+#[cfg(river_pilot_chatgpt_sign_in)]
+#[tokio::test]
+async fn a_chatgpt_sign_in_is_also_offered_what_its_backend_lists() -> Result<()> {
+    let preset = &crate::provider::preset("chatgpt").unwrap().providers[0];
+    let fixed: Vec<String> = preset
+        .models
+        .fixed
+        .iter()
+        .map(|id| format!("chatgpt/{id}"))
+        .collect();
+    let catalog = json!({"models": [
+        {"slug": "gpt-6.3-astra", "visibility": "list"},
+        {"slug": "gpt-7-astra", "visibility": "list"},
+        {"slug": "gpt-7-nova"},
+        {"slug": "gpt-7-internal", "visibility": "hide"},
+        {"slug": "gpt-5.5", "visibility": "list"},
+        {"display_name": "nameless", "visibility": "list"},
+    ]})
+    .to_string();
+    let with_new = [
+        fixed.clone(),
+        vec![
+            "chatgpt/gpt-7-astra".to_owned(),
+            "chatgpt/gpt-7-nova".to_owned(),
+        ],
+    ]
+    .concat();
+    for (status, body, expected) in [
+        ("200 OK", catalog.as_str(), &with_new),
+        ("200 OK", r#"{"data":[{"id":"gpt-7-astra"}]}"#, &fixed),
+        ("404 Not Found", "{}", &fixed),
+    ] {
+        let server = ModelServer::start(status, "", body).await;
+        let mut seat = preset.clone();
+        seat.base_url = server.base_url.clone();
+        let config = config_with(vec![seat.clone()]);
+        let (_root, core) = core_with(config.clone(), Some(true));
+        let catalog = &core.state.catalog;
+        // Before anything is listed, the fixed models are known.
+        let known = |catalog: &Catalog| -> Vec<String> {
+            catalog
+                .known_models(&seat)
+                .unwrap()
+                .into_iter()
+                .map(|entry| format!("chatgpt/{}", entry.id))
+                .collect()
+        };
+        assert_eq!(known(catalog), fixed, "{status} {body}");
+        let list = crate::app::models(&config, catalog, true).await?;
+        // The model list sorts; what the catalog knows keeps its order.
+        let mut sorted = expected.clone();
+        sorted.sort();
+        assert_eq!(ids(&list), sorted, "{status} {body}");
+        assert_eq!(list["errors"], json!([]), "{status} {body}");
+        assert_eq!(&known(catalog), expected, "{status} {body}");
+        let requests = server.requests.lock().clone();
+        assert!(
+            requests[0].starts_with("GET /v1/models?client_version="),
+            "{requests:?}"
+        );
+        assert!(
+            requests[0]
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-access"),
+            "{requests:?}"
+        );
+    }
+    Ok(())
+}
+
+/// A model only the ChatGPT backend names stays known across a restart,
+/// from the listing kept in the data directory: the next start says it is
+/// available before it has listed anything.
+#[cfg(river_pilot_chatgpt_sign_in)]
+#[tokio::test]
+async fn a_model_the_chatgpt_backend_listed_is_known_after_a_restart() -> Result<()> {
+    let server = ModelServer::start(
+        "200 OK",
+        "",
+        r#"{"models":[{"slug":"gpt-7-astra","visibility":"list"}]}"#,
+    )
+    .await;
+    let mut seat = crate::provider::preset("chatgpt").unwrap().providers[0].clone();
+    seat.base_url = server.base_url.clone();
+    let config = config_with(vec![seat.clone()]);
+    let root = tempfile::tempdir()?;
+    let earlier = core_in(root.path(), config.clone(), Some(true));
+    let list = crate::app::models(&config, &earlier.state.catalog, true).await?;
+    assert!(ids(&list).contains(&"chatgpt/gpt-7-astra"), "{list}");
+    let asked = server.requests.lock().len();
+    // The session file is still there, so the next start is signed in.
+    let core = next_start(earlier, root.path(), &config).await?;
+    let catalog = &core.state.catalog;
+    let known = catalog.known_models(&seat).unwrap();
+    assert!(
+        known.iter().any(|entry| entry.id == "gpt-7-astra"),
+        "{known:?}"
+    );
+    let answer = availability(catalog, &config, "chatgpt/gpt-7-astra").await;
+    assert_eq!(answer["available"], true, "{answer}");
+    assert_eq!(server.requests.lock().len(), asked, "nothing was listed");
     Ok(())
 }
 
@@ -5021,6 +5167,123 @@ async fn sign_in_notices_reflect_readiness_and_withdraw_when_account_becomes_rea
         core.state.notices.lock().is_empty(),
         "stale sign-in notice must withdraw once account is ready"
     );
+}
+
+#[cfg(river_pilot_chatgpt_sign_in)]
+#[tokio::test]
+async fn chatgpt_reset_rebinds_cached_observations_without_changing_the_login() -> Result<()> {
+    let preset = crate::provider::preset("chatgpt").unwrap();
+    let model = format!("chatgpt/{}", preset.recommended_model);
+    let seat = preset.providers[0].clone();
+    let (_root, core) = core_with(config_with(vec![seat.clone()]), None);
+    let session = &core.state.chatgpt;
+    session.replace_test_account("fixture", "token");
+    let client = RoutedClient::new(core.clone());
+    let route = route(&core.state, &model).await?;
+    let before = client.client_for(route.clone(), &model)?;
+    let cached = client.client_for(route.clone(), &model)?;
+    assert!(Arc::ptr_eq(&before.client, &cached.client));
+    let observer = || scoped_session(&core, &seat, &before.scope_key, before.epoch).unwrap();
+    let old = observer();
+    let (generation, account) = session.preview_session().unwrap();
+    session.invalidate_after_reset(generation, &account).await?;
+    let after = client.client_for(route, &model)?;
+    assert!(!Arc::ptr_eq(&before.client, &after.client));
+    assert!(Arc::ptr_eq(&before.backoff, &after.backoff));
+    assert_eq!(before.epoch, after.epoch);
+    let url = format!("{}/responses", seat.base_url).parse()?;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-codex-primary-used-percent", "2".parse()?);
+    observer().observe_response(&url, &headers);
+    headers.insert("x-codex-primary-used-percent", "100".parse()?);
+    old.observe_response(&url, &headers);
+    assert_eq!(session.usage().unwrap().windows[0].remaining_percent, 98);
+    Ok(())
+}
+
+#[cfg(river_pilot_chatgpt_sign_in)]
+#[tokio::test]
+async fn chatgpt_usage_follows_only_the_pinned_local_sign_in() {
+    let seat = crate::provider::preset("chatgpt").unwrap().providers[0].clone();
+    let (_root, core) = core_with(config_with(vec![seat.clone()]), None);
+    let session = &core.state.chatgpt;
+    session.replace_test_account("fixture-a", "first");
+    let pinned = scoped_session(&core, &seat, &session_scope_key("chatgpt"), 1).unwrap();
+    let url = format!("{}/responses", seat.base_url).parse().unwrap();
+    let reset = chrono::Utc::now().timestamp() + 3600;
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert("x-codex-primary-used-percent", "18.5".parse().unwrap());
+    headers.insert("x-codex-primary-window-minutes", "120".parse().unwrap());
+    headers.insert("x-codex-primary-reset-at", reset.into());
+    headers.insert("x-codex-secondary-used-percent", "100".parse().unwrap());
+    headers.insert("x-codex-secondary-window-minutes", "2880".parse().unwrap());
+    headers.insert("x-codex-credits-unlimited", "0".parse().unwrap());
+    headers.insert("x-codex-credits-has-credits", "true".parse().unwrap());
+    headers.insert("x-codex-credits-balance", "17.250".parse().unwrap());
+    headers.insert("x-codex-other", "not-for-display".parse().unwrap());
+    pinned.observe_response(
+        &"https://other.invalid/responses".parse().unwrap(),
+        &headers,
+    );
+    assert!(session.usage().is_none());
+    pinned.observe_response(&url, &headers);
+    let ask = |params| crate::session::Request::Backend {
+        method: "provider_limits".into(),
+        params,
+    };
+    let legacy = ask(serde_json::json!({}));
+    assert!(legacy.requires().is_none());
+    assert_eq!(
+        crate::session::handle(&core, crate::action::Actor::User, legacy)
+            .await
+            .unwrap(),
+        serde_json::json!({"accounts":[],"limits":[]})
+    );
+    let opted_in = ask(serde_json::json!({"chatgpt":"read"}));
+    assert_eq!(opted_in.requires(), Some(crate::link::wire::CHATGPT_USAGE));
+    let result = crate::session::handle(&core, crate::action::Actor::User, opted_in)
+        .await
+        .unwrap();
+    assert_eq!(result["accounts"], serde_json::json!(["chatgpt"]));
+    let data = crate::provider_limits::read_with_chatgpt(&core, false).await;
+    assert_eq!(data.accounts, ["chatgpt"]);
+    let value = serde_json::to_value(&data.limits[0]).unwrap();
+    assert_eq!(value["windows"][0]["label"], "2h");
+    assert_eq!(value["windows"][0]["remainingPercent"], 81);
+    assert_eq!(
+        value["windows"][0]["resetsAt"],
+        chrono::DateTime::from_timestamp(reset, 0)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    );
+    assert_eq!(value["windows"][1]["label"], "2d");
+    assert_eq!(value["windows"][1]["remainingPercent"], 0);
+    assert_eq!(
+        value["credits"],
+        serde_json::json!({"hasCredits": true, "unlimited": false, "balance": "17.250"})
+    );
+    assert!(!value.to_string().contains("not-for-display"));
+    assert!(!value.to_string().contains("fixture-a"));
+    assert!(
+        crate::provider_limits::read_all_in(&core, crate::provider::presets())
+            .await
+            .limits
+            .is_empty()
+    );
+    session.replace_test_account("fixture-b", "second");
+    pinned.observe_response(&url, &headers);
+    assert!(session.usage().is_none());
+    let next = scoped_session(&core, &seat, &session_scope_key("chatgpt"), 2).unwrap();
+    headers.insert("x-codex-primary-used-percent", "NaN".parse().unwrap());
+    headers.insert("x-codex-secondary-used-percent", "123".parse().unwrap());
+    headers.insert("x-codex-credits-balance", "$100".parse().unwrap());
+    next.observe_response(&url, &headers);
+    let credits_only = session.usage().unwrap();
+    assert!(credits_only.windows.is_empty());
+    assert_eq!(credits_only.credits.unwrap().balance, None);
+    session.sign_out().await.unwrap();
+    next.observe_response(&url, &headers);
+    assert!(session.usage().is_none());
 }
 
 /// Starting or finishing a ChatGPT or OAuth sign-in automatically withdraws

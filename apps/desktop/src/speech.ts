@@ -19,6 +19,8 @@ export interface SpeechOptions {
   language?: string;
   /** 1 is normal, from 0.5 to 2. */
   rate?: number;
+  /** The voice, by its name (`SpeechSynthesisVoice.name`); the platform's default when absent or gone. */
+  voice?: string;
 }
 
 /** The longest stretch spoken as one utterance; some engines stall on long ones. */
@@ -42,6 +44,22 @@ function synth(): SpeechSynthesis | undefined {
 }
 
 /** Whether this computer has a voice to read with. */
+/** This computer's voices, by name, those in `language` first when one is given. */
+export function deviceVoices(language?: string): SpeechSynthesisVoice[] {
+  const speech = synth();
+  if (!speech) return [];
+  let voices: SpeechSynthesisVoice[];
+  try {
+    voices = speech.getVoices();
+  } catch {
+    return [];
+  }
+  const base = language?.split('-')[0]?.toLowerCase();
+  const rank = (voice: SpeechSynthesisVoice) =>
+    base && voice.lang.toLowerCase().startsWith(base) ? 0 : 1;
+  return [...voices].sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+}
+
 export function canSpeak(): boolean {
   const speech = synth();
   if (!speech) return false;
@@ -139,8 +157,12 @@ export function speak(
         else resolve(end);
       },
     };
+    const voice = options.voice
+      ? speech.getVoices().find((entry) => entry.name === options.voice)
+      : undefined;
     own.utterances = pieces.map((text, index) => {
       const utterance = new SpeechSynthesisUtterance(text);
+      if (voice) utterance.voice = voice;
       if (options.language) utterance.lang = options.language;
       if (options.rate !== undefined) utterance.rate = options.rate;
       if (index === pieces.length - 1) utterance.onend = () => own.finish('completed');

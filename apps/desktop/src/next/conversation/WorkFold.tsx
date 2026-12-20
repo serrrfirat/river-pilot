@@ -3,6 +3,8 @@ import { duration, toolHeading, useNow } from '../../Trace';
 import type { Item } from '../../types';
 import type { WorkRun } from '../../WorkBlock';
 import { Icon, type IconName } from '../ui/icons';
+import { WorkDots, type WorkKind } from '../ui/workDots';
+import { nowKind } from './working';
 
 /**
  * The work behind an answer, folded into one line: "Worked for 6m 12s" and
@@ -16,6 +18,7 @@ export const WorkFold = memo(function WorkFold({
   opened = false,
   answer,
   doing,
+  doingKind,
 }: {
   run: WorkRun;
   /** The turn ended without finishing: stopped by the user or cut short. */
@@ -27,6 +30,8 @@ export const WorkFold = memo(function WorkFold({
   answer?: string;
   /** What the thread does, live, when it is more than Working: "Trying again", "Compacting…". */
   doing?: string;
+  /** The dot display for `doing`, when it says more than the step under way. */
+  doingKind?: WorkKind;
 }) {
   const live =
     run.continuing ||
@@ -45,7 +50,7 @@ export const WorkFold = memo(function WorkFold({
       >
         {live ? (
           <>
-            <span className="spin sm" />
+            <WorkDots kind={doingKind ?? nowKind(run.items)} />
             <b>{doing ?? 'Working'}</b>
             {time && <span className="wf-t mono">{time}</span>}
             {current && <span className="wf-now">{stepWords(current, titles)}</span>}
@@ -153,7 +158,7 @@ function WorkItem({ item, titles }: { item: Item; titles: Record<string, string>
               <span className="grow" />
               {running ? (
                 <span className="term-x is-run">
-                  <span className="spin sm" />
+                  <WorkDots kind="run" />
                   running
                 </span>
               ) : (

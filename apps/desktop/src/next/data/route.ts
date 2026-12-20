@@ -20,7 +20,7 @@ export type ThreadTab = 'conversation' | 'instructions' | 'scratchpad';
 /** A project opens on its updates; its decisions are a tab beside them. */
 export type ProjectTab = 'updates' | 'decisions';
 export type SettingsPage =
-  'general' | 'models' | 'connectors' | 'agents' | 'computers' | 'look' | 'privacy';
+  'general' | 'models' | 'usage' | 'connectors' | 'agents' | 'computers' | 'look' | 'privacy';
 
 interface Place {
   route: Route;

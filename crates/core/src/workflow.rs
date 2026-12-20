@@ -139,6 +139,9 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("ask_artifact_model", Replay::Unsafe),
     ("artifact_tool", Replay::Unsafe),
     ("start_voice_call", Replay::Unsafe),
+    ("voice_talk", Replay::Unsafe),
+    ("voice_transcribe", Replay::Unsafe),
+    ("voice_speak", Replay::Unsafe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -2834,6 +2837,12 @@ async fn execute_inner(
         "artifact_tool" => crate::artifact_tools::artifact_tool(core, id, &input).await?,
         "start_voice_call" if agent => bail!("Only the user starts a voice call"),
         "start_voice_call" => crate::voice_call::start_voice_call(core, id, &input).await?,
+        "voice_talk" | "voice_transcribe" | "voice_speak" if agent => {
+            bail!("Only the user's own call talks, listens and speaks")
+        }
+        "voice_talk" => crate::voice_parts::voice_talk(core, id, &input).await?,
+        "voice_transcribe" => crate::voice_parts::voice_transcribe(core, &input).await?,
+        "voice_speak" => crate::voice_parts::voice_speak(core, &input).await?,
         "artifact_comments" => json!(state.store.lock().artifact_comments(
             id,
             required(&input, "id")?,
@@ -3791,6 +3800,10 @@ async fn execute_inner(
         "artifact_tool",
         // Opening a voice call changes nothing: what the user says arrives as their messages.
         "start_voice_call",
+        // A call built from parts: its turns, words and speech change nothing either.
+        "voice_talk",
+        "voice_transcribe",
+        "voice_speak",
         "export",
         "activity",
         "analytics",
