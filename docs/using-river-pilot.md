@@ -372,6 +372,25 @@ beside it. Each time it publishes them, River Pilot puts them together into one 
 saves it as the artifact's next version, so versions, comments and sharing work as for any
 other artifact. Pages have no network, so fonts and libraries must be among those files.
 
+## Bringing artifacts over from claude.ai
+
+**Import from claude.ai** in the Artifacts library (in the new app, **Import** in the Chief of
+Staff's Artifacts tab, or the same in ⌘K and in Settings → Models → Claude account) lists the
+artifacts you made on claude.ai, newest first. Tick the ones to bring over and import them:
+each becomes an artifact of the thread whose library you are in (the Chief of Staff's in the
+new app), with the claude.ai page's newest version. A multi-file artifact comes over as one
+page. Claude Code on this computer, signed in with Claude, does the listing and the reading,
+so the dialog offers that sign-in first when it is missing; River Pilot never sees your
+account.
+
+The import goes on in the background, so the dialog can close while it runs, and says at
+the end which ones did not come over and why. An artifact you brought over before is marked
+**Already here**: importing it again brings its newest version over as a new version, not a
+copy. While publishing to claude.ai is on, each one is also linked to its page there, so
+what you or an agent change here is published to that page as a new version; letting go of
+that link never deletes the page on claude.ai. See [Artifacts on
+claude.ai](settings.md#artifacts-on-claudeai).
+
 ## Slides, sheets and whiteboards
 
 Ask an agent for a deck, a sheet you can edit, a whiteboard or a long write-up and it makes

@@ -1,0 +1,330 @@
+/* Importing claude.ai artifacts: the library's action, and the dialog that picks and imports. */
+.brief-heading-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+}
+
+.claude-import-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 5px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.claude-import-open:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.claude-import-open[aria-busy='true'] {
+  color: var(--text);
+}
+
+.claude-import-open svg {
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.claude-import-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, var(--text) 35%, transparent);
+}
+
+.claude-import-link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* The dialog: as wide as titles need, and only its list scrolls. */
+.modal.claude-import {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(560px, calc(100vw - 40px));
+  max-height: min(78vh, 640px);
+  overflow: hidden;
+  color: var(--text);
+}
+
+.claude-import:not([open]) {
+  display: none;
+}
+
+.claude-import::backdrop {
+  background: var(--overlay);
+}
+
+.modal.claude-import:focus {
+  outline: none;
+}
+
+.modal.claude-import > p {
+  margin: 0;
+}
+
+.claude-import > header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.claude-import > header h2 {
+  flex: 1;
+}
+
+.claude-import > header button {
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.claude-import > header button:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.claude-import-note,
+.claude-import-summary {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.claude-import-summary {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.claude-import-sign-in {
+  display: grid;
+  gap: 12px;
+}
+
+.claude-import-sign-in .row {
+  justify-content: flex-start;
+}
+
+.claude-import-wait {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 22px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.claude-import-spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-top-color: var(--text);
+  border-radius: 50%;
+  animation: claude-import-spin 0.8s linear infinite;
+}
+
+@keyframes claude-import-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.modal.claude-import .claude-import-all {
+  display: flex;
+  color: var(--text);
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.claude-import-all small {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.claude-import-list,
+.claude-import-missed {
+  min-height: 0;
+  margin: 0;
+  padding: 4px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  border-block: 1px solid var(--border);
+}
+
+.modal.claude-import .claude-import-list label {
+  display: flex;
+  color: var(--text);
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  padding: 7px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.claude-import-list label:hover {
+  background: var(--hover);
+}
+
+.modal.claude-import input[type='checkbox'] {
+  flex: none;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.claude-import-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.claude-import-list small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.claude-import-here {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--success-bg);
+  color: var(--success);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.claude-import-missed li {
+  display: grid;
+  gap: 2px;
+  padding: 7px 8px;
+  font-size: 12px;
+}
+
+.claude-import-missed small {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.claude-import-error {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--error-bg);
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.claude-import-error p {
+  margin: 0;
+}
+
+.claude-import > footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.claude-import > footer > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.claude-import-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.claude-import-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: 12px;
+}
+
+.claude-import-progress span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.claude-import-progress small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.claude-import-progress progress {
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  appearance: none;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  accent-color: var(--accent);
+}
+
+.claude-import-progress progress::-webkit-progress-bar {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+
+.claude-import-progress progress::-webkit-progress-value {
+  background: var(--accent);
+  transition: width 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.claude-import-progress progress::-moz-progress-bar {
+  background: var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .claude-import-spinner {
+    animation: none;
+  }
+
+  .claude-import-progress progress::-webkit-progress-value {
+    transition: none;
+  }
+}

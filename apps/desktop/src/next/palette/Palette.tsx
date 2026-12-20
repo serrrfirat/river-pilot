@@ -8,6 +8,7 @@ import { send, startThread } from '../data/actions';
 import { leadOf, projectThreads, threadsIn, titleOf, type Project } from '../data/model';
 import { isFolded, setFolded } from '../data/panels';
 import { go, openSettings, type SettingsPage } from '../data/route';
+import { openClaudeImport } from '../artifacts/ClaudeImportSheet';
 import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
 import { Icon, type IconName } from '../ui/icons';
@@ -143,6 +144,20 @@ export function Palette({
         side: 'Claude Code, Codex',
         run: openImport,
       },
+      ...(chief
+        ? [
+            {
+              group: 'Do',
+              title: 'Import artifacts from claude.ai',
+              icon: 'download',
+              side: 'Into Artifacts',
+              run: () => {
+                go({ page: 'chief', tab: 'artifacts' });
+                openClaudeImport();
+              },
+            } satisfies Entry,
+          ]
+        : []),
       {
         group: 'Do',
         title: 'Search every thread',
@@ -180,7 +195,7 @@ export function Palette({
       run: () => openSettings(page as SettingsPage),
     }));
     return [...places, ...actions, ...settings];
-  }, [projects, crew, closed, artifacts, onNewThread]);
+  }, [projects, crew, closed, artifacts, onNewThread, chief]);
 
   const text = query.trim();
   const shown = useMemo(() => {

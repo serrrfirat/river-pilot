@@ -12,6 +12,7 @@
 //! claude.ai, where sharing is decided.
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
     sync::LazyLock,
@@ -63,8 +64,15 @@ const FILE: &str = "artifact.html";
 static STATUS: LazyLock<Mutex<Option<(Instant, ShareProviderStatus)>>> =
     LazyLock::new(|| Mutex::new(None));
 
+/// Pages just brought over from claude.ai (`claude_import`), by the SHA-256
+/// of the content River Pilot now holds, with their claude.ai address:
+/// linking one as a share records that address instead of publishing the
+/// same content again.
+static IMPORTED: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
 /// A claude.ai page's address, as Claude Code reports it.
-static ARTIFACT_URL: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static ARTIFACT_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"https://claude\.ai/[^\s"'<>()\[\]`]*artifact[^\s"'<>()\[\]`]*"#)
         .expect("artifact URL pattern")
 });
@@ -120,7 +128,7 @@ impl ClaudeAiShareProvider {
 
     /// Runs Claude Code once in `folder` with `prompt`, allowed its Artifact
     /// tool and nothing else, and reads what it did.
-    async fn run(&self, folder: &Path, prompt: &str) -> Result<Run> {
+    pub(crate) async fn run(&self, folder: &Path, prompt: &str) -> Result<Run> {
         let program = self.program().await.context(NOT_INSTALLED)?;
         let mut command = environment::grouped(&program).await?;
         command
@@ -162,14 +170,14 @@ impl ClaudeAiShareProvider {
         }
         if run.tools.is_some() && !run.artifact_tool {
             bail!(
-                "Claude Code here can't publish to claude.ai: that takes a claude.ai sign-in on a Pro, Max, Team or Enterprise plan, with artifacts allowed for your organization."
+                "Claude Code here can't reach your claude.ai artifacts: that takes a claude.ai sign-in on a Pro, Max, Team or Enterprise plan, with artifacts allowed for your organization."
             );
         }
         if run.result.is_none() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             let said = stderr.trim();
             bail!(
-                "Claude Code ended without publishing ({}){}",
+                "Claude Code ended without finishing ({}){}",
                 output.status,
                 if said.is_empty() {
                     String::new()
@@ -224,16 +232,19 @@ impl Default for ClaudeAiShareProvider {
 
 /// What one Claude Code run did, from its stream-json.
 #[derive(Debug, Default)]
-struct Run {
+pub(crate) struct Run {
     /// The tools it had, from its first record.
     tools: Option<Vec<String>>,
     artifact_tool: bool,
     signed_out: bool,
     /// Its final answer, once it ended a turn.
-    result: Option<String>,
-    failed: bool,
+    pub(crate) result: Option<String>,
+    pub(crate) failed: bool,
     /// Every claude.ai page address it reported, in order.
     urls: Vec<String>,
+    /// What each of its tools answered, in order: what the Artifact tool said,
+    /// as against what the model said about it.
+    pub(crate) outputs: Vec<String>,
 }
 
 impl Run {
@@ -266,6 +277,7 @@ impl Run {
                     {
                         if block["type"] == "tool_result" {
                             run.found(&block["content"]);
+                            run.outputs.push(text_of(&block["content"]));
                         }
                     }
                 }
@@ -282,15 +294,7 @@ impl Run {
     }
 
     fn found(&mut self, content: &Value) {
-        let text = match content {
-            Value::String(text) => text.clone(),
-            Value::Array(blocks) => blocks
-                .iter()
-                .filter_map(|block| block["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("\n"),
-            _ => return,
-        };
+        let text = text_of(content);
         for found in ARTIFACT_URL.find_iter(&text) {
             let url = found.as_str().trim_end_matches(['.', ',', ';', ':']);
             if !self.urls.iter().any(|seen| seen == url) {
@@ -298,6 +302,70 @@ impl Run {
             }
         }
     }
+}
+
+/// The text of a tool's answer: a string, or its text blocks.
+fn text_of(content: &Value) -> String {
+    match content {
+        Value::String(text) => text.clone(),
+        Value::Array(blocks) => blocks
+            .iter()
+            .filter_map(|block| block["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// Notes that River Pilot now holds the claude.ai page `url` as content whose
+/// SHA-256 is `sha256`, so that linking it publishes nothing.
+pub(crate) fn imported(sha256: &str, url: &str) {
+    IMPORTED.lock().insert(sha256.to_owned(), url.to_owned());
+}
+
+fn take_imported(sha256: &str) -> Option<String> {
+    IMPORTED.lock().remove(sha256)
+}
+
+/// The pages linked as shares that were brought over from claude.ai, kept in
+/// the provider's local state: River Pilot didn't make them there, so letting
+/// go of the link never deletes them.
+fn adopted(state: Option<&str>) -> Vec<String> {
+    state
+        .and_then(|body| serde_json::from_str::<Value>(body).ok())
+        .and_then(|body| {
+            body["adopted"].as_array().map(|urls| {
+                urls.iter()
+                    .filter_map(|url| url.as_str().map(str::to_owned))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
+fn adopt(core: &Core, url: &str) -> Result<()> {
+    crate::artifact_shares::mutate_provider_state(core, PROVIDER_ID, |state| {
+        let mut urls = adopted(state.as_deref());
+        if !urls.iter().any(|seen| same_page(seen, url)) {
+            urls.push(url.to_owned());
+        }
+        *state = Some(json!({ "adopted": urls }).to_string());
+        Ok(())
+    })
+}
+
+/// Whether `url` was brought over from claude.ai, forgetting it if so.
+fn let_go(core: &Core, url: &str) -> Result<bool> {
+    crate::artifact_shares::mutate_provider_state(core, PROVIDER_ID, |state| {
+        let mut urls = adopted(state.as_deref());
+        let before = urls.len();
+        urls.retain(|seen| !same_page(seen, url));
+        if urls.len() == before {
+            return Ok(false);
+        }
+        *state = Some(json!({ "adopted": urls }).to_string());
+        Ok(true)
+    })
 }
 
 /// The page Claude Code publishes for `upload`: an HTML artifact as it is,
@@ -350,7 +418,7 @@ fn clip(text: &str) -> String {
 
 /// Whether two addresses name the same claude.ai page, whatever their
 /// anchors or queries.
-fn same_page(a: &str, b: &str) -> bool {
+pub(crate) fn same_page(a: &str, b: &str) -> bool {
     let page = |url: &str| {
         url.split(['#', '?'])
             .next()
@@ -427,6 +495,16 @@ impl ShareProvider for ClaudeAiShareProvider {
         req: ShareUpload,
     ) -> BoxFuture<'a, Result<ShareRemoteResult>> {
         Box::pin(async move {
+            // A page brought over from claude.ai is there already, as it is.
+            if let Some(url) = take_imported(&req.sha256) {
+                adopt(core, &url)?;
+                return Ok(ShareRemoteResult {
+                    remote_id: url.clone(),
+                    url,
+                    revision: Some(req.revision),
+                    audience_label: Some(AUDIENCE_LABEL.to_owned()),
+                });
+            }
             let url = self.publish_page(&req, None).await.inspect_err(|error| {
                 signed_out(core, error);
             })?;
@@ -450,6 +528,15 @@ impl ShareProvider for ClaudeAiShareProvider {
                 .clone()
                 .filter(|url| ARTIFACT_URL.is_match(url))
                 .context("The claude.ai page to update is not known")?;
+            // What was just brought over from that page is what it holds.
+            if take_imported(&req.sha256).is_some_and(|url| same_page(&url, &existing)) {
+                return Ok(ShareRemoteResult {
+                    remote_id: existing.clone(),
+                    url: existing,
+                    revision: Some(req.revision),
+                    audience_label: Some(AUDIENCE_LABEL.to_owned()),
+                });
+            }
             let url = self
                 .publish_page(&req, Some(&existing))
                 .await
@@ -469,6 +556,10 @@ impl ShareProvider for ClaudeAiShareProvider {
             let Some(url) = req.remote_id.filter(|url| ARTIFACT_URL.is_match(url)) else {
                 return Ok(());
             };
+            // A page brought over from claude.ai stays there: only the link goes.
+            if let_go(core, &url)? {
+                return Ok(());
+            }
             let folder = tempfile::Builder::new()
                 .prefix("river-pilot-claude-")
                 .tempdir()

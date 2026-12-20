@@ -4,6 +4,7 @@ import { FOLDER_ICON } from '../../ArtifactFolders';
 import { artifactFolders, useArtifactPlaces } from '../../artifactPlaces';
 import { artifactView } from '../../artifactView';
 import { useBriefState } from '../../briefState';
+import { importing, useClaudeImport } from '../../claudeImport';
 import { useBriefSummaries } from '../../planStore';
 import type { PlanSummary, Thread } from '../../types';
 import { askChief } from '../data/actions';
@@ -14,6 +15,7 @@ import { Icon, type IconName } from '../ui/icons';
 import { whenOf } from '../ui/time';
 import { ArtifactMenu } from './ArtifactMenu';
 import { ArtifactPane } from './ArtifactPane';
+import { openClaudeImport } from './ClaudeImportSheet';
 import { openOwnWindow } from './ownWindow';
 import { Likeness } from './ArtifactCard';
 import {
@@ -102,6 +104,7 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
   const folderButton = useRef<HTMLButtonElement>(null);
   const loaded = useApp((app) => app.ready);
   const threads = useApp((app) => app.threads);
+  const { run: importRun } = useClaudeImport();
 
   const where = (brief: PlanSummary) => {
     const project = projectOfThread(projects, brief.threadId);
@@ -142,6 +145,13 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
       'Nothing archived. Archive one to keep this list short.'
     ) : filter === 'unread' ? (
       'All read. New ones land here as threads write them.'
+    ) : chief ? (
+      <>
+        No artifacts yet. When a thread makes a page worth keeping, it lands here.{' '}
+        <button className="link" type="button" onClick={openClaudeImport}>
+          Bring yours over from claude.ai
+        </button>
+      </>
     ) : (
       'No artifacts yet. When a thread makes a page worth keeping, it lands here.'
     );
@@ -213,6 +223,35 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
               </>
             )}
             <span className="grow" />
+            {chief && (
+              <button
+                className="selbtn sm"
+                type="button"
+                aria-haspopup="dialog"
+                aria-busy={importing(importRun)}
+                aria-label={
+                  importing(importRun)
+                    ? `Importing from claude.ai, ${importRun.done} of ${importRun.total} done`
+                    : 'Import from claude.ai'
+                }
+                title="Import from claude.ai"
+                onClick={openClaudeImport}
+              >
+                {importing(importRun) ? (
+                  <>
+                    <span className="spin" aria-hidden="true" />
+                    <span>
+                      {Math.min(importRun.done + 1, importRun.total)} of {importRun.total}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Icon name="download" size={14} />
+                    <span>Import</span>
+                  </>
+                )}
+              </button>
+            )}
             {folders.length > 0 && (
               <button
                 ref={folderButton}

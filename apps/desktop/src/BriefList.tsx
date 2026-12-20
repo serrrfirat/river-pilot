@@ -18,6 +18,8 @@ import {
 import { ActionMenu, below, belowEnd, type MenuPlace } from './ActionMenu';
 import { FolderMenu, FolderPrompt } from './ArtifactFolders';
 import { ArtifactGallery, ArtifactViewSwitch } from './ArtifactGallery';
+import { ClaudeImportDialog } from './ClaudeImport';
+import { importing, useClaudeImport } from './claudeImport';
 import {
   artifactFolder,
   artifactFolders,
@@ -91,6 +93,8 @@ export function BriefList({
   const [lastActiveFilter, setLastActiveFilter] = useState<'all' | 'unread'>('all');
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
+  const { run: importRun } = useClaudeImport();
   const listRef = useRef<HTMLElement>(null);
   const restoreFocus = () => {
     const root = listRef.current;
@@ -403,7 +407,21 @@ export function BriefList({
             Artifacts
           </h1>
         </div>
-        {index && <ArtifactViewSwitch />}
+        <div className="brief-heading-tools">
+          <button
+            type="button"
+            className="claude-import-open"
+            aria-haspopup="dialog"
+            aria-busy={importing(importRun)}
+            onClick={() => setImportOpen(true)}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 12.5h10" />
+            </svg>
+            {importing(importRun) ? 'Importing from claude.ai…' : 'Import from claude.ai'}
+          </button>
+          {index && <ArtifactViewSwitch />}
+        </div>
       </header>
       {error && (
         <div className="plan-load-error" role="alert">
@@ -747,21 +765,36 @@ export function BriefList({
             </>
           }
           empty={
-            filter === 'unread'
-              ? shownFolder
-                ? `No unread artifacts in ${shownFolder}.`
-                : 'No unread artifacts.'
-              : filter === 'archived'
-                ? shownFolder
-                  ? `No archived artifacts in ${shownFolder}.`
-                  : 'No archived artifacts.'
-                : shownFolder === ''
-                  ? 'Every artifact here is in a folder.'
-                  : shownFolder
-                    ? `${shownFolder} has no artifacts here.`
-                    : all
-                      ? 'No artifacts yet.'
-                      : 'This thread has no artifacts.'
+            filter === 'unread' ? (
+              shownFolder ? (
+                `No unread artifacts in ${shownFolder}.`
+              ) : (
+                'No unread artifacts.'
+              )
+            ) : filter === 'archived' ? (
+              shownFolder ? (
+                `No archived artifacts in ${shownFolder}.`
+              ) : (
+                'No archived artifacts.'
+              )
+            ) : shownFolder === '' ? (
+              'Every artifact here is in a folder.'
+            ) : shownFolder ? (
+              `${shownFolder} has no artifacts here.`
+            ) : all ? (
+              <>
+                No artifacts yet.{' '}
+                <button
+                  type="button"
+                  className="claude-import-link"
+                  onClick={() => setImportOpen(true)}
+                >
+                  Import yours from claude.ai
+                </button>
+              </>
+            ) : (
+              'This thread has no artifacts.'
+            )
           }
         />
       )}
@@ -791,6 +824,7 @@ export function BriefList({
           }}
         />
       )}
+      {importOpen && <ClaudeImportDialog threadId={threadId} close={() => setImportOpen(false)} />}
       {tileMenu && (
         <ActionMenu
           at={tileMenu.at}

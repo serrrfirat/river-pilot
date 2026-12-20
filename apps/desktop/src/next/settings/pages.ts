@@ -69,6 +69,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
       'Share on claude.ai',
       'claude sign in anthropic publish artifacts subscription',
     ],
+    [
+      'models',
+      'Claude account',
+      'claudeImport',
+      'Artifacts on claude.ai',
+      'import bring over claude.ai artifacts library',
+    ],
     ['models', 'New threads', 'model', 'Model for new threads', 'default model'],
     ['models', 'New threads', 'effort', 'Effort', 'reasoning thinking'],
     ['models', 'New threads', 'reviewer', 'Reviews', 'reviewer model'],

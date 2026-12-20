@@ -38,6 +38,7 @@ import { NeedsPage } from './pages/NeedsPage';
 import { ProjectPage } from './pages/ProjectPage';
 import { StartPage } from './pages/StartPage';
 import { ThreadPage } from './pages/ThreadPage';
+import { ClaudeImportHost } from './artifacts/ClaudeImportSheet';
 import { ImportHost } from './pages/ImportSheet';
 import { Palette } from './palette/Palette';
 import { Rail, RailStrip } from './rail/Rail';
@@ -265,6 +266,7 @@ export function App() {
                   />
                 )}
                 <ImportHost projects={projects} />
+                <ClaudeImportHost chief={chief?.id} />
                 {customHeader && (
                   <div className="rp-wc">
                     <WindowControls maximized={maximized} fail={fail} />
