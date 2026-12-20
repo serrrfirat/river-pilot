@@ -1287,3 +1287,59 @@
 .rp .set-q.lib-q input::-webkit-search-cancel-button {
   display: none;
 }
+
+/* ---------------------------------------------------------------- a plan's Build */
+/* on its card: where it stands at the left, Build at the right, under the likeness */
+.rp .pb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 10px 6px 12px;
+  border-top: 1px solid var(--line);
+}
+.rp .pb-stage {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mid);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .pb-stage > svg {
+  flex: none;
+  color: var(--mute);
+}
+.rp .pb-stage.is-done > svg {
+  color: var(--ok);
+}
+.rp .pb-stage small {
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .pb-go {
+  flex: none;
+  gap: 6px;
+}
+/* in a pane's header, the button or the stage alone, before the pane's own buttons */
+.rp .rec-acts > .pb-go {
+  margin-right: 6px;
+}
+.rp .rec-acts > .pb-stage {
+  flex: none;
+  margin-right: 8px;
+}
+.rp .art-page-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

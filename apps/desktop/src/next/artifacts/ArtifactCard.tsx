@@ -4,10 +4,12 @@ import { downloadBrief } from '../../briefDownload';
 import { usePlanReference } from '../../planStore';
 import { report } from '../../report';
 import type { Item, PlanSummary, Thread } from '../../types';
+import { useApp } from '../data/store';
 import { Icon } from '../ui/icons';
 import { whenOf } from '../ui/time';
 import { toggleBeside, useBeside } from './beside';
 import { madeDocument } from './library';
+import { PlanBuild } from './PlanBuild';
 
 /**
  * An artifact drawn small, `width` pixels across: its page in a scriptless, offline frame, or
@@ -47,7 +49,7 @@ export function Likeness({ brief, width }: { brief: PlanSummary; width: number }
 /**
  * An artifact a thread made, as its card in the conversation: a likeness of the page, its name,
  * which version it is now, and Open beside the chat. Opened, the card says so; pressed again,
- * the pane closes.
+ * the pane closes. A plan's card also says where it stands, with its Build button.
  */
 export const ArtifactCard = memo(function ArtifactCard({
   item,
@@ -62,6 +64,9 @@ export const ArtifactCard = memo(function ArtifactCard({
   const listed = usePlanReference(made?.id ?? ' ');
   const open = useBeside(thread.id) === made?.id;
   const download = useRef<HTMLButtonElement>(null);
+  const owner = useApp((state) =>
+    state.threads.find((each) => each.id === (listed?.threadId ?? item.threadId)),
+  );
   if (!made) return null;
   // Until the library lists it, the card shows what the call that made it said.
   const brief: PlanSummary = listed ?? {
@@ -110,6 +115,8 @@ export const ArtifactCard = memo(function ArtifactCard({
       >
         <Icon name="download" size={14} />
       </button>
+      {/* A plan builds from its card: the thread that wrote it says "Click Build". */}
+      {listed && <PlanBuild plan={listed} owner={owner} bar />}
     </div>
   );
 });

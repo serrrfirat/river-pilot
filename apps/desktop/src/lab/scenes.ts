@@ -13,6 +13,7 @@ import type {
   NeedsHuman,
   NeedsYouNotice,
   PhoneOfferState,
+  PlanSummary,
   Snapshot,
   Thread,
 } from '../types';
@@ -944,6 +945,92 @@ function artifactsScene(): Scene {
   };
 }
 
+/**
+ * The busy week, where the finished fix ends by writing a plan and asking for Build: the new
+ * app's plan card says where the plan stands and builds it. Build starts the thread on it.
+ */
+function planBuildScene(): Scene {
+  const base = artifactsScene();
+  const owner = finishedFix;
+  const transcript = owner ? base.transcripts[owner] : undefined;
+  if (!owner || !transcript) return base;
+  const plan: Artifact = {
+    id: 'lab-plan-build',
+    threadId: owner,
+    kind: 'plan',
+    state: 'active',
+    title: 'Repository alert costs',
+    summary: 'Three research threads: two in parallel, then one that puts their findings together.',
+    text: '## Threads\n\n| Thread | Responsibility |\n|---|---|\n| Alert sources | Hosted models, limits and existing alert integrations |\n| Cloud pricing | AWS, GCP, Hetzner and alternatives |\n| Calculator | Findings, a cost simulator and recommendations |',
+    revision: 1,
+    at: '2026-12-19T18:59:00Z',
+  };
+  const shared = base.threads[''] as Record<string, unknown>;
+  const summary = (): PlanSummary => {
+    const listed: Partial<Artifact> = { ...plan };
+    delete listed.text;
+    return listed as PlanSummary;
+  };
+  const items = [
+    ...transcript.items,
+    {
+      id: 'lab-made-plan',
+      threadId: owner,
+      kind: 'tool',
+      text: '',
+      state: 'complete',
+      tool: {
+        name: 'create_plan',
+        arguments: { name: plan.title },
+        output: JSON.stringify({ id: plan.id, title: plan.title, summary: plan.summary }),
+      },
+      at: plan.at,
+    },
+    {
+      id: 'lab-made-plan-answer',
+      threadId: owner,
+      kind: 'assistant',
+      text: `I've planned three research threads. The first two run in parallel; the third puts their findings into one page.\n\nClick **Build** to launch them.`,
+      state: 'complete',
+      at: plan.at,
+    },
+  ] as Item[];
+  return {
+    ...base,
+    about: 'A thread that wrote a plan and asks for Build: its card in the conversation builds it.',
+    selected: owner,
+    transcripts: { ...base.transcripts, [owner]: { ...transcript, items } },
+    threads: {
+      ...base.threads,
+      '': {
+        ...shared,
+        plans: (asked: Record<string, unknown>) => {
+          const listed = replay(shared.plans, asked) as { plans: PlanSummary[] };
+          return { plans: [...listed.plans, summary()] };
+        },
+        plan: (asked: { id?: string }) =>
+          asked.id === plan.id ? plan : replay(shared.plan, asked),
+      },
+      [owner]: {
+        ...base.threads[owner],
+        plan: () => plan,
+        // Build starts the owner on this revision, as a daemon records it.
+        build_plan: ({ revision }: { revision?: number }) => {
+          if (revision !== plan.revision) return { __error: 'The plan changed since; try again' };
+          plan.builtRevision = plan.revision;
+          plan.buildRequest = 'lab-build';
+          return {};
+        },
+      },
+    },
+  };
+}
+
+/** A scene's answer: worked out from what was asked when it is a function. */
+function replay(answer: unknown, asked: unknown): unknown {
+  return typeof answer === 'function' ? (answer as (a: unknown) => unknown)(asked) : answer;
+}
+
 export const scenes = {
   threads: opened,
   turn: scene(
@@ -956,6 +1043,7 @@ export const scenes = {
   ),
   populated: populated(),
   artifacts: artifactsScene(),
+  'plan-build': planBuildScene(),
   daily: dailyScene(),
   memory: memoryScene(),
   decisions: decisionsScene(),

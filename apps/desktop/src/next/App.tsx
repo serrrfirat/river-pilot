@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AppliedThemeMode } from '../AppliedThemeMode';
 import { DaemonCapabilities, OpenThread, OpenWarp, ThreadTitles } from '../hooks';
+import type { Location } from '../navigation';
 import { DecisionLink } from '../Markdown';
 import { ownerRuns, useAttachState, useDaemonCapabilities } from '../HostChip';
 import { REQUEST_OUTCOMES, followOutcomes } from '../outbox';
@@ -34,6 +35,7 @@ import {
   usePlace,
 } from './data/route';
 import { appStore, followHost, useApp } from './data/store';
+import { openBeside } from './artifacts/beside';
 import { ChiefPage } from './pages/ChiefPage';
 import { DecisionCard } from './pages/Decisions';
 import { NeedsPage } from './pages/NeedsPage';
@@ -205,7 +207,12 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [newThread]);
 
-  const openThread = useCallback((id: string) => go({ page: 'thread', id }), []);
+  // A link to a plan or artifact opens its thread with it beside the conversation.
+  const openThread = useCallback((id: string, destination?: Partial<Location>) => {
+    go({ page: 'thread', id });
+    const tab = destination?.document;
+    if (tab && 'artifactId' in tab && tab.artifactId) openBeside(id, tab.artifactId);
+  }, []);
   const openWarp = useCallback((id: string) => go({ page: 'project', key: `warp:${id}` }), []);
   // A decision an answer links shows as a card that opens it in its project's Decisions.
   const decisionLink = useCallback(

@@ -53,6 +53,7 @@ import { Icon } from '../ui/icons';
 import { whenOf } from '../ui/time';
 import { elementTarget } from '../../elementAnchor';
 import { ElementPicker, type ElementLocation } from './ElementPicker';
+import { PlanBuild } from './PlanBuild';
 import { ArtifactMenu } from './ArtifactMenu';
 import { openOwnWindow } from './ownWindow';
 import { MIN_WIDTH, setBesideWidth, useBesideWidth } from './beside';
@@ -167,16 +168,19 @@ export function ArtifactPane({
             <h2>{title}</h2>
             <p>{meta.join(' · ')}</p>
           </div>
-          {owner && (
-            <button
-              className="btn sm ring"
-              type="button"
-              onClick={() => go({ page: 'thread', id: owner.id })}
-            >
-              <Icon name="message" size={14} />
-              Open its thread
-            </button>
-          )}
+          <span className="art-page-acts">
+            {owner && (
+              <button
+                className="btn sm ring"
+                type="button"
+                onClick={() => go({ page: 'thread', id: owner.id })}
+              >
+                <Icon name="message" size={14} />
+                Open its thread
+              </button>
+            )}
+            {summary && <PlanBuild plan={summary} owner={owner} />}
+          </span>
         </header>
         {content}
       </div>
@@ -190,6 +194,7 @@ export function ArtifactPane({
           <b>{title}</b>
         </div>
         <span className="rec-acts">
+          {summary && <PlanBuild plan={summary} owner={owner} />}
           <button
             className="sq-btn"
             type="button"
