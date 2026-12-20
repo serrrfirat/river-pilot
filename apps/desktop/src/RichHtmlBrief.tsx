@@ -43,6 +43,7 @@ export function RichHtmlBrief({
   pageReplies = false,
   needsHuman,
   toolbar,
+  elementComments = false,
   onSelection,
 }: {
   /** Persisted brief artifact ID; absent on unsaved drafts (keeps replies & state off). */
@@ -61,6 +62,7 @@ export function RichHtmlBrief({
   needsHuman?: NeedsHuman[];
   /** Action row target where the brief's reply-permission toggle icon portals once answered. */
   toolbar?: HTMLElement | null;
+  elementComments?: boolean;
   /** Hears the text selected in the page each time the selection changes. */
   onSelection?(text: string): void;
 }) {
@@ -69,8 +71,13 @@ export function RichHtmlBrief({
   const hasPersistedBrief = Boolean(briefPath);
   const repliesActive = Boolean(hasPersistedBrief && pageReplies);
   const prepared = useMemo(
-    () => prepareBriefHtml(html, theme, { replies: repliesActive, storage: hasPersistedBrief }),
-    [html, theme, repliesActive, hasPersistedBrief],
+    () =>
+      prepareBriefHtml(html, theme, {
+        replies: repliesActive,
+        storage: hasPersistedBrief,
+        elementComments,
+      }),
+    [html, theme, repliesActive, hasPersistedBrief, elementComments],
   );
 
   return (

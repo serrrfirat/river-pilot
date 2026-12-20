@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -499,6 +501,32 @@ it('names the repository of a link whose text does not in its label and card, no
   expect(link('hardware#12').getAttribute('aria-label')).toBeNull();
   await render('[apply #146](https://github.com/acme/app/pull/146)');
   expect(link('apply #146').getAttribute('aria-label')).toBe('apply #146 (acme/app#146)');
+});
+
+it('keeps the preview grid and branch text within the card width', () => {
+  document.documentElement.dataset.surface = 'next';
+  const style = document.createElement('style');
+  style.textContent = readFileSync(resolve(process.cwd(), 'src/next/styles/app.css'), 'utf8');
+  document.head.append(style);
+  const preview = document.createElement('div');
+  preview.className = 'thread-tooltip pr-preview';
+  preview.innerHTML = `
+    <strong>A linked pull request title wraps to two lines inside the preview.</strong>
+    <div class="pr-preview-branches">a-very-long-unbroken-source-branch-that-must-not-stretch-the-card → an-equally-long-unbroken-target-branch-that-also-wraps-within-the-card</div>`;
+  document.body.append(preview);
+  try {
+    const branches = preview.querySelector<HTMLElement>('.pr-preview-branches')!;
+    expect(getComputedStyle(preview).display).toBe('grid');
+    expect(getComputedStyle(preview).width).toBe('340px');
+    expect(getComputedStyle(preview).boxSizing).toBe('border-box');
+    expect(getComputedStyle(preview).gridTemplateColumns).toBe('minmax(0, 1fr)');
+    expect(getComputedStyle(branches).minWidth).toBe('0px');
+    expect(getComputedStyle(branches).overflowWrap).toBe('anywhere');
+  } finally {
+    preview.remove();
+    style.remove();
+    delete document.documentElement.dataset.surface;
+  }
 });
 
 it('mounts the PR preview card inside an open modal dialog so its actions stay interactive', async () => {

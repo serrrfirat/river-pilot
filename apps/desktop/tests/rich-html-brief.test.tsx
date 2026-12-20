@@ -358,6 +358,108 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it('picks an element on the new Page tab and sends only saved comments to the artifact owner', async () => {
+  vi.stubGlobal('CSS', { ...globalThis.CSS, escape: (value: string) => value });
+  const { ArtifactPane } = await import('../src/next/artifacts/ArtifactPane');
+  const artifact = { ...htmlBrief, id: 'picked-brief', revision: 3 };
+  rememberSavedPlan(artifact);
+  vi.mocked(workflow).mockImplementation(async (_thread, operation, input) => {
+    if (operation === 'plan') return artifact;
+    if (operation === 'comment_artifact')
+      return { ...input, id: 'picked', author: 'user', revision: 3, at: artifact.at };
+    return [];
+  });
+  await act(async () =>
+    root.render(<ArtifactPane id={artifact.id} layout="page" onClose={vi.fn()} />),
+  );
+  const get = <T extends HTMLElement = HTMLButtonElement>(selector: string) =>
+    container.querySelector<T>(selector)!;
+  const click = async (selector: string) => act(async () => get(selector).click());
+  const tool = '[aria-label="Comment on element"]';
+  expect(get('.art-page-view [role="tab"][aria-selected="true"]').textContent).toBe('Page');
+  expect(get('.comments-panel')).toBeNull();
+  await click(tool);
+  const frame = get<HTMLIFrameElement>('iframe.html-preview');
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(openedSessions.at(-1)?.html).toContain('river-pilot.elementResult');
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+  const key = async (key: string) =>
+    act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }),
+      );
+    });
+  expect(document.activeElement).toBe(get('.art-pick-shield'));
+  await key('Escape');
+  expect(document.activeElement).toBe(get(tool));
+  expect(get('.art-pick-shield')).toBeNull();
+  await click(tool);
+  await key('Tab');
+  expect(post).toHaveBeenLastCalledWith(expect.objectContaining({ action: 'step' }), '*');
+  await click('.art-pick-shield');
+  const path = 'body > section:nth-child(2) > img:nth-child(1)';
+  const data = {
+    type: 'river-pilot.elementResult',
+    id: post.mock.calls.at(-1)![0].id,
+    path,
+    counts: '2.3',
+    identity: 27,
+    value: 'do not copy',
+  };
+  const answer = async (source: Window, origin: string, payload: object) =>
+    act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { source, origin, data: payload }));
+    });
+  await answer(window, 'null', data);
+  await answer(frame.contentWindow!, 'https://example.test', data);
+  await answer(frame.contentWindow!, 'null', { ...data, id: 'older' });
+  expect(get('.comments-panel')).toBeNull();
+  await answer(frame.contentWindow!, 'null', data);
+  expect(get('.art-pick-shield')).toBeNull();
+  const box = get<HTMLTextAreaElement>('.comments-panel textarea');
+  expect(document.activeElement).toBe(box);
+  expect(get('.comment-quote').textContent).toContain('img');
+  expect(submitOutbox).not.toHaveBeenCalled();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+      box,
+      'Enlarge this.',
+    );
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(get(tool).disabled).toBe(true);
+  await click('[aria-label="Close comments"]');
+  await click('.comments-trigger');
+  expect(get<HTMLTextAreaElement>('.comments-panel textarea').value).toBe('Enlarge this.');
+  await click('.comment-composer [type="submit"]');
+  expect(workflow).toHaveBeenCalledWith(owner.id, 'comment_artifact', {
+    id: artifact.id,
+    text: 'Enlarge this.',
+    anchor: { exact: path, prefix: 'river-pilot:element:1:3:27:', suffix: '2.3' },
+  });
+  expect(submitOutbox).not.toHaveBeenCalled();
+  await click('.comment-card .comment-quote');
+  const locate = post.mock.calls.at(-1)![0];
+  expect(locate).toMatchObject({ action: 'locate', path, counts: '2.3' });
+  await answer(frame.contentWindow!, 'null', { type: data.type, id: locate.id });
+  expect(get('.comment-gone').textContent).toContain('could not be found');
+  await act(async () => rememberSavedPlan({ ...artifact, revision: 4 }));
+  await click('.comment-card .comment-quote');
+  expect(get('.comment-gone').textContent).toContain('could not be found');
+  await click('.comments-send button');
+  expect(submitOutbox).toHaveBeenCalledTimes(1);
+  expect(submitOutbox).toHaveBeenCalledWith(
+    expect.objectContaining({
+      threadId: owner.id,
+      prompt: expect.stringContaining(`version 3 (rendered CSS path): ${path}`),
+    }),
+    null,
+  );
+  expect(JSON.stringify(submitOutbox.mock.calls)).not.toContain('do not copy');
+  await click('.art-bar [role="tab"]:nth-child(2)');
+  expect(get(tool)).toBeNull();
+});
+
 describe('isHtmlBrief detection', () => {
   it('classifies self-contained HTML documents as HTML and keeps Markdown with HTML/fences as Markdown', () => {
     for (const html of [
