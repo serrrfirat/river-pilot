@@ -41,7 +41,7 @@ fn an_openai_provider_without_a_key_opens_no_call() {
 
 #[test]
 fn the_realtime_session_hands_work_over_with_two_tools() {
-    let session = realtime_session();
+    let session = realtime_session(REALTIME_MODEL);
     assert_eq!(session["type"], "realtime");
     assert_eq!(session["model"], REALTIME_MODEL);
     assert_eq!(session["audio"]["output"]["voice"], VOICE);
@@ -100,4 +100,27 @@ fn the_call_id_is_the_last_part_of_the_location() {
     );
     assert_eq!(call_id(Some("")), None);
     assert_eq!(call_id(None), None);
+}
+
+#[test]
+fn a_picked_provider_holds_the_call_on_its_own_realtime_server() {
+    let local = Provider {
+        id: "local".into(),
+        ..preset("custom").unwrap().providers[0].clone()
+    };
+    let providers = vec![openai(Credential::Token("sk-test".into())), local];
+    let (provider, wire) = chosen_route(&providers, "local", |_| false).unwrap();
+    assert_eq!((provider.id.as_str(), wire), ("local", Wire::Realtime));
+    assert!(chosen_route(&providers, "nobody", |_| true).is_err());
+    if let Some(chatgpt) = chatgpt() {
+        let id = chatgpt.id.clone();
+        let providers = vec![chatgpt];
+        assert!(chosen_route(&providers, &id, |_| false).is_err());
+        if providers[0].account().is_some() {
+            assert_eq!(
+                chosen_route(&providers, &id, |_| true).unwrap().1,
+                Wire::Live
+            );
+        }
+    }
 }

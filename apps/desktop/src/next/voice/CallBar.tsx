@@ -29,8 +29,16 @@ const FAILURES: Record<CallFailure, { text: string; act: string }> = {
     act: 'Call again',
   },
   account: {
-    text: 'Calls need a ChatGPT sign-in or an OpenAI API key.',
-    act: 'Add one in Models',
+    text: 'One voice model needs a ChatGPT sign-in, an OpenAI key, or a realtime server. Or build calls from parts, with any model.',
+    act: 'Open Voice calls',
+  },
+  talking: {
+    text: 'Your Chief runs in Claude Code, which can’t talk on a call. Pick a model for Talk under Voice calls.',
+    act: 'Open Voice calls',
+  },
+  listening: {
+    text: 'This computer can’t write down what you say. Pick a provider for Listen under Voice calls.',
+    act: 'Open Voice calls',
   },
   connection: {
     text: 'The call didn’t connect, or it dropped.',
@@ -64,7 +72,9 @@ export function CallBar({ chief }: { chief: Thread }) {
             className="btn sm ring"
             type="button"
             onClick={() =>
-              call.failure === 'account' ? (endCall(), openSettings('models')) : startCall(chief.id)
+              call.failure === 'connection' || call.failure === 'microphone'
+                ? startCall(chief.id)
+                : (endCall(), openSettings('models'))
             }
           >
             {failure.act}
@@ -188,8 +198,13 @@ function useLevels(bar: RefObject<HTMLElement | null>, on: boolean) {
     let level = 0;
     let frame = 0;
     const tick = () => {
-      const { out, mic } = callStreams();
-      const voice = meter(out);
+      const { out, mic, speaking } = callStreams();
+      // The computer's own voices give no stream to measure: the bars sway while one speaks.
+      const voice = out
+        ? meter(out)
+        : speaking
+          ? 0.32 + 0.22 * Math.abs(Math.sin(performance.now() / 140))
+          : 0;
       const you = meter(mic);
       const loud = Math.max(voice, you);
       // Rise at once, fall gently, so the bars breathe instead of flickering.

@@ -92,6 +92,22 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['models', 'New threads', 'reviewer', 'Reviews', 'reviewer model'],
     ['models', 'Web search', 'web', 'Web search', 'search serper hosted'],
     [
+      'models',
+      'Voice calls',
+      'voiceWay',
+      'How a call runs',
+      'voice call talk realtime speech parts local',
+    ],
+    [
+      'models',
+      'Voice calls',
+      'listen',
+      'Listen',
+      'voice speech to text transcribe whisper microphone',
+    ],
+    ['models', 'Voice calls', 'talk', 'Talk', 'voice call model ollama openrouter local fast'],
+    ['models', 'Voice calls', 'speak', 'Speak', 'voice text to speech tts kokoro piper voices'],
+    [
       'usage',
       'Subscriptions',
       'subscriptions',

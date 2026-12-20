@@ -571,6 +571,14 @@ impl Request {
             Self::Workflow { operation, .. } if operation == "start_voice_call" => {
                 crate::voice_call::TIMEOUT.as_secs() + 15
             }
+            Self::Workflow { operation, .. } if operation == "voice_talk" => {
+                crate::voice_parts::TALK_TIMEOUT.as_secs() + 15
+            }
+            Self::Workflow { operation, .. }
+                if operation == "voice_transcribe" || operation == "voice_speak" =>
+            {
+                crate::voice_parts::AUDIO_TIMEOUT.as_secs() + 15
+            }
             Self::Workflow { operation, .. } if operation == "artifact_tool" => {
                 crate::artifact_tools::TIMEOUT.as_secs() + 15
             }

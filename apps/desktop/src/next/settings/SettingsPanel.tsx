@@ -26,6 +26,7 @@ import { UsagePage } from './UsagePage';
 import { DeleteRows, UpdateRows } from './PrivacyParts';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
 import { Group, Row, Select, SettingsContext, Switch } from './parts';
+import { VoiceCalls } from '../voice/VoiceCalls';
 
 const save = (patch: Record<string, unknown>) => void setConfig(patch).catch(reportUnscoped);
 
@@ -426,6 +427,7 @@ function Models() {
           />
         </Row>
       </Group>
+      <VoiceCalls models={options('')} />
     </>
   );
 }
