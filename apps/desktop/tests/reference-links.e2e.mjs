@@ -38,10 +38,31 @@ async function forge() {
   const prs = JSON.parse(await readFile(path, 'utf8'));
   const template = prs[pull(41)];
   for (const [url, number, title, state] of [
-    [pull(42), 42, 'Link commits in chat', 'OPEN'],
+    [
+      pull(42),
+      42,
+      'Make PR link previews fit long titles and all their content inside the card',
+      'OPEN',
+    ],
     [pull(53, sdk), 53, 'SDK: expose commit links', 'OPEN'],
-  ])
-    prs[url] = { ...template, id: `PR_${number}`, url, number, title, state };
+  ]) {
+    prs[url] = {
+      ...template,
+      id: `PR_${number}`,
+      url,
+      number,
+      title,
+      state,
+      headRefName:
+        number === 42
+          ? 'feature/fit-the-card/' + 'unbroken-branch-name-'.repeat(6)
+          : template.headRefName,
+      baseRefName:
+        number === 42
+          ? 'main-with-a-long-target/' + 'unbroken-branch-name-'.repeat(6)
+          : template.baseRefName,
+    };
+  }
   await writeFile(`${path}.tmp`, JSON.stringify(prs));
   await rename(`${path}.tmp`, path);
   await writeFile(
@@ -371,6 +392,70 @@ describe('Links to PRs, commits and files', () => {
       `${transcript} a[href="${pull(42)}"]`,
     );
     await $('.pr-preview').waitForDisplayed();
+    await browser.execute(() => {
+      const preview = document.querySelector('.pr-preview');
+      for (const animation of preview.getAnimations()) animation.finish();
+    });
+    const previewLayout = await browser.execute(() => {
+      const preview = document.querySelector('.pr-preview');
+      const bounds = preview.getBoundingClientRect();
+      const text = document.createTreeWalker(preview, window.NodeFilter.SHOW_TEXT);
+      const lines = [];
+      const titleLines = new Set();
+      const branchLines = { source: new Set(), target: new Set() };
+      for (let node = text.nextNode(); node; node = text.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        for (const rect of range.getClientRects()) {
+          const line = { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+          lines.push(line);
+          if (node.parentElement.matches('.pr-preview > strong'))
+            titleLines.add(Math.round(rect.top));
+          if (node.parentElement.matches('.pr-preview-branches')) {
+            const branch = node.textContent.startsWith('feature/') ? 'source' : 'target';
+            branchLines[branch].add(Math.round(rect.top));
+          }
+        }
+      }
+      return {
+        titleLines: titleLines.size,
+        branchLines: {
+          source: branchLines.source.size,
+          target: branchLines.target.size,
+        },
+        allTextInside: lines.every(
+          (line) =>
+            line.left >= bounds.left + 1 &&
+            line.right <= bounds.right - 1 &&
+            line.top >= bounds.top + 1 &&
+            line.bottom <= bounds.bottom - 1,
+        ),
+        contentInside:
+          preview.scrollWidth <= preview.clientWidth &&
+          preview.scrollHeight <= preview.clientHeight,
+        title: preview.querySelector('strong').textContent,
+        bounds: { left: bounds.left, right: bounds.right, width: bounds.width },
+        lines,
+      };
+    });
+    assert.equal(
+      previewLayout.title,
+      'Make PR link previews fit long titles and all their content inside the card',
+    );
+    assert.ok(previewLayout.titleLines >= 2, 'the long preview title wraps onto multiple lines');
+    assert.ok(
+      previewLayout.branchLines.source >= 2 && previewLayout.branchLines.target >= 2,
+      `both unbroken branch names wrap onto multiple lines: ${JSON.stringify(previewLayout)}`,
+    );
+    assert.ok(
+      previewLayout.allTextInside,
+      `every rendered text line fits the preview: ${JSON.stringify(previewLayout)}`,
+    );
+    assert.ok(
+      previewLayout.contentInside,
+      `the preview contains its full grid and branch rows: ${JSON.stringify(previewLayout)}`,
+    );
     await capture('pr-preview');
     await browser.keys('Escape');
 

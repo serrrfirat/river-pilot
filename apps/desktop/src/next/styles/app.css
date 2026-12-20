@@ -1399,7 +1399,9 @@
 :root[data-surface='next'] .thread-tooltip.pr-preview {
   width: 340px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
+  box-sizing: border-box;
 }
 :root[data-surface='next'] .thread-tooltip strong {
   display: block;
@@ -1475,6 +1477,9 @@
   opacity: 0.45;
 }
 :root[data-surface='next'] .pr-preview-branches {
+  /* Long branch names wrap within the grid instead of widening the card. */
+  min-width: 0;
+  overflow-wrap: anywhere;
   font: 500 11.5px var(--mono);
   color: var(--mute);
 }
