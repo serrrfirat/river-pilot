@@ -19,7 +19,7 @@ import {
 import { ActionMenu, below, belowEnd, type MenuPlace } from './ActionMenu';
 import { FolderMenu, FolderPrompt } from './ArtifactFolders';
 import { ArtifactGallery, ArtifactViewSwitch } from './ArtifactGallery';
-import { ClaudeArtifactsDialog } from './ClaudeArtifacts';
+import { ClaudeArtifactsDialog } from './ClaudeArtifactsDialog';
 import {
   artifactFolder,
   artifactFolders,

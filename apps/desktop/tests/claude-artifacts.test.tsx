@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { backend, workflow } from '../src/api';
 import type { ClaudeAccountStatus } from '../src/ClaudeAccount';
-import { ClaudeArtifactsDialog } from '../src/ClaudeArtifacts';
+import { ClaudeArtifactsDialog } from '../src/ClaudeArtifactsDialog';
 import { claudeKey, openedAt, resetArtifactOpenedForTests } from '../src/artifactOpened';
 import {
   CLAUDE_ARTIFACTS_KEY,
