@@ -3,37 +3,63 @@ import { act as react } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
+import { act, workflow } from '../src/api';
 import type { HumanNeed } from '../src/NeedsYou';
-import type { Project } from '../src/next/data/model';
+import { projectsOf, type Project } from '../src/next/data/model';
 import { currentPlace, resetPlace } from '../src/next/data/route';
 import { appStore } from '../src/next/data/store';
-import { bunched, lineOf, turnsOf } from '../src/next/data/turns';
-import { ProjectUpdates } from '../src/next/pages/ProjectUpdates';
-import type { Item, Thread } from '../src/types';
+import { lineOf, turnsOf } from '../src/next/data/turns';
+import { foldersOf, ProjectSide, projectNotes } from '../src/next/pages/ProjectSide';
+import { liveWords, ProjectUpdates, saidOf } from '../src/next/pages/ProjectUpdates';
+import type { Item, MemoryNote, PullRequest, Thread, Warp } from '../src/types';
 
 vi.mock('../src/api', () => ({
-  act: vi.fn(),
+  act: vi.fn(async () => null),
   backend: vi.fn(async () => null),
   workflow: vi.fn(),
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
-const lead = {
-  id: 'lead',
-  title: 'Keep the CI fast',
-  cwd: '/home/dev/Projects/infra',
-  status: 'idle',
-  placement: 'active',
-  lastUsedAt: '2026-12-19T09:00:00Z',
-} as Thread;
-const chief = { id: 'chief', title: 'Chief of Staff', delegate: true } as Thread;
+function thread(id: string, patch: Partial<Thread> = {}): Thread {
+  return {
+    id,
+    title: id,
+    cwd: '/home/dev/Projects/infra',
+    model: '',
+    effort: '',
+    window: 0,
+    contextWindow: null,
+    instructions: '',
+    placement: 'active',
+    hold: '',
+    position: 0,
+    draft: '',
+    document: '',
+    scroll: 0,
+    status: 'idle',
+    unread: false,
+    untitled: false,
+    queuePaused: false,
+    warp: 'infra',
+    ...patch,
+  };
+}
+
+const infra: Warp = { id: 'infra', name: 'Infra', color: 3 };
+const chief = thread('chief', { title: 'Chief of Staff', delegate: true, warp: null });
 
 let seq = 0;
-const say = (kind: Item['kind'], text: string, at: string, more: Partial<Item> = {}): Item => ({
+const say = (
+  threadId: string,
+  kind: Item['kind'],
+  text: string,
+  at: string,
+  more: Partial<Item> = {},
+): Item => ({
   id: `${kind}-${++seq}`,
   seq,
-  threadId: lead.id,
+  threadId,
   kind,
   state: 'complete',
   text,
@@ -43,18 +69,21 @@ const say = (kind: Item['kind'], text: string, at: string, more: Partial<Item> =
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
-let items: Item[];
+/** Each thread's transcript, as the host would page it. */
+let transcripts: Record<string, Item[]>;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-19T12:00:00Z') });
-  vi.mocked(invoke).mockImplementation(async (command: string, args?: unknown) =>
-    command === 'transcript_page'
-      ? { threadId: (args as { threadId: string }).threadId, items, related: [], before: null }
-      : null,
-  );
-  resetPlace({ page: 'project', key: 'cwd:infra' });
-  appStore.set({ threads: [lead, chief] });
+  transcripts = {};
+  vi.mocked(invoke).mockImplementation(async (command: string, args?: unknown) => {
+    if (command !== 'transcript_page') return null;
+    const id = (args as { threadId: string }).threadId;
+    return { threadId: id, items: transcripts[id] ?? [], related: [], before: null };
+  });
+  vi.mocked(act).mockClear();
+  vi.mocked(workflow).mockReset();
+  resetPlace({ page: 'project', key: 'warp:infra' });
   host = document.createElement('div');
   host.className = 'rp';
   document.body.append(host);
@@ -64,47 +93,63 @@ beforeEach(() => {
 afterEach(() => {
   react(() => root.unmount());
   host.remove();
+  appStore.set({ threads: [], warps: [], needsHuman: [] });
   vi.useRealTimers();
 });
 
-const project = (threads: Thread[]): Project => ({
-  key: 'cwd:infra',
-  name: 'Infra',
-  warp: null,
-  cwd: lead.cwd,
-  hue: 0,
-  roots: threads.map((thread) => ({ thread, children: [] })),
-});
+/** The project the app would make of `threads`, as the sidebar and the page see it. */
+function projectOf(threads: Thread[]): Project {
+  appStore.set({ threads: [...threads, chief], warps: [infra] });
+  const project = projectsOf(
+    { ...appStore.get(), repoUrls: {} } as Parameters<typeof projectsOf>[0],
+    chief,
+  ).find((each) => each.key === 'warp:infra');
+  if (!project) throw new Error('no Infra project');
+  return project;
+}
 
-async function show(needs: HumanNeed[] = [], threads = [lead]) {
-  await react(async () =>
-    root.render(
-      <ProjectUpdates
-        project={project(threads)}
-        needs={needs}
-        lead={threads[0]}
-        captain={false}
-        prs={[]}
-      />,
-    ),
-  );
+async function settle() {
   await react(async () => new Promise((done) => setTimeout(done, 0)));
+  await react(async () => new Promise((done) => setTimeout(done, 0)));
+}
+
+async function showUpdates(
+  threads: Thread[],
+  {
+    needs = [],
+    captain,
+    prs = [],
+  }: { needs?: HumanNeed[]; captain?: Thread; prs?: PullRequest[] } = {},
+) {
+  const project = projectOf(threads);
+  await react(async () =>
+    root.render(<ProjectUpdates project={project} needs={needs} captain={captain} prs={prs} />),
+  );
+  await settle();
 }
 
 const text = (selector: string) =>
   [...host.querySelectorAll(selector)].map((each) => each.textContent?.replace(/\s+/g, ' ').trim());
+const button = (name: string) =>
+  [...host.querySelectorAll('button')].find((each) => each.textContent?.trim() === name);
 
-it('reads a transcript as requests and what the thread said once it was through', () => {
+it('reads a transcript as requests, what came of each, and what a thread is on now', () => {
   const transcript = [
-    say('user', 'Why does the nightly cache miss?\nIt used to hit.', '2026-12-18T10:00:00Z'),
-    say('assistant', 'I’ll look at the cache key first.', '2026-12-18T10:01:00Z'),
-    say('assistant', 'Working on it', '2026-12-18T10:02:00Z', { display: 'background' }),
     say(
+      'lead',
+      'user',
+      'Why does the nightly cache miss?\nIt used to hit.',
+      '2026-12-18T10:00:00Z',
+    ),
+    say('lead', 'assistant', 'I’ll look at the cache key first.', '2026-12-18T10:01:00Z'),
+    say('lead', 'assistant', 'Working on it', '2026-12-18T10:02:00Z', { display: 'background' }),
+    say(
+      'lead',
       'assistant',
-      'The key included the **runner image**. Keyed on the lockfile now.',
+      'The key included the **runner image**. Keyed on the lockfile now.\n\nNightly hits again.',
       '2026-12-18T10:09:00Z',
     ),
-    say('user', 'Answers to your questions (ID q): […]', '2026-12-18T11:00:00Z', {
+    say('lead', 'user', 'Answers to your questions (ID q): […]', '2026-12-18T11:00:00Z', {
       answerTo: 'q',
       message: {
         type: 'answer',
@@ -116,8 +161,8 @@ it('reads a transcript as requests and what the thread said once it was through'
         ],
       },
     }),
-    say('assistant', 'Raised the API pool cap to 20.', '2026-12-18T11:05:00Z'),
-    say('peer', 'From the Chief: check the TLS renewals', '2026-12-19T08:00:00Z', {
+    say('lead', 'assistant', 'Raised the API pool cap to 20.', '2026-12-18T11:05:00Z'),
+    say('lead', 'peer', 'From the Chief: check the TLS renewals', '2026-12-19T08:00:00Z', {
       from: 'chief',
     }),
   ];
@@ -128,88 +173,249 @@ it('reads a transcript as requests and what the thread said once it was through'
     [
       'you',
       'Why does the nightly cache miss?',
-      'The key included the **runner image**. Keyed on the lockfile now.',
+      'The key included the **runner image**. Keyed on the lockfile now.\n\nNightly hits again.',
       false,
     ],
     ['answered', 'API pool; skipped', 'Raised the API pool cap to 20.', false],
     ['thread', 'From the Chief: check the TLS renewals', null, true],
   ]);
+  // What came of a thread's work is what it said last, in plain words.
+  expect(saidOf(transcript)).toBe('Raised the API pool cap to 20.');
+  expect(saidOf(transcript.slice(0, 4))).toBe(
+    'The key included the runner image. Keyed on the lockfile now.',
+  );
   // What someone quoted is not what they asked.
   expect(lineOf('> Needs you · River Pilot\n> **Disk almost full**\n\nWhy so full?')).toBe(
     'Why so full?',
   );
-  // A session brought over before its times were kept reads as one moment.
-  const moment = ['01.000', '01.020', '01.050'].map((ms) => ({
-    key: ms,
-    open: false,
-    at: `2026-12-19T22:49:${ms}Z`,
-  }));
-  expect(bunched(moment)).toBe(true);
-  expect(bunched(moment.slice(0, 2))).toBe(false);
-  expect(bunched([...moment, { key: 'later', open: false, at: '2026-12-19T22:52:00Z' }])).toBe(
-    false,
-  );
+  // What it is on now comes from its latest request only, never from earlier work.
+  const earlier = say('lead', 'tool', '', '2026-12-19T07:00:00Z', {
+    tool: { name: 'bash', arguments: { command: 'npm test', description: 'Run the tests' } },
+  } as Partial<Item>);
+  const now = say('lead', 'tool', '', '2026-12-19T08:01:00Z', {
+    state: 'running',
+    tool: {
+      name: 'bash',
+      arguments: { command: 'openssl x509', description: 'Check the certificates' },
+    },
+  } as Partial<Item>);
+  expect(liveWords([earlier, ...transcript, now], {})).toBe('Checking the certificates');
+  expect(liveWords([earlier, ...transcript], {})).toBe('Working');
 });
 
-it('leads with where the project stands, what waits on you and the latest word', async () => {
-  items = [
-    say('user', 'Why does the nightly cache miss?', '2026-12-17T10:00:00Z'),
-    say('assistant', 'The cache key included the runner image. Fixed.', '2026-12-17T10:09:00Z'),
-    say('user', 'Drop the staging deploy step', '2026-12-18T15:00:00Z'),
-    say(
-      'assistant',
-      'Removed the staging deploy job.\n\nMain still deploys after checks.',
-      '2026-12-18T15:04:00Z',
-    ),
-    say('user', 'Check the autoscaling limits', '2026-12-19T09:00:00Z'),
-    say(
-      'assistant',
-      'Raised the cap to **20 nodes** and set an alert at 16.',
-      '2026-12-19T09:06:00Z',
-    ),
-  ];
-  const need = {
-    id: 'decision:canary',
+it('shows what waits on you, what runs now, and what finished lately with what came of it', async () => {
+  const asking = thread('canary', {
+    title: 'Watch the canary',
+    status: 'waiting',
+    lastUsedAt: '2026-12-19T11:00:00Z',
+  });
+  const running = thread('tls', {
+    title: 'Renew the TLS certificates',
+    status: 'running',
+    lastUsedAt: '2026-12-19T11:58:00Z',
+  });
+  const captain = thread('captain', {
+    title: 'Infra captain',
+    persistent: { tickSecs: 3600 },
+    lastUsedAt: '2026-12-19T11:59:00Z',
+    sleep: { until: '2026-12-19T13:00:00Z', reminder: '', pending: false, tick: true },
+  });
+  const finished = [1, 2, 3, 4, 5, 6, 7].map((n) =>
+    thread(`done-${n}`, {
+      title: `Finished ${n}`,
+      lastUsedAt: `2026-12-19T0${n}:00:00Z`,
+      ...(n === 7 && { status: 'failed' as const }),
+    }),
+  );
+  transcripts = {
+    tls: [
+      say('tls', 'user', 'Renew the certificates', '2026-12-19T11:50:00Z'),
+      say('tls', 'tool', '', '2026-12-19T11:58:00Z', {
+        state: 'running',
+        tool: {
+          name: 'bash',
+          arguments: { command: 'certbot renew', description: 'Renew the certificates' },
+        },
+      } as Partial<Item>),
+    ],
+    'done-6': [
+      say('done-6', 'user', 'Drop the staging deploy step', '2026-12-19T05:50:00Z'),
+      say(
+        'done-6',
+        'assistant',
+        'Removed the staging deploy job.\n\nMain still deploys.',
+        '2026-12-19T06:00:00Z',
+      ),
+    ],
+  };
+  const question: Item = {
+    id: 'which',
+    threadId: asking.id,
+    kind: 'question',
+    state: 'pending',
+    text: 'Roll back the canary?',
+    at: '2026-12-19T11:00:00Z',
+    request: {
+      id: 'which',
+      question: true,
+      blocking: false,
+      questions: [{ id: 'which', question: 'Roll back the canary?', options: ['Yes', 'No'] }],
+    },
+  };
+  const ask = {
+    id: 'decision:canary:which',
     kind: 'decision',
     declaredKind: 'decision',
     dismissed: false,
-    title: 'Re-run the canary now?',
-    threadId: lead.id,
-    threadTitle: lead.title,
+    title: question.text,
+    threadId: asking.id,
+    threadTitle: asking.title,
+    since: '2026-12-19T11:00:00Z',
+    itemId: question.id,
+    question,
+  } as HumanNeed;
+  const action = {
+    id: 'action:done-5',
+    kind: 'decision',
+    declaredKind: 'action',
+    dismissed: false,
+    title: 'Rotate the deploy key',
+    threadId: 'done-5',
+    threadTitle: 'Finished 5',
     since: '2026-12-19T10:00:00Z',
   } as HumanNeed;
-  await show([need]);
-  expect(text('.pu-stand h2')).toEqual(['Waiting on you']);
-  expect(text('.pu-stand p')).toEqual(['1 thing waits on you · 1 thread']);
-  expect(text('.pu-waits .ev-row')).toEqual(['Re-run the canary now?Decision · Keep the CI fast']);
-  // The latest word in full, under what it answered.
-  expect(text('.pu-latest .pu-ask')).toEqual(['You asked Check the autoscaling limits']);
-  expect(host.querySelector('.pu-latest strong')?.textContent).toBe('20 nodes');
-  // The earlier ones by day, newest first, each its request and its first paragraph.
-  expect(text('.pu-day h4')).toEqual(['Yesterday', 'Thursday']);
-  expect(text('.pu-said')).toEqual([
-    'Removed the staging deploy job.',
-    'The cache key included the runner image. Fixed.',
+  const pr = {
+    id: 'pr-1',
+    threadId: 'done-6',
+    number: 42,
+    title: 'Drop staging',
+    url: 'https://github.com/acme/infra/pull/42',
+    state: 'MERGED',
+    mergedAt: '2026-12-19T06:30:00Z',
+    isDraft: false,
+    checks: 'passed',
+  } as PullRequest;
+  appStore.set({ needsHuman: [ask] });
+  await showUpdates([asking, running, captain, ...finished], {
+    needs: [ask, action],
+    captain,
+    prs: [pr],
+  });
+  expect(text('.pj-h')).toEqual(['Needs you2', 'Working now1', 'Done lately']);
+  // An ask is answered here, and says which thread asks.
+  expect(text('.pj .ask-card .ask-q')).toEqual(['Roll back the canary?']);
+  expect(text('.pj .ask-card .ask-from')).toEqual(['Watch the canary']);
+  // Anything else opens its card in Needs you.
+  expect(text('.pj-row.is-need .pj-open')).toEqual(['Rotate the deploy key']);
+  host.querySelector<HTMLButtonElement>('.pj-row.is-need .pj-open')!.click();
+  expect(currentPlace().route).toEqual({ page: 'needs', id: action.id });
+  // What runs now, one line each.
+  expect(text('.pj-row.is-one .pj-open')).toEqual(['Renew the TLS certificates']);
+  expect(text('.pj-row.is-one small')).toEqual(['Renewing the certificates']);
+  // Finished lately, newest first: not the captain, not one that waits on you, five at first.
+  expect(text('#pj-done ~ .pj-list .pj-open')).toEqual([
+    'Finished 7',
+    'Finished 6',
+    'Finished 4',
+    'Finished 3',
+    'Finished 2',
   ]);
-  host.querySelector<HTMLButtonElement>('.pu-waits .ev-row')!.click();
-  expect(currentPlace().route).toEqual({ page: 'needs', id: need.id });
+  const six = [...host.querySelectorAll('.pj-list .pj-row')].find((row) =>
+    row.textContent?.includes('Finished 6'),
+  )!;
+  expect(six.querySelector('small')?.textContent).toBe('Removed the staging deploy job.');
+  expect(six.querySelector('.pj-pr')?.getAttribute('aria-label')).toBe('Pull request #42, Merged');
+  expect(text('.pj-tag.is-bad')).toEqual(['Stopped']);
+  await react(async () => button('Show 1 more')!.click());
+  await settle();
+  expect(text('#pj-done ~ .pj-list .pj-open').at(-1)).toBe('Finished 1');
+  expect(button('Show 1 more')).toBeUndefined();
+  host.querySelector<HTMLButtonElement>('.pj-row.is-one .pj-open')!.click();
+  expect(currentPlace().route).toEqual({ page: 'thread', id: 'tls' });
 });
 
-it('says no time for a session brought over in one moment, and what the lead is on now', async () => {
-  const at = (ms: string) => `2026-12-19T22:49:01.${ms}Z`;
-  items = [
-    say('user', 'Port the parser', at('001')),
-    say('assistant', 'Ported it.', at('002')),
-    say('user', 'Add the tests', at('003')),
-    say('assistant', 'Added twelve tests.', at('004')),
-    say('user', 'Now the docs', at('005')),
-  ];
-  // Its own thread, so the transcript isn't the one an earlier test read.
-  await show([], [{ ...lead, id: 'imported', status: 'running' }]);
-  expect(text('.pu-stand h2')).toEqual(['Working now']);
-  expect(text('.pu-stand p')).toEqual(['On Keep the CI fast · 1 thread']);
-  expect(text('.pu-now')).toEqual(['Working on it nowYou asked Now the docs']);
-  expect(host.querySelector('.pu time')).toBeNull();
-  expect(text('.pu-day h4')).toEqual([]);
-  expect(text('.pu-said')).toEqual(['Ported it.']);
+it('says plainly when nothing runs and nothing is finished', async () => {
+  await showUpdates([thread('fresh', { title: 'Fresh' })]);
+  expect(text('.pj-h')).toEqual(['Working now', 'Done lately']);
+  expect(text('.pj-none')).toEqual(['Nothing is running right now.', 'Nothing finished yet.']);
+});
+
+it('shows the real captain beside the project, or starts one', async () => {
+  const worker = thread('worker', { title: 'Port the alerts', lastUsedAt: '2026-12-19T10:00:00Z' });
+  const captain = thread('captain', {
+    title: 'Infra captain',
+    persistent: { tickSecs: 3600 },
+    lastUsedAt: '2026-12-19T11:00:00Z',
+  });
+  let project = projectOf([worker, captain]);
+  await react(async () =>
+    root.render(<ProjectSide project={project} captain={captain} prs={[]} />),
+  );
+  expect(text('.pj-who')).toEqual(['Infra captainKeeping watch']);
+  expect(text('.pj-side .pj-say')[0]).toBe(
+    'Watches 1 thread here, folds in their finished work and tells you what changed.',
+  );
+  await react(async () => button('Message the captain')!.click());
+  expect(currentPlace().route).toEqual({ page: 'thread', id: 'captain' });
+
+  // No captain: one starts here, in the project, running River's /warp-captain.
+  vi.mocked(workflow).mockImplementation(() => new Promise(() => {}));
+  project = projectOf([worker]);
+  await react(async () =>
+    root.render(<ProjectSide project={project} captain={undefined} prs={[]} />),
+  );
+  await react(async () => button('Give it a captain')!.click());
+  const [id, operation, input] = vi.mocked(workflow).mock.calls[0];
+  expect(operation).toBe('create');
+  expect(input).toMatchObject({ title: 'Captain', warp: 'infra', projectOf: 'worker' });
+  // It shows at once, setting up, until it takes the watch.
+  const started = appStore.get().threads.find((each) => each.id === id)!;
+  project = projectOf([worker, started]);
+  await react(async () =>
+    root.render(<ProjectSide project={project} captain={undefined} prs={[]} />),
+  );
+  expect(text('.pj-who')).toEqual(['CaptainSetting up']);
+
+  // A folder's threads are named first: a captain watches a named project.
+  const loose = { ...project, key: 'cwd:/home/dev/Projects/infra', warp: null };
+  await react(async () =>
+    root.render(<ProjectSide key="loose" project={loose} captain={undefined} prs={[]} />),
+  );
+  expect(button('Give it a captain')).toBeUndefined();
+  await react(async () => button('Name this project')!.click());
+  expect(document.querySelector('.sheet')?.textContent).toContain('Name “Infra”');
+});
+
+it('lists the folders a project works in and the memories kept for it', () => {
+  const project = projectOf([
+    thread('a', { cwd: '/home/dev/Projects/infra' }),
+    thread('b', { cwd: '/home/dev/Projects/infra/.river-pilot/worktrees/b' }),
+    thread('c', { cwd: '/home/dev/Projects/charts' }),
+  ]);
+  expect(foldersOf(project)).toEqual([
+    ['/home/dev/Projects/infra', 2],
+    ['/home/dev/Projects/charts', 1],
+  ]);
+  const note = (id: string, patch: Partial<MemoryNote>) =>
+    ({
+      id,
+      scope: 'warp:infra',
+      status: 'verified',
+      importance: 1,
+      recordedAt: '2026-12-01T00:00:00Z',
+      text: id,
+      ...patch,
+    }) as MemoryNote;
+  expect(
+    projectNotes(
+      [
+        note('low', {}),
+        note('high', { importance: 3 }),
+        note('retired', { status: 'retired', importance: 5 }),
+        note('elsewhere', { scope: 'global', importance: 5 }),
+        note('proposed', { status: 'candidate', recordedAt: '2026-12-02T00:00:00Z' }),
+      ],
+      'infra',
+    ).map((each) => each.id),
+  ).toEqual(['high', 'proposed', 'low']);
 });

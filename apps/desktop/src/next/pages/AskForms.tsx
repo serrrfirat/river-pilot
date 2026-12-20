@@ -26,7 +26,16 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
  * What a thread asked, in its conversation. Open, it is answered right there; answered, it shrinks
  * to a line. The card in Needs you is the same ask, so answering either settles both.
  */
-export function AskCard({ item, thread }: { item: Item; thread: Thread }) {
+export function AskCard({
+  item,
+  thread,
+  from = false,
+}: {
+  item: Item;
+  thread: Thread;
+  /** Away from its conversation, it says which thread asks, and opens it. */
+  from?: boolean;
+}) {
   const open = item.state === 'pending' || item.state === 'running';
   const needsHuman = useApp((state) => state.needsHuman);
   const need = useMemo(
@@ -65,7 +74,20 @@ export function AskCard({ item, thread }: { item: Item; thread: Thread }) {
     <section className="ask-card" aria-label={approval ? 'Asks to run' : 'Question'}>
       <header className="ask-h">
         {kind}
-        <span className="ask-wait">Waiting on you</span>
+        {from ? (
+          <span className="ask-wait is-from">
+            from{' '}
+            <button
+              className="link ask-from"
+              type="button"
+              onClick={() => go({ page: 'thread', id: thread.id })}
+            >
+              {to}
+            </button>
+          </span>
+        ) : (
+          <span className="ask-wait">Waiting on you</span>
+        )}
         <button
           className="link ask-more"
           type="button"

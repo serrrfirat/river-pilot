@@ -245,6 +245,24 @@
   border-radius: 50%;
   background: currentColor;
 }
+/* away from its conversation: which thread asks, its dot still saying it waits */
+.rp .ask-wait.is-from {
+  min-width: 0;
+  color: var(--mute);
+  font-weight: 400;
+}
+.rp .ask-wait.is-from::before {
+  flex: none;
+  background: var(--warn);
+}
+.rp .ask-from {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--mid);
+  font-weight: 500;
+}
 .rp .ask-more {
   margin-left: auto;
   color: var(--mute);
@@ -861,186 +879,284 @@
   outline-offset: 2px;
 }
 
-/* a project's Updates, summary first: where it stands, what waits on you, the lead's latest word */
-.rp .pu {
+/* A project, as what it holds for you: what waits on you, what is under way, what came of it.
+   Three lists in one row language (state shape, title, what it says, when), sections set apart
+   by space rather than boxes; the side keeps the framed boxes for what the project is. */
+.rp .pj {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 36px;
   min-width: 0;
 }
-.rp .pu-stand {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-}
-.rp .pu-dot {
-  flex: none;
-  width: 18px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-}
-.rp .pu-dot:empty::before {
-  content: '';
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--field);
-}
-.rp .pu-stand.is-warn .pu-dot::before {
-  background: #f59e0b;
-}
-.rp .pu-stand h2 {
-  font-size: 21px;
-  line-height: 26px;
-  font-weight: 500;
-  letter-spacing: -0.018em;
-  text-wrap: balance;
-}
-.rp .pu-stand p {
-  margin-top: 4px;
-  font-size: 13.5px;
-  color: var(--mute);
-  font-variant-numeric: tabular-nums;
-}
-.rp .pu-stand p:empty {
-  display: none;
-}
-.rp .pu-sec > .pg-h {
-  margin-bottom: 10px;
-}
-.rp .pu-waits .ev-row > svg {
-  flex: none;
-  color: var(--mid);
-}
-.rp .pu-waits .ev-row small {
-  max-width: 45%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rp .pu-now {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  margin-bottom: 18px;
-  font-size: 14px;
-}
-.rp .pu-now > .spin {
-  margin-top: 3px;
-}
-.rp .pu-now b {
-  display: block;
-  margin-bottom: 2px;
-  color: var(--ink);
-  font-weight: 500;
-}
-.rp .pu-live {
-  margin-left: auto;
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--mid);
-}
-.rp .pu-meta {
+.rp .pj-h {
   display: flex;
   align-items: baseline;
-  gap: 16px;
-  margin-bottom: 8px;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--ink);
 }
-.rp .pu-meta time {
-  margin-left: auto;
-  flex: none;
-  font-size: 12.5px;
+.rp .pj-h > span {
+  font-size: 13px;
+  font-weight: 500;
   color: var(--mute);
   font-variant-numeric: tabular-nums;
 }
-.rp .pu-ask {
+.rp .pj-list {
+  list-style: none;
+  margin: 0 -10px;
+  padding: 0;
+}
+.rp .pj-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 12px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  transition: background-color 0.12s ease-out;
+}
+.rp .pj-row:hover {
+  background: var(--wash);
+}
+.rp .pj-row > .shp {
+  margin-top: 5px;
+}
+/* off the dark rail, the working arc takes the page's ink */
+.rp .pj-row .shp,
+.rp .pj-who .shp {
+  color: var(--mid);
+}
+.rp .pj-t {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+}
+/* the title opens the row's thread or card; the whole row answers to it */
+.rp .pj-open {
+  min-width: 0;
+  text-align: left;
+  font-size: 14px;
+  line-height: 22px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .pj-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.rp .pj-open:focus-visible {
+  outline: none;
+}
+.rp .pj-row:has(.pj-open:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.rp .pj-t > small {
   font-size: 13px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--mute);
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
-.rp .pu-ask > span {
-  color: var(--mid);
-  font-weight: 500;
+/* working now: its title, then what it is on, on one line */
+.rp .pj-row.is-one {
+  grid-template-columns: 12px minmax(0, 1fr);
 }
-.rp .pu-text {
-  font-size: 14.5px;
-  line-height: 1.6;
+.rp .pj-row.is-one .pj-t {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 10px;
 }
-.rp .pu-text.is-folded {
-  max-height: 17em;
-  overflow: hidden;
-  mask-image: linear-gradient(to bottom, #000 72%, transparent);
+.rp .pj-row.is-one .pj-open {
+  flex: 0 1 auto;
+  max-width: 55%;
 }
-.rp .pu-acts {
+.rp .pj-row.is-one .pj-t > small {
+  flex: 1 1 0;
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rp .pj-sk {
+  display: block !important;
+  width: 62%;
+  height: 9px;
+  margin: 6px 0 4px;
+  border-radius: 5px;
+  background: var(--wash);
+}
+/* when, and the marks beside it; above the row's own link so they take their own clicks */
+.rp .pj-m {
+  position: relative;
+  z-index: 1;
   display: flex;
-  gap: 18px;
-  margin-top: 10px;
-  font-size: 13px;
-}
-.rp .pu-day + .pu-day {
-  margin-top: 18px;
-}
-.rp .pu-day h4 {
-  margin-bottom: 2px;
+  align-items: center;
+  gap: 8px;
+  height: 22px;
   font-size: 12.5px;
-  font-weight: 600;
-  color: var(--mute);
-}
-.rp .pu-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.rp .pu-row {
-  display: grid;
-  grid-template-columns: minmax(52px, max-content) minmax(0, 1fr);
-  gap: 12px;
-  padding: 11px 0;
-  border-top: 1px solid var(--line);
-}
-.rp .pu-row:not(:has(> time)) {
-  grid-template-columns: minmax(0, 1fr);
-}
-.rp .pu-row > time {
-  font-size: 12.5px;
-  line-height: 20px;
   color: var(--mute);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.rp .pu-row .pu-ask {
-  -webkit-line-clamp: 1;
-  margin-bottom: 2px;
+.rp .pj-tag {
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--mid);
+  background: var(--wash);
 }
-.rp .pu-said {
-  font-size: 14px;
-  line-height: 1.5;
+.rp .pj-tag.is-bad {
+  color: var(--bad);
+  background: var(--badbg);
+}
+.rp .pj-pr {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px 0 5px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--mid);
+  background: var(--wash);
+}
+.rp .pj-pr:not(:disabled):hover {
   color: var(--ink);
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  overflow: hidden;
 }
-.rp .pu-more {
-  margin-top: 12px;
+.rp .pj-pr.is-merged {
+  color: var(--merged);
+  background: var(--mergedbg);
+}
+.rp .pj-pr.is-ready {
+  color: var(--ok);
+  background: var(--okbg);
+}
+.rp .pj-pr.is-failing {
+  color: var(--bad);
+  background: var(--badbg);
+}
+.rp .pj-none {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 22px;
+  color: var(--mute);
+}
+.rp .pj-more {
+  margin-top: 6px;
   font-size: 13px;
 }
-
-/* a project's feed: the time keeps to one line, whatever the clock format */
-.rp .fd {
-  grid-template-columns: minmax(50px, max-content) minmax(0, 1fr);
+/* needs you: asks answered in place, and the rest as framed rows of the same weight */
+.rp .pj-needs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.rp .fd time {
+.rp .pj-row.is-need {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  background: var(--frame);
+  border-radius: 14px;
+}
+.rp .pj-row.is-need:hover {
+  background: color-mix(in srgb, var(--frame) 100%, var(--ink) 3%);
+}
+.rp .pj-i {
+  display: grid;
+  place-items: center;
+  height: 22px;
+  color: var(--warn);
+}
+.rp .pj-row.is-need .pj-t > small {
+  -webkit-line-clamp: 1;
+}
+/* the project's colour beside its name */
+.rp .crumb > .pj-name,
+.rp .pj-name {
+  color: inherit;
+  font-weight: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.rp .pj-name > i {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: rgb(var(--tg));
+}
+/* the side: what the project is */
+.rp .pj-pad {
+  padding: 12px;
+}
+.rp .pj-say {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+.rp .pj-pad > .btn {
+  margin-top: 12px;
+}
+.rp .pj-who {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  margin-bottom: 6px;
+}
+.rp .pj-who > b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+}
+.rp .pj-who > small {
+  margin-left: auto;
+  flex: none;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .pj-side .ev-row > svg {
+  flex: none;
+  color: var(--mute);
+}
+.rp .pj-all {
+  color: var(--mid);
+  font-weight: 500;
+}
+/* a narrow window puts the side under what the project holds for you */
+.rp .th-body:has(> .pg) {
+  container-type: inline-size;
+}
+@container (max-width: 880px) {
+  .rp .pg {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 36px;
+  }
 }
 
 /* the sidebar marks a project's captain on its own row, where the overview used to say it */

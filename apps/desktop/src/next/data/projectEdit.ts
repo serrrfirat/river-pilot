@@ -5,6 +5,7 @@ import type { Warp } from '../../types';
 import type { Project } from './model';
 import { offerUndo } from './projectClose';
 import { renameProjectKey } from './projectOrder';
+import { currentPlace, go } from './route';
 
 /**
  * Naming, recolouring and ungrouping a project, which is a River warp. A folder's threads that
@@ -108,7 +109,14 @@ export async function editProject(project: Project, look: Look): Promise<void> {
         color: look.hue,
         threads: project.roots.map(({ thread }) => thread.id),
       });
-      if (warp?.id) renameProjectKey(project.key, `warp:${warp.id}`);
+      if (warp?.id) {
+        const key = `warp:${warp.id}`;
+        renameProjectKey(project.key, key);
+        // Its page, when open, follows it to its new name.
+        const { route } = currentPlace();
+        if (route.page === 'project' && route.key === project.key)
+          go({ ...route, key }, { replace: true });
+      }
     }
   } catch (error) {
     setEdit(project.key, null);

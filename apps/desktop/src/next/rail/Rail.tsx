@@ -14,11 +14,11 @@ import { createPortal } from 'react-dom';
 import type { HumanNeed } from '../../NeedsYou';
 import type { ThreadBranch } from '../../threadTree';
 import type { Thread } from '../../types';
-import { closeThread, createThread, reopen } from '../data/actions';
+import { closeThread, reopen } from '../data/actions';
+import { openNewThread } from '../data/newThread';
 import {
   isWorking,
   captainOf,
-  leadOf,
   needsByThread,
   shapeOf,
   threadsIn,
@@ -210,7 +210,7 @@ export const Rail = memo(function Rail({
   );
   const closedCount = closedProjects.length + closedAlone.length;
 
-  const newThread = startThread;
+  const newThread = openNewThread;
 
   // Cards move by dragging their header, or ⌥↑ ⌥↓ on a name.
   const tree = useRef<HTMLElement>(null);
@@ -536,18 +536,6 @@ export const Rail = memo(function Rail({
   );
 });
 
-/** A new thread in `project` (its lead's, in its folder), or on its own, opened. */
-function startThread(project?: Project) {
-  const lead = project && leadOf(project);
-  const { id, created } = createThread({
-    warp: project?.warp?.id ?? null,
-    projectOf: lead?.thread.id,
-    cwd: project?.cwd || undefined,
-  });
-  created.catch(() => {});
-  go({ page: 'thread', id });
-}
-
 /**
  * What stays of the sidebar while it is folded away, in the window's top edge beside the
  * window's own buttons: the way back, a new thread, and how many cards need you.
@@ -587,7 +575,7 @@ export function RailStrip({
         type="button"
         aria-label="New thread"
         title="New thread (⌘N)"
-        onClick={() => startThread(projectOfRoute(route, projects))}
+        onClick={() => openNewThread(projectOfRoute(route, projects))}
       >
         <Icon name="plus" size={17} />
       </button>

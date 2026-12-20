@@ -101,14 +101,3 @@ function plainWords(markdown: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
-
-/**
- * Whether the turns' times are all but one moment, as a session brought over
- * from another tool before River Pilot kept its times reads: those times say
- * when it was brought over, not when the work happened, so they aren't shown.
- */
-export function bunched(turns: readonly Turn[]): boolean {
-  const times = turns.map((turn) => Date.parse(turn.at ?? '')).filter(Number.isFinite);
-  if (times.length < 3) return false;
-  return Math.max(...times) - Math.min(...times) < 5_000;
-}
