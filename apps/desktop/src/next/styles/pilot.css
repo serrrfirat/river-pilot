@@ -6399,7 +6399,7 @@
   background: var(--wash2);
   color: var(--mid);
 }
-.rp .wf.is-live .wf-h > .spin {
+.rp .wf.is-live .wf-h > .wd {
   margin: 0 4px;
   color: var(--ink);
 }

@@ -1,5 +1,6 @@
 import { toolHeading } from '../../Trace';
 import type { Item } from '../../types';
+import { kindOfTool, type WorkKind } from '../ui/workPatterns';
 
 /**
  * What a thread is working on, in a few plain words, for the one line a conversation shows
@@ -17,6 +18,17 @@ export function nowWords(items: readonly Item[], titles: Record<string, string>)
     vague ||= words.text;
   }
   return vague || 'Working';
+}
+
+/** The kind of work under way, from the newest step that says what it is, for the dot display. */
+export function nowKind(items: readonly Item[]): WorkKind {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index];
+    if (item.kind === 'reasoning') return 'think';
+    if (item.kind !== 'tool' || !item.tool || OWN_BOOKKEEPING.has(item.tool.name)) continue;
+    return kindOfTool(item.tool.name);
+  }
+  return 'think';
 }
 
 /** Steps an agent takes for itself, which say nothing about the work. */

@@ -36,6 +36,7 @@ import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { useWorkView } from '../data/workView';
 import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
+import { WorkDots, type WorkKind } from '../ui/workDots';
 import { Icon } from '../ui/icons';
 import { dayLabel, timeOf } from '../ui/time';
 import { useDismiss } from '../ui/dismiss';
@@ -45,7 +46,7 @@ import { branchPoints, type BranchPoint } from './branches';
 import { WorkFold } from './WorkFold';
 import { foldTalk, isTalk, talkItems, type TalkRun } from './talk';
 import { TalkFold } from './TalkFold';
-import { nowWords } from './working';
+import { nowKind, nowWords } from './working';
 
 /** Who speaks for the thread: the Chief, a captain, or a worker answering. */
 export type Speaker = 'chief' | 'captain' | 'worker';
@@ -174,6 +175,18 @@ export const Conversation = memo(function Conversation({
         : (statusWords ?? (between ? STATUS_WORDS.working : undefined)),
     [liveRun, names, status, said, statusWords, between],
   );
+  const liveKind: WorkKind =
+    status === 'compacting'
+      ? 'compact'
+      : status === 'retry'
+        ? 'retry'
+        : liveRun
+          ? nowKind(liveRun.items)
+          : status === 'delegating'
+            ? 'crew'
+            : 'think';
+  const foldKind: WorkKind | undefined =
+    status === 'compacting' ? 'compact' : status === 'retry' ? 'retry' : undefined;
   const owners = useMemo(() => (lite ? workOwners(entries) : undefined), [lite, entries]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const shown = useMemo(
@@ -377,6 +390,7 @@ export const Conversation = memo(function Conversation({
                           opened={!!answer}
                           answer={answer}
                           doing={entry === latestEntry ? foldWords : undefined}
+                          doingKind={entry === latestEntry ? foldKind : undefined}
                         />
                       </Fragment>
                     );
@@ -435,7 +449,7 @@ export const Conversation = memo(function Conversation({
                   (lite ? (
                     <div className="wf is-live is-status is-now" role="status">
                       <span className="wf-h">
-                        <span className="spin sm" />
+                        <WorkDots kind={liveKind} />
                         <span className="wf-said" key={liveWords}>
                           {liveWords}
                         </span>
@@ -444,7 +458,7 @@ export const Conversation = memo(function Conversation({
                   ) : (
                     <div className="wf is-live is-status" role="status">
                       <span className="wf-h">
-                        <span className="spin sm" />
+                        <WorkDots kind={liveKind} />
                         <b>{liveWords}</b>
                       </span>
                     </div>
