@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { invoke } from '@tauri-apps/api/core';
+import { Conversation } from '../src/next/conversation/Conversation';
+import { foldTalk, isTalk, talkWords, type TalkRun } from '../src/next/conversation/talk';
+import { appStore } from '../src/next/data/store';
+import type { Item, Thread } from '../src/types';
+import type { WorkRun } from '../src/WorkBlock';
+
+vi.mock('../src/api', () => ({ act: vi.fn(), backend: vi.fn(), workflow: vi.fn() }));
+vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+
+const AT = '2026-12-20T15:54:00.000Z';
+const later = (seconds: number) => new Date(Date.parse(AT) + seconds * 1000).toISOString();
+
+const chief = {
+  id: 'chief',
+  title: 'Chief of Staff',
+  cwd: '/home/dev/Documents/Chief of Staff',
+  status: 'idle',
+  model: '',
+  effort: '',
+  placement: 'active',
+  delegate: true,
+} as Thread;
+const worker = (id: string, title: string) =>
+  ({
+    id,
+    title,
+    cwd: '/home/dev/Projects/web',
+    status: 'running',
+    model: '',
+    effort: '',
+  }) as Thread;
+
+let seq = 0;
+const item = (fields: Partial<Item> & Pick<Item, 'kind'>): Item => ({
+  id: `i${++seq}`,
+  threadId: 'chief',
+  state: 'complete',
+  text: '',
+  at: later(seq),
+  ...fields,
+});
+const mine = (text: string) => item({ kind: 'user', text });
+const report = (from: string, text: string) =>
+  item({ kind: 'peer', from, text, peer: { kind: 'message' } });
+const request = (from: string, text: string) =>
+  item({ kind: 'user', from, text, message: { type: 'request', text } as Item['message'] });
+const answer = (text: string, fields: Partial<Item> = {}) =>
+  item({ kind: 'assistant', text, ...fields });
+const tool = (state: Item['state'] = 'complete') =>
+  item({ kind: 'tool', state, tool: { name: 'bash', arguments: { command: 'ls' } } });
+const work = (...items: Item[]): WorkRun => ({
+  kind: 'work',
+  id: items[0].id,
+  items,
+  continuing: false,
+  compactionsBefore: 0,
+});
+
+it('tells talk between threads from talk with the user', () => {
+  expect(isTalk(report('w1', 'Done'), 'chief')).toBe(true);
+  expect(isTalk(request('w1', 'May I?'), 'chief')).toBe(true);
+  expect(isTalk(answer('Yes, go ahead', { to: 'w1' }), 'chief')).toBe(true);
+  expect(isTalk(answer('Waiting on the mini', { display: 'background' }), 'chief')).toBe(true);
+  expect(isTalk(item({ kind: 'user', text: 'tick', scheduled: true }), 'chief')).toBe(true);
+  expect(isTalk(answer('Here is where things stand'), 'chief')).toBe(false);
+  expect(isTalk(answer('Both are done', { notification: true, to: 'w1' }), 'chief')).toBe(false);
+  expect(isTalk(mine('How are the threads doing?'), 'chief')).toBe(false);
+  // A worker's own task and its answer to it are its conversation; reports to it are not.
+  expect(isTalk(request('chief', 'Fix the retries'), 'worker')).toBe(false);
+  expect(isTalk(answer('Fixed', { to: 'chief' }), 'worker')).toBe(false);
+  expect(isTalk(report('chief', 'FYI'), 'worker')).toBe(true);
+});
+
+it('folds each stretch of talk, leaving the work before an answer with that answer', () => {
+  const asked = mine('How are they doing?');
+  const r1 = report('w1', 'Mini slot is free');
+  const w1 = work(tool());
+  const r2 = report('w2', 'No cargo-sort on PATH');
+  const w2 = work(tool());
+  const said = answer('Both are moving; one needs cargo-sort.');
+  const folded = foldTalk([asked, r1, w1, r2, w2, said], 'chief');
+  expect(folded.map((entry) => entry.kind)).toEqual(['user', 'talk', 'work', 'assistant']);
+  const run = folded[1] as TalkRun;
+  expect(run.entries).toEqual([r1, w1, r2]);
+  expect(folded[2]).toBe(w2);
+  expect(talkWords(run, { w1: 'Comment on artifacts', w2: 'Recover threads' })).toBe(
+    'Heard from 2 threads',
+  );
+});
+
+it('keeps work still under way outside, and settled work inside, at the end', () => {
+  const r1 = report('w1', 'Done');
+  const live = { ...work(tool('running')), continuing: true };
+  expect(foldTalk([r1, live], 'chief').map((entry) => entry.kind)).toEqual(['talk', 'work']);
+  const settled = work(tool());
+  const folded = foldTalk([r1, settled, mine('ok')], 'chief');
+  expect(folded.map((entry) => entry.kind)).toEqual(['talk', 'user']);
+  expect((folded[0] as TalkRun).entries).toEqual([r1, settled]);
+});
+
+it('says who the talk was with, and whether this thread answered', () => {
+  const names = { w1: 'Recover threads with broken images' };
+  const heard = foldTalk([report('w1', 'a'), report('w1', 'b')], 'chief')[0] as TalkRun;
+  expect(talkWords(heard, names)).toBe('Heard from Recover threads with broken images');
+  const talked = foldTalk([request('w1', 'May I?'), answer('Yes', { to: 'w1' })], 'chief');
+  expect(talkWords(talked[0] as TalkRun, names)).toBe(
+    'Talked with Recover threads with broken images',
+  );
+  const alone = foldTalk([answer('Checking in', { display: 'background' })], 'chief');
+  expect(talkWords(alone[0] as TalkRun, names)).toBe('Worked on its own');
+});
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  Element.prototype.scrollTo = vi.fn();
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  host = document.createElement('div');
+  host.className = 'rp';
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  localStorage.clear();
+});
+
+it("keeps workers' reports out of the Chief's conversation until asked for", async () => {
+  const items = [
+    mine('Where are we?'),
+    answer('Two threads are working on it.'),
+    report('w1', 'Mini stage matches crates; only 14 GiB free.'),
+    report('w2', 'Mini slot FREE. Final pnpm check passed.'),
+    request('w1', 'May I keep cargo-sort in the tools folder?'),
+    answer('Yes, keep it there.', { to: 'w1' }),
+  ].map((each) => ({ ...each, threadId: 'chief' }));
+  vi.mocked(invoke).mockImplementation(async (name: string) =>
+    name === 'transcript_page' ? { threadId: 'chief', items, related: [], before: null } : null,
+  );
+  appStore.set({
+    threads: [chief, worker('w1', 'Recover threads'), worker('w2', 'Comment on artifacts')],
+    items: [],
+  });
+  await act(async () => {
+    root.render(<Conversation thread={chief} speaker="chief" />);
+  });
+  const text = host.textContent ?? '';
+  expect(text).toContain('Two threads are working on it.');
+  expect(text).not.toContain('Mini stage matches crates');
+  expect(text).not.toContain('Yes, keep it there.');
+  const line = host.querySelector<HTMLButtonElement>('.tk .wf-h')!;
+  expect(line.textContent).toContain('Talked with 2 threads');
+  expect(line.textContent).toContain('4 messages');
+  expect(host.textContent).not.toContain('1 message');
+  expect(line.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => line.click());
+  expect(host.textContent).toContain('Mini stage matches crates');
+  expect(host.textContent).toContain('Replied to');
+  expect(host.textContent).toContain('Yes, keep it there.');
+});

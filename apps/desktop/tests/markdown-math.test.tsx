@@ -146,16 +146,25 @@ Afterward.`,
     const code = String.raw`\(x\) \[y\] $z$`;
     await render(
       `\`${code}\`\n\n\`\`\`text\n${code}\n\`\`\`\n\n` +
-        String.raw`Escaped \\(x\\) and \\[y\\]. Prices $5 and $10. Set $HOME or $PATH.`,
+        String.raw`Escaped \\(x\\) and \\[y\\]. Prices $5 and $10. Set $HOME or $PATH.` +
+        '\n\nUse TMPDIR=$(mktemp -d /tmp/rp.X), JOBS=2 COREPACK_HOME=$HOME/.cache and ${HOME}.',
       surface,
     );
     expect(visibleMath()).toHaveLength(0);
+    expect(container.textContent).toContain(
+      'TMPDIR=$(mktemp -d /tmp/rp.X), JOBS=2 COREPACK_HOME=$HOME',
+    );
     expect([...container.querySelectorAll('code')].map((element) => element.textContent)).toEqual([
       code,
       `${code}\n`,
     ]);
     expect(container.textContent).toContain('$5 and $10');
     expect(container.textContent).toContain('$HOME or $PATH');
+  });
+
+  it('still closes math before punctuation', async () => {
+    await render('The $x$-axis and $y$, then $z$.', surface);
+    expect(visibleMath()).toHaveLength(3);
   });
 
   it('renders a display block while its closing fence streams in', async () => {

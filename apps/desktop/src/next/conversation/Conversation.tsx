@@ -43,6 +43,8 @@ import { AskCard } from '../pages/AskForms';
 import { RetryMenu } from './ModelMenu';
 import { branchPoints, type BranchPoint } from './branches';
 import { WorkFold } from './WorkFold';
+import { foldTalk, isTalk, talkItems, type TalkRun } from './talk';
+import { TalkFold } from './TalkFold';
 import { nowWords } from './working';
 
 /** Who speaks for the thread: the Chief, a captain, or a worker answering. */
@@ -126,7 +128,12 @@ export const Conversation = memo(function Conversation({
         })
       : 'none';
   const working = isWorking(thread);
-  const entries = useMemo(() => groupWork(items, working), [items, working]);
+  // Between the user and the Chief, what threads say to each other folds away: one quiet line
+  // for each stretch of it, which opens on asking.
+  const entries = useMemo(
+    () => foldTalk(groupWork(items, working), speaker),
+    [items, working, speaker],
+  );
   const folded = working && entries.at(-1)?.kind === 'work';
   const said =
     status in STATUS_WORDS ? STATUS_WORDS[status as keyof typeof STATUS_WORDS] : undefined;
@@ -180,8 +187,12 @@ export const Conversation = memo(function Conversation({
   const withWork = useMemo(() => new Set(owners?.values()), [owners]);
   const references = useThreadReferences(thread.id);
   const lastAnswer = useMemo(
-    () => [...items].reverse().find((item) => item.kind === 'assistant' && item.text.trim())?.id,
-    [items],
+    () =>
+      [...items]
+        .reverse()
+        .find((item) => item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker))
+        ?.id,
+    [items, speaker],
   );
 
   const branches = useMemo(
@@ -312,7 +323,12 @@ export const Conversation = memo(function Conversation({
     const starts = new Map<string, string>();
     let day = '';
     for (const entry of shown) {
-      const at = entry.kind === 'work' ? (entry as WorkRun).items[0]?.at : (entry as Item).at;
+      const at =
+        entry.kind === 'work'
+          ? (entry as WorkRun).items[0]?.at
+          : entry.kind === 'talk'
+            ? talkItems(entry as TalkRun)[0]?.at
+            : (entry as Item).at;
       if (!at) continue;
       const label = dayLabel(at);
       if (label === day) continue;
@@ -340,6 +356,13 @@ export const Conversation = memo(function Conversation({
                 {history.loading && !items.length && <p className="conv-note">Opening…</p>}
                 {before}
                 {shown.map((entry) => {
+                  if (entry.kind === 'talk')
+                    return (
+                      <Fragment key={entry.id}>
+                        {dayOf(entry.id)}
+                        <TalkFold run={entry as TalkRun} names={names} cwd={thread.cwd} />
+                      </Fragment>
+                    );
                   if (entry.kind === 'work') {
                     const answer = owners?.get(entry.id);
                     return (
@@ -554,25 +577,6 @@ function Entry({
             at={item.at}
             onEdit={branch ? () => setEditing(true) : undefined}
           />
-        </div>
-      );
-    }
-    case 'peer': {
-      const from = (item.from && names[item.from]) || 'Another thread';
-      return (
-        <div className="say">
-          <span className="capav peer" aria-hidden="true">
-            <Icon name="message" size={13} stroke={2} />
-          </span>
-          <div>
-            <div className="say-n">
-              {from}
-              {item.at && ` · ${timeOf(item.at)}`}
-            </div>
-            <div className="say-t md-body">
-              <Markdown text={item.text} at={item.at} cwd={cwd} {...references} />
-            </div>
-          </div>
         </div>
       );
     }
@@ -921,7 +925,7 @@ interface WorkToggle {
  * Which answer each finished run of work led to: the next answer of the same turn. Work with no
  * answer after it, as work still under way, belongs to none.
  */
-export function workOwners(entries: readonly (Item | WorkRun)[]): Map<string, string> {
+export function workOwners(entries: readonly (Item | WorkRun | TalkRun)[]): Map<string, string> {
   const owners = new Map<string, string>();
   let waiting: string[] = [];
   for (const entry of entries) {
@@ -930,6 +934,7 @@ export function workOwners(entries: readonly (Item | WorkRun)[]): Map<string, st
       for (const id of waiting) owners.set(id, entry.id);
       waiting = [];
     } else if (entry.kind === 'user' || entry.kind === 'peer') waiting = [];
+    // Talk between threads in the middle of a turn leaves its work with the answer it leads to.
   }
   return owners;
 }

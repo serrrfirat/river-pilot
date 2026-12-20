@@ -2024,6 +2024,72 @@
   color: var(--mid);
   animation: rp-fade 0.16s ease-out both;
 }
+/* Talk between threads, kept out of the user's conversation: one quiet line for each stretch,
+   quieter than the work's own fold, which opens to each message as it was sent. */
+.rp .tk-i {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--wash2);
+  color: var(--mute);
+}
+.rp .tk-w {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mid);
+}
+.rp .tk .wf-sum {
+  flex: none;
+}
+.rp .tk-l {
+  gap: 0;
+}
+.rp .tk-m {
+  padding: 8px 0 10px;
+}
+.rp .tk-m + .tk-m {
+  border-top: 1px solid var(--line);
+}
+.rp .tk-n {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .tk-n button {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  color: var(--mid);
+}
+.rp .tk-n button:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.rp .tk-t {
+  margin-left: auto;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.rp .tk-b {
+  margin-top: 4px;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--mid);
+}
+.rp .tk-work {
+  padding: 2px 0;
+}
 /* an answer's own work, shown on asking: the button stays pressed while it shows */
 .rp .mb > button[aria-pressed='true'] {
   background: var(--wash);

@@ -27,6 +27,14 @@ const lineEnding = (code: Code) => code !== null && code < TAB;
 const whitespace = (code: Code) =>
   code === SPACE || code === TAB || code === VIRTUAL_SPACE || lineEnding(code);
 const digit = (code: Code) => code !== null && code >= 48 && code <= 57;
+/** What starts a shell variable or substitution after a `$`: a letter, `_`, `{` or `(`. */
+const shellStart = (code: Code) =>
+  code !== null &&
+  ((code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122) ||
+    code === 95 ||
+    code === 123 ||
+    code === 40);
 
 /**
  * `$…$` inline math under Pandoc's rule: the opening `$` is not followed by
@@ -34,6 +42,9 @@ const digit = (code: Code) => code !== null && code >= 48 && code <= 57;
  * by a digit, and `\$` inside is literal. A `$` that fails the rule is plain
  * text and opens nothing, so prices and shell variables (`$5 and $10`,
  * `$HOME or $PATH`) keep their Markdown, and a later `$x$` still renders.
+ * Past Pandoc, a closing `$` is not one that starts a shell variable or
+ * substitution (`$HOME`, `${HOME}`, `$(pwd)`), so a command line such as
+ * `TMPDIR=$(mktemp -d) HOME=$HOME` stays text.
  * Emits remark-math's tokens, so its mdast handlers build `inlineMath`.
  */
 const pandocMathText: Construct = {
@@ -91,7 +102,7 @@ const pandocMathText: Construct = {
       return data(code);
     };
     const afterClose: State = (code) => {
-      if (code === DOLLAR || digit(code)) return nok(code);
+      if (code === DOLLAR || digit(code) || shellStart(code)) return nok(code);
       effects.exit('mathTextSequence');
       effects.exit('mathText');
       return ok(code);
