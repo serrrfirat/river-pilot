@@ -1,0 +1,84 @@
+import type { HumanNeed } from '../../NeedsYou';
+import { composerDraft, updateComposerDraft } from '../../composerDrafts';
+import { reportUnscoped } from '../../report';
+import type { NeedsYouNotice, Thread } from '../../types';
+import { send } from './actions';
+import { go } from './route';
+
+/** About as much of a card's own words as a question about it carries. */
+const LIMIT = 1500;
+
+/** `text` cut at the last line or sentence end before `LIMIT`. */
+function clip(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= LIMIT) return trimmed;
+  const head = trimmed.slice(0, LIMIT);
+  const end = Math.max(head.lastIndexOf('\n'), head.lastIndexOf('. '));
+  return `${(end > LIMIT / 2 ? head.slice(0, end + 1) : head).trimEnd()} …`;
+}
+
+/** Lines as one Markdown quote, its blank lines kept as quoted breaks. */
+function quoted(lines: readonly string[]): string {
+  return lines
+    .join('\n')
+    .split('\n')
+    .map((line) => (line.trim() ? `> ${line}` : '>'))
+    .join('\n');
+}
+
+const linkWords = (text: string) => text.replace(/[[\]\\]/g, (mark) => `\\${mark}`);
+
+/** What a card about River Pilot itself says, quoted for the Chief of Staff. */
+export function aboutNotice(notice: NeedsYouNotice, kind: string): string {
+  return quoted([`Needs you · ${kind}`, `**${notice.title}**`, clip(notice.text)]);
+}
+
+/**
+ * What a thread's card says, quoted for the Chief of Staff: what kind it is,
+ * the thread it came from as a link the Chief can read, its question and the
+ * words it was posted with.
+ */
+export function aboutNeed(
+  need: HumanNeed,
+  {
+    kind,
+    headline,
+    project,
+    shown,
+  }: {
+    kind: string;
+    headline: string;
+    project?: string;
+    /** What the card shows in place of its own words, such as a proposed memory as it stands. */
+    shown?: string;
+  },
+): string {
+  const from = `[${linkWords(need.threadTitle || 'its thread')}](thread:${need.threadId})`;
+  const words = clip(shown ?? (need.context || need.body || ''));
+  return quoted(
+    [
+      `Needs you · ${kind} from ${from}${project ? ` in ${project}` : ''}`,
+      `**${headline}**`,
+      need.blockedOn && !words.includes(need.blockedOn) ? need.blockedOn : '',
+      words,
+    ].filter(Boolean),
+  );
+}
+
+/**
+ * Sends the Chief of Staff the user's `words` under the card they are about,
+ * and opens the Chief's conversation, where the message and Working show at
+ * once. A message that doesn't go stays in the Chief's message box.
+ */
+export function talkToChief(chief: Pick<Thread, 'id' | 'draft'>, about: string, words: string) {
+  const text = `${about}\n\n${words.trim()}`;
+  send(chief, text).catch((error: unknown) => {
+    composerDraft(chief);
+    updateComposerDraft(chief.id, (current) => ({
+      ...current,
+      text: current.text.trim() ? `${current.text}\n\n${text}` : text,
+    }));
+    reportUnscoped(error);
+  });
+  go({ page: 'chief', tab: 'conversation' });
+}

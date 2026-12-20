@@ -156,8 +156,8 @@
   color: var(--mute);
   text-align: center;
 }
+/* its line breaks come from the Markdown (breaks), so the text itself doesn't keep them again */
 .rp .me p {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .rp .me.is-pending p {
@@ -672,6 +672,54 @@
   overflow-y: auto;
 }
 
+/* Needs you: under every card, a line to the Chief of Staff about it */
+.rp .dec-chief {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin: 0 30px 16px;
+  padding: 5px 5px 5px 9px;
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--field);
+  transition: box-shadow 0.15s ease-out;
+}
+.rp .dec-bar + .dec-chief {
+  margin-top: -2px;
+}
+.rp .dec-scroll + .dec-chief {
+  margin-top: 14px;
+}
+.rp .dec-chief:focus-within {
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.rp .dec-chief > .cav {
+  flex: none;
+  margin-bottom: 5px;
+}
+.rp .dec-chief textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  max-height: 132px;
+  padding: 6px 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  background: none;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--ink);
+  field-sizing: content;
+}
+.rp .dec-chief textarea::placeholder {
+  color: var(--mute);
+}
+.rp .dec-chief .send {
+  flex: none;
+}
+
 /* Needs you: a question's own answer box, and the bar that stays in reach under a long one */
 .rp .dec-bar.is-sticky {
   position: sticky;
@@ -937,8 +985,27 @@
   font-size: inherit;
 }
 .rp .me-t p + p,
-.rp .me-t :is(ul, ol, pre, blockquote) {
+.rp .me-t :is(ul, ol, pre, blockquote),
+.rp .me-t blockquote + * {
   margin-top: 8px;
+}
+.rp .me-t > :first-child {
+  margin-top: 0;
+}
+/* what you quoted, such as a Needs-you card you asked the Chief about: set in, quieter */
+.rp .me-t blockquote {
+  margin-inline: 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--mid);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+.rp .me-t blockquote strong {
+  color: var(--ink);
+  font-weight: 600;
 }
 .rp .me-pics {
   display: flex;

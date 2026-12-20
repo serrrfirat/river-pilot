@@ -1,4 +1,13 @@
-import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { useSignIn } from '../../ChatgptControls';
 import { DaemonCapabilities, FileThread } from '../../hooks';
 import { useRequestId } from '../../Memory';
@@ -13,11 +22,13 @@ import { ContinueWithWalletCta } from '../../ProviderWallet';
 import type { Item, MemoryNote, NeedsYouNotice } from '../../types';
 import { act } from '../../api';
 import { completeNeed, dismissNeed, dismissNotice } from '../data/actions';
+import { aboutNeed, aboutNotice, talkToChief } from '../data/askAbout';
 import { justDecided } from '../data/decisions';
 import { ApprovalBar, ApprovalEvidence, QuestionForm } from './AskForms';
-import { projectOfThread, titleOf, type Project } from '../data/model';
+import { chiefOf, projectOfThread, titleOf, type Project } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { transcripts, useApp } from '../data/store';
+import { ChiefMark } from '../ui/chief';
 import { Head } from '../ui/Head';
 import { Icon, type IconName } from '../ui/icons';
 import { ago } from '../ui/time';
@@ -222,6 +233,16 @@ function NeedDecision({
       ) : question ? null : (
         <PlainBar need={need} onDone={onDone} />
       )}
+      <TalkItOver
+        about={() =>
+          aboutNeed(need, {
+            kind,
+            headline: headline(need, proposal),
+            project: project?.name,
+            shown: proposal?.text,
+          })
+        }
+      />
     </FileThread>
   );
 }
@@ -506,7 +527,71 @@ function NoticeDecision({ notice, onDone }: { notice: NeedsYouNotice; onDone(): 
           {setAside}
         </div>
       )}
+      <TalkItOver about={() => aboutNotice(notice, noticeKind(notice)[1])} />
     </>
+  );
+}
+
+const SIZES_ITSELF = typeof CSS !== 'undefined' && !!CSS.supports?.('field-sizing', 'content');
+
+/**
+ * Under every card, a line to the Chief of Staff about it: what it means, what
+ * to do, or to have it done. It goes with the card's words quoted, and the
+ * Chief's conversation opens on the answer.
+ */
+function TalkItOver({ about }: { about(): string }) {
+  const chief = useApp((state) => chiefOf(state.threads));
+  const [words, setWords] = useState('');
+  const box = useRef<HTMLTextAreaElement>(null);
+  // The box grows with what's typed, where the engine doesn't size it itself.
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element || SIZES_ITSELF) return;
+    element.style.height = 'auto';
+    element.style.height = `${element.scrollHeight}px`;
+  }, [words]);
+  if (!chief) return null;
+  const ask = () => {
+    if (!words.trim()) return;
+    talkToChief(chief, about(), words);
+    setWords('');
+  };
+  // Enter sends here, and only here: not the card's own answer under ⌘↵.
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter') return;
+    event.stopPropagation();
+    if (event.shiftKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    ask();
+  };
+  return (
+    <form
+      className="dec-chief"
+      onSubmit={(event) => {
+        event.preventDefault();
+        ask();
+      }}
+    >
+      <ChiefMark size={22} still />
+      <textarea
+        ref={box}
+        rows={1}
+        value={words}
+        placeholder="Ask your Chief of Staff about this"
+        aria-label="Ask your Chief of Staff about this"
+        onChange={(event) => setWords(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <button
+        className="send"
+        type="submit"
+        disabled={!words.trim()}
+        aria-label="Send to your Chief of Staff"
+        title="Send to your Chief of Staff"
+      >
+        <Icon name="up" size={16} stroke={2.2} />
+      </button>
+    </form>
   );
 }
 
@@ -566,7 +651,7 @@ function SignInAgainBar({ account, children }: { account: string; children: Reac
   );
 }
 
-function kindOf(need: HumanNeed): [IconName, string] {
+export function kindOf(need: HumanNeed): [IconName, string] {
   if (need.memory) return ['bookmark', 'Remember'];
   if (need.declaredKind === 'action') return ['check', 'Action'];
   if (need.kind === 'pr_approval') return ['pr', 'Pull request'];
@@ -576,7 +661,7 @@ function kindOf(need: HumanNeed): [IconName, string] {
 }
 
 /** The line a card leads with: its question when it asks one, else its title. */
-function headline(need: HumanNeed, proposal?: MemoryNote): string {
+export function headline(need: HumanNeed, proposal?: MemoryNote): string {
   if (proposal) return `Keep: ${nameOf(proposal)}`;
   if (need.memory) return 'Keep a proposed memory?';
   const asked = need.question?.request?.questions;

@@ -636,3 +636,36 @@ async fn a_needs_you_item_keeps_the_words_it_was_declared_with() -> Result<()> {
     assert!(core.state.store.lock().needs_human(None)?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn the_thread_acting_for_the_user_sees_river_pilots_own_cards_on_its_board() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let chief = thread(&mut store, "Chief of Staff")?;
+    let worker = thread(&mut store, "Worker")?;
+    store.set_delegate(&chief, true)?;
+    accept_typed(&mut store, &chief)?;
+    accept_typed(&mut store, &worker)?;
+    let core = core(store, root.path())?;
+    core.state.notices.lock().push(crate::errors::Notice {
+        id: "low-disk".into(),
+        title: "Disk almost full".into(),
+        text: "20.0 GiB free. Clear some space so threads keep working.".into(),
+        ..Default::default()
+    });
+    let list = json!({"op": "list"});
+
+    let chiefs = crate::workflow::execute(&core, &chief, "board", list.clone(), true).await?;
+    assert_eq!(
+        chiefs["notices"],
+        json!([{
+            "id": "low-disk",
+            "title": "Disk almost full",
+            "text": "20.0 GiB free. Clear some space so threads keep working.",
+        }])
+    );
+    assert_eq!(chiefs["items"], json!([]));
+    let workers = crate::workflow::execute(&core, &worker, "board", list, true).await?;
+    assert!(workers.get("notices").is_none(), "{workers}");
+    Ok(())
+}

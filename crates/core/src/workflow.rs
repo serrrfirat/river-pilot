@@ -2346,11 +2346,23 @@ async fn execute_inner(
             json!(thread)
         }
         "board" => {
-            let posted = state.store.lock().board(
+            let listing = input["op"] == "list";
+            let mut posted = state.store.lock().board(
                 id,
                 serde_json::from_value(input).context("Invalid board request")?,
             )?;
             crate::needs_human::emit(core)?;
+            // The thread acting for the user also sees River Pilot's own cards on Needs you,
+            // which no thread posts, so it can talk them over and fix their cause.
+            if listing && state.store.lock().thread(id)?.delegate {
+                let notices: Vec<Value> = state
+                    .notices
+                    .lock()
+                    .iter()
+                    .map(|notice| json!({"id": notice.id, "title": notice.title, "text": notice.text}))
+                    .collect();
+                posted["notices"] = json!(notices);
+            }
             posted
         }
         "resolve_need" => {
