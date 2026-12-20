@@ -184,6 +184,7 @@ export function MemoryPage({
   const [adding, setAdding] = useState(false);
   const [learning, setLearning] = useState(false);
   const [retired, setRetired] = useState(false);
+  const [query, setQuery] = useState('');
   // A link to one memory opens it, wherever the tab was.
   const [linked, setLinked] = useState(memory);
   if (memory !== linked) {
@@ -229,30 +230,37 @@ export function MemoryPage({
 
   const notes = list.notes;
   const live = notes.filter((note) => note.status !== 'retired');
-  const waiting = notes.filter((note) => note.status === 'candidate').length;
+  const inUse = live.filter((note) => note.status === 'verified').length;
   const shown = retired ? notes : live;
   const keyOf = (note: MemoryNote) =>
     shownView === 'projects' ? note.scope : note.path?.trim() || '';
   const titleOf = (id: string) => threads.find((thread) => thread.id === id)?.title;
-  const dream = usage?.lastDream
-    ? `last dream ${new Date(usage.lastDream.at).toLocaleTimeString(undefined, {
-        hour: 'numeric',
-        minute: '2-digit',
-      })}`
-    : '';
+  const at = (iso: string) =>
+    new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   const hour = new Date().getHours();
-  const next = usage?.dreamHours?.length
-    ? (usage.dreamHours.find((each) => each > hour) ?? usage.dreamHours[0])
-    : undefined;
-  const learnLine = [
-    waiting ? `${waiting} waiting for you` : '',
-    dream,
-    next !== undefined && config.memory.inference.enabled ? `next at ${clock(next)}` : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const next =
+    usage?.dreamHours?.length && config.memory.inference.enabled
+      ? (usage.dreamHours.find((each) => each > hour) ?? usage.dreamHours[0])
+      : undefined;
+  const learnLine = usage?.lastDream
+    ? `Last learned ${at(usage.lastDream.at)}${next !== undefined ? ` · next at ${clock(next)}` : ''}`
+    : next !== undefined
+      ? `Learns next at ${clock(next)}`
+      : '';
 
-  const groups = [...new Set(shown.map(keyOf))].sort((a, b) =>
+  // The search reads a memory's name, words, folder and where it applies.
+  const needle = query.trim().toLowerCase();
+  const found = needle
+    ? shown.filter((note) =>
+        [nameOf(note), note.text, note.path ?? '', scopeWords(note.scope, warps)].some((each) =>
+          each.toLowerCase().includes(needle),
+        ),
+      )
+    : shown;
+  // What waits for the user leads the list, wherever it is filed.
+  const waitingNotes = found.filter((note) => note.status === 'candidate');
+  const filed = found.filter((note) => note.status !== 'candidate');
+  const groups = [...new Set(filed.map(keyOf))].sort((a, b) =>
     shownView === 'projects'
       ? a === 'global'
         ? -1
@@ -265,15 +273,36 @@ export function MemoryPage({
           ? -1
           : a.localeCompare(b),
   );
+  const sections: { key: string; name: string; notes: MemoryNote[] }[] = [
+    ...(waitingNotes.length
+      ? [{ key: ' waiting', name: 'Waiting for you', notes: waitingNotes }]
+      : []),
+    ...groups.map((group) => ({
+      key: group,
+      name:
+        shownView === 'projects'
+          ? scopeWords(group, warps)
+          : group.replaceAll('/', ' · ') || 'Not filed',
+      notes: filed.filter((note) => keyOf(note) === group),
+    })),
+  ];
   // With nothing chosen, the first memory as the list shows it opens.
-  const first = groups.flatMap((group) => shown.filter((note) => keyOf(note) === group))[0];
+  const first = sections[0]?.notes[0];
   const open = notes.find((note) => note.id === chosen) ?? (adding ? undefined : first);
+  // Under each name, what the list's grouping doesn't already say.
+  const subOf = (note: MemoryNote) =>
+    [
+      shownView === 'projects' ? '' : scopeWords(note.scope, warps),
+      KIND_WORD[note.kind],
+      shownView === 'projects' && filing ? note.path?.replaceAll('/', ' · ') : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const head = (
     <header className="mem-h">
       <div>
         <b>
-          {live.filter((note) => note.status === 'verified').length}{' '}
-          {live.filter((note) => note.status === 'verified').length === 1 ? 'memory' : 'memories'}
+          {inUse} {inUse === 1 ? 'memory' : 'memories'} in use
         </b>
         <small>{learnLine || 'Threads see what applies to them on their next step.'}</small>
       </div>
@@ -310,9 +339,14 @@ export function MemoryPage({
         <Icon name="plus" size={14} stroke={2} />
         Remember something
       </button>
-      <button className="btn sm ring" type="button" onClick={() => setLearning(true)}>
-        <Icon name="sliders" size={14} />
-        How it learns
+      <button
+        className="btn sm ghost mem-ico"
+        type="button"
+        aria-label="How it learns"
+        title="How it learns"
+        onClick={() => setLearning(true)}
+      >
+        <Icon name="sliders" size={16} />
       </button>
     </header>
   );
@@ -349,53 +383,87 @@ export function MemoryPage({
       ) : (
         <div className="mem-wrap">
           <nav className="mem-list" aria-label="Memories">
-            {!shown.length && (
+            {shown.length > 0 && (
+              <label className={`set-q mem-q${query ? ' is-on' : ''}`}>
+                <Icon name="search" size={15} />
+                <input
+                  type="search"
+                  value={query}
+                  placeholder="Find a memory"
+                  aria-label="Find a memory"
+                  spellCheck={false}
+                  autoComplete="off"
+                  onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && query) {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setQuery('');
+                    }
+                  }}
+                />
+              </label>
+            )}
+            {!shown.length ? (
               <p className="mem-none">
                 Nothing remembered yet. Select words in a conversation and press Remember, or
                 remember something here.
               </p>
+            ) : (
+              !found.length && (
+                <p className="mem-none">
+                  No memory mentions “{query.trim()}”.{' '}
+                  <button className="link" type="button" onClick={() => setQuery('')}>
+                    Clear the search
+                  </button>
+                </p>
+              )
             )}
-            {groups.map((group) => (
-              <div className="mg" key={group}>
-                <div className="mg-h">
-                  <Icon
-                    name={
-                      shownView === 'projects'
-                        ? group === 'global'
+            {sections.map((section) => (
+              <section
+                className={`mg${section.key === ' waiting' ? ' is-wait' : ''}`}
+                key={section.key}
+                aria-label={section.name}
+              >
+                <h4 className="mg-h">
+                  {shownView === 'projects' && section.key !== ' waiting' && (
+                    <Icon
+                      name={
+                        section.key === 'global'
                           ? 'globe'
-                          : group.startsWith('repo:')
+                          : section.key.startsWith('repo:')
                             ? 'repo'
                             : 'folder'
-                        : 'folder'
-                    }
-                    size={13}
-                  />
-                  {shownView === 'projects'
-                    ? scopeWords(group, warps)
-                    : group.replaceAll('/', ' · ') || 'Not filed'}
-                </div>
-                {shown
-                  .filter((note) => keyOf(note) === group)
-                  .map((note) => (
-                    <button
-                      key={note.id}
-                      className={`mi${open?.id === note.id ? ' is-on' : ''}${
-                        note.status === 'retired' ? ' is-off' : ''
-                      }`}
-                      type="button"
-                      aria-current={open?.id === note.id ? 'true' : undefined}
-                      onClick={() => {
-                        setChosen(note.id);
-                        setAdding(false);
-                      }}
-                    >
-                      <span>{nameOf(note)}</span>
+                      }
+                      size={13}
+                    />
+                  )}
+                  <span className="mg-t">{section.name}</span>
+                  {section.notes.length > 1 && <span className="mg-n">{section.notes.length}</span>}
+                </h4>
+                {section.notes.map((note) => (
+                  <button
+                    key={note.id}
+                    className={`mi${open?.id === note.id ? ' is-on' : ''}${
+                      note.status === 'retired' ? ' is-off' : ''
+                    }`}
+                    type="button"
+                    aria-current={open?.id === note.id ? 'true' : undefined}
+                    onClick={() => {
+                      setChosen(note.id);
+                      setAdding(false);
+                    }}
+                  >
+                    <span className="mi-t">{nameOf(note)}</span>
+                    <span className="mi-s">
                       {note.status === 'candidate' && (
                         <i className="pdot is-wait" aria-label="Waiting for you" />
                       )}
-                    </button>
-                  ))}
-              </div>
+                      {note.status === 'retired' ? `Retired · ${subOf(note)}` : subOf(note)}
+                    </span>
+                  </button>
+                ))}
+              </section>
             ))}
             {notes.length > live.length && (
               <button
@@ -433,7 +501,7 @@ export function MemoryPage({
             />
           ) : (
             <div className="md">
-              <p className="mem-none">
+              <p className="mem-none md-none">
                 Open a memory to see where it applies and where it came from.
               </p>
             </div>
@@ -444,7 +512,6 @@ export function MemoryPage({
     </div>
   );
 }
-
 /** Where a memory can apply: everywhere, every project, and each place memories already name. */
 function scopesOf(notes: readonly MemoryNote[], warps: readonly Warp[], also?: string): string[] {
   return [
@@ -523,49 +590,70 @@ function Detail({
         done={() => setEditing(false)}
       />
     );
+  const from =
+    note.author.who === 'human' ? (
+      'You'
+    ) : note.author.who === 'external' ? (
+      'Written outside River Pilot'
+    ) : source ? (
+      <button
+        className="link md-from"
+        type="button"
+        onClick={() => go({ page: 'thread', id: source })}
+      >
+        {titleOf(source) ?? 'A thread'}
+      </button>
+    ) : (
+      'A thread'
+    );
+  const candidate = note.status === 'candidate';
   return (
     <div className="md">
-      <div className="md-top">
-        <span className={`badge${said ? '' : ' ok'}`}>{said ? 'You said' : 'Learned'}</span>
-        <span className={`badge ${state[0]}`}>{state[1]}</span>
-      </div>
-      {note.title && <h3 className="md-title">{note.title}</h3>}
-      <blockquote className="mem-words lg">{note.text}</blockquote>
-      <dl className="md-dl">
-        <div>
-          <dt>Applies to</dt>
-          <dd>{scopeWords(note.scope, warps)}</dd>
-        </div>
-        <div>
-          <dt>Kind</dt>
-          <dd>{KIND_WORD[note.kind]}</dd>
-        </div>
-        {filing && (
-          <div>
-            <dt>Folder</dt>
-            <dd>{note.path?.replaceAll('/', ' · ') || 'Not filed'}</dd>
+      <div className="md-bar">
+        <p className="md-top">
+          <span className={`md-st ${state[0]}`}>
+            <i aria-hidden="true" />
+            {state[1]}
+          </span>
+          <span className="md-st">{said ? 'You said' : 'Learned'}</span>
+        </p>
+        {!purging && (
+          <div className="md-acts">
+            {note.status === 'verified' || note.status === 'pending' ? (
+              <>
+                <button className="btn sm ring" type="button" onClick={() => setEditing(true)}>
+                  <Icon name="pencil" size={14} />
+                  Edit
+                </button>
+                <button
+                  className="btn sm ghost"
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run('retire', { op: 'invalidate', id: note.id, revision: note.revision })
+                  }
+                >
+                  <Icon name="archive" size={14} />
+                  {busy === 'retire' ? 'Retiring…' : 'Retire'}
+                </button>
+              </>
+            ) : null}
+            <button
+              className="btn sm ghost md-purge"
+              type="button"
+              onClick={() => {
+                setRefused('');
+                setPurging(true);
+              }}
+            >
+              <Icon name="trash" size={14} />
+              Purge…
+            </button>
           </div>
         )}
-        <div>
-          <dt>{said ? 'Said' : 'From'}</dt>
-          <dd>
-            {note.author.who === 'human'
-              ? 'You'
-              : note.author.who === 'external'
-                ? 'Written outside River Pilot'
-                : (source && titleOf(source)) || 'A thread'}{' '}
-            · {when(note.recordedAt)}
-          </dd>
-        </div>
-      </dl>
-      {note.status === 'pending' && (
-        <p className="md-note">
-          Over memory’s limit, so no thread sees it yet. Retire or shorten other memories to make
-          room.
-        </p>
-      )}
-      {purging ? (
-        <div className="ord srow is-ask md-ask">
+      </div>
+      {purging && (
+        <div className="md-ask is-bad">
           <div>
             <b>Purge this memory?</b>
             <small>
@@ -577,7 +665,7 @@ function Detail({
               {refused && <span className="set-err">Couldn’t purge it: {refused}</span>}
             </small>
           </div>
-          <span className="ctl2 btns">
+          <span className="md-ask-btns">
             <button
               className="btn sm ghost"
               type="button"
@@ -588,7 +676,7 @@ function Detail({
               Cancel
             </button>
             <button
-              className="btn sm ring danger"
+              className="btn sm pri danger"
               type="button"
               disabled={!!busy}
               onClick={() =>
@@ -603,12 +691,20 @@ function Detail({
             </button>
           </span>
         </div>
-      ) : (
-        <div className="md-acts">
-          {note.status === 'candidate' ? (
-            need ? (
+      )}
+      {candidate && !purging && (
+        <div className="md-ask">
+          <div>
+            <b>{need ? 'Asked in Needs you' : 'Keep this memory?'}</b>
+            <small>
+              Proposed from what a thread did. Kept, it becomes yours, and every thread it applies
+              to sees it.
+            </small>
+          </div>
+          <span className="md-ask-btns">
+            {need ? (
               <button
-                className="btn pri"
+                className="btn sm pri"
                 type="button"
                 onClick={() => go({ page: 'needs', id: need })}
               >
@@ -616,6 +712,16 @@ function Detail({
               </button>
             ) : (
               <>
+                <button
+                  className="btn sm ghost"
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() =>
+                    run('decline', { op: 'invalidate', id: note.id, revision: note.revision })
+                  }
+                >
+                  {busy === 'decline' ? 'Declining…' : 'Don’t keep it'}
+                </button>
                 {confirmable && note.author.who !== 'external' && (
                   <button
                     className="btn sm pri"
@@ -637,61 +743,43 @@ function Detail({
                     {busy === 'keep' ? 'Keeping…' : 'Keep it'}
                   </button>
                 )}
-                <button
-                  className="btn sm ring"
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() =>
-                    run('decline', { op: 'invalidate', id: note.id, revision: note.revision })
-                  }
-                >
-                  {busy === 'decline' ? 'Declining…' : 'Don’t keep it'}
-                </button>
               </>
-            )
-          ) : note.status !== 'retired' ? (
-            <>
-              <button className="btn sm ring" type="button" onClick={() => setEditing(true)}>
-                <Icon name="pencil" size={14} />
-                Edit
-              </button>
-              <button
-                className="btn sm ghost"
-                type="button"
-                disabled={!!busy}
-                onClick={() =>
-                  run('retire', { op: 'invalidate', id: note.id, revision: note.revision })
-                }
-              >
-                <Icon name="archive" size={14} />
-                {busy === 'retire' ? 'Retiring…' : 'Retire'}
-              </button>
-            </>
-          ) : null}
-          {source && note.author.who !== 'human' && (
-            <button
-              className="btn sm ghost"
-              type="button"
-              onClick={() => go({ page: 'thread', id: source })}
-            >
-              <Icon name="message" size={14} />
-              Open where it came from
-            </button>
-          )}
-          <button
-            className="btn sm ghost danger"
-            type="button"
-            onClick={() => {
-              setRefused('');
-              setPurging(true);
-            }}
-          >
-            <Icon name="trash" size={14} />
-            Purge…
-          </button>
+            )}
+          </span>
         </div>
       )}
       {refused && !purging && <p className="set-err md-err">Couldn’t change it: {refused}</p>}
+      {note.title && <h2 className="md-title">{note.title}</h2>}
+      <p className={`mem-words lg${note.title ? '' : ' is-bare'}`}>{note.text}</p>
+      {note.status === 'pending' && (
+        <p className="md-note is-warn">
+          Over memory’s limit, so no thread sees it yet. Retire or shorten other memories to make
+          room.
+        </p>
+      )}
+      <dl className="md-dl">
+        <div>
+          <dt>Applies to</dt>
+          <dd>{scopeWords(note.scope, warps)}</dd>
+        </div>
+        <div>
+          <dt>Kind</dt>
+          <dd>{KIND_WORD[note.kind]}</dd>
+        </div>
+        {filing && (
+          <div>
+            <dt>Folder</dt>
+            <dd>{note.path?.replaceAll('/', ' · ') || 'Not filed'}</dd>
+          </div>
+        )}
+        <div>
+          <dt>{said ? 'Said' : 'From'}</dt>
+          <dd>
+            {from}
+            <span className="md-when"> · {when(note.recordedAt)}</span>
+          </dd>
+        </div>
+      </dl>
       <p className="md-note">
         {said
           ? 'Your words. No thread can reword, re-scope or delete them.'

@@ -1,78 +1,372 @@
-/* The Chief's Memory tab: the list of memories beside the one open, or the timeline */
+/* The Chief's Memory tab: a searchable list of memories beside the one open, or the timeline.
+   One sans, three text sizes (13 list and facts, 15.5 a memory's words, 20 its title), hairlines
+   for structure, and color only for state: amber waits for you, green is in use. */
 .rp .mem-page {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
+
+/* The bar: how much is in use and when Memory learns next, the views, and the two ways in */
+.rp .mem-h {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px 12px 24px;
+  border-bottom: 1px solid var(--line);
+}
 .rp .mem-h > div:first-child {
+  flex: 1;
   min-width: 0;
+}
+.rp .mem-h b {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.rp .mem-h small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
 }
 .rp .mem-h .seg {
   flex: none;
+  margin-right: 6px;
+}
+.rp .mem-ico {
+  width: 32px;
+  padding: 0;
 }
 .rp .mem-off {
   flex: none;
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 10px 20px 10px 24px;
+  padding: 10px 16px 10px 24px;
   border-bottom: 1px solid var(--line);
   background: var(--warnbg);
   font-size: 13.5px;
-  color: var(--mid);
+  color: var(--ink);
 }
 .rp .mem-off > span {
   flex: 1;
   max-width: 70ch;
 }
+
+.rp .mem-wrap {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+
+/* The list */
+.rp .mem-list {
+  padding: 12px 10px 20px;
+  border-right: 1px solid var(--line);
+  background: var(--frame);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.rp .mem-q {
+  margin: 0 2px 6px;
+}
+.rp .mem-q input::-webkit-search-cancel-button {
+  display: none;
+}
 .rp .mem-none {
-  padding: 14px 10px;
+  padding: 12px 10px;
   max-width: 44ch;
-  font-size: 13.5px;
+  font-size: 13px;
   line-height: 1.5;
   color: var(--mute);
 }
-.rp .mem-list .mg + .mg {
-  margin-top: 4px;
+.rp .mem-none .link {
+  font-size: inherit;
+}
+.rp .mg {
+  margin-top: 8px;
+}
+.rp .mg-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 10px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.rp .mg-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp .mg-n {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.rp .mg.is-wait .mg-h {
+  color: var(--warn);
 }
 .rp .mi {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px 8px;
+  border-radius: 8px;
   text-align: left;
   color: var(--ink);
+  transition: background-color 0.12s;
+}
+.rp .mi:hover {
+  background: var(--wash);
+}
+.rp .mi.is-on {
+  background: var(--wash2);
 }
 .rp .mi:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: -2px;
 }
-.rp .mem-retired {
-  margin: 14px 10px 4px;
-  font-size: 12.5px;
+.rp .mi-t {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
 }
+.rp .mi-s {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--mute);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rp .mi .pdot {
+  width: 7px;
+  height: 7px;
+  box-shadow: none;
+}
+.rp .mi.is-off .mi-t {
+  color: var(--mute);
+  text-decoration: line-through;
+  text-decoration-color: var(--field);
+}
+.rp .mem-retired {
+  margin: 16px 10px 0;
+  font-size: 12.5px;
+  color: var(--mute);
+}
+
+/* One memory: its state and actions in a bar that stays, then its words, then the facts */
 .rp .md {
+  min-width: 0;
+  padding: 0 40px 48px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
-.rp .md-title {
-  margin-top: 16px;
+.rp .md > * {
+  max-width: 680px;
+}
+.rp .md-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  max-width: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  margin: 0 -40px;
+  padding: 12px 24px 12px 40px;
+  background: var(--bg);
+}
+.rp .md-top {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+}
+.rp .md-st {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 13px;
+  font-weight: 500;
+  color: var(--mute);
+  white-space: nowrap;
+}
+.rp .md-st > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--field);
+}
+.rp .md-st.ok {
+  color: var(--ok);
+}
+.rp .md-st.ok > i {
+  background: var(--ok);
+}
+.rp .md-st.warn {
+  color: var(--warn);
+}
+.rp .md-st.warn > i {
+  background: #f5a524;
+}
+.rp .md-acts {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rp .md-purge {
+  color: var(--mute);
+}
+.rp .md-purge:hover {
+  background: var(--badbg);
+  color: var(--bad);
+}
+
+/* Asking in place: keep a proposed memory, or purge one */
+.rp .md-ask {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin: 4px 0 8px;
+  padding: 14px 14px 14px 16px;
+  border-radius: 12px;
+  background: var(--warnbg);
+}
+.rp .md-ask.is-bad {
+  background: var(--badbg);
+}
+.rp .md-ask > div {
+  flex: 1;
+  min-width: 0;
+}
+.rp .md-ask b {
+  display: block;
+  font-size: 14px;
   font-weight: 600;
+}
+.rp .md-ask small {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  line-height: 1.45;
   color: var(--mid);
 }
-.rp .md-top + .md-title + .mem-words.lg {
+.rp .md-ask .set-err {
+  display: block;
   margin-top: 6px;
+  color: var(--bad);
 }
-.rp .mem-words.lg {
+.rp .md-ask-btns {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.rp .md-title {
+  margin: 20px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  color: var(--ink);
+}
+.rp .md .mem-words.lg {
+  margin: 10px 0 0;
+  padding: 0;
+  max-width: 66ch;
+  font-size: 15.5px;
+  font-weight: 400;
+  line-height: 1.62;
+  letter-spacing: -0.005em;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
 }
-.rp .md-ask {
-  margin-top: 22px;
-  border-radius: 12px;
+.rp .md .mem-words.lg.is-bare {
+  margin-top: 20px;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: -0.012em;
+}
+.rp .md-dl {
+  margin: 32px 0 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+}
+.rp .md-dl > div {
+  display: contents;
+}
+.rp .md-dl dt,
+.rp .md-dl dd {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.rp .md-dl dt {
+  padding-right: 40px;
+  color: var(--mute);
+}
+.rp .md-dl dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink);
+}
+.rp .md-from {
+  white-space: normal;
+  text-align: left;
+  font-size: inherit;
+}
+.rp .md-when {
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .md-note {
+  margin-top: 14px;
+  max-width: 60ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--mute);
+}
+.rp .md-note.is-warn {
+  color: var(--warn);
 }
 .rp .md-err {
-  margin-top: 12px;
+  margin-top: 8px;
   font-size: 12.5px;
   color: var(--bad);
+}
+.rp .md-none {
+  padding: 28px 0;
 }
 
 /* Editing a memory, and remembering a new one */
@@ -80,14 +374,10 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 640px;
+  padding-top: 28px;
 }
 .rp .mem-form > .md-title {
   margin-top: 0;
-  font-size: 18px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  color: var(--ink);
 }
 .rp .mem-form > .md-note {
   margin-top: -6px;
@@ -101,8 +391,8 @@
   box-shadow: inset 0 0 0 1px var(--field);
   resize: vertical;
   font: inherit;
-  font-size: 16px;
-  line-height: 1.45;
+  font-size: 15.5px;
+  line-height: 1.55;
   color: var(--ink);
   outline: none;
 }
@@ -113,7 +403,8 @@
   color: var(--mute);
 }
 .rp .mem-form .md-acts {
-  margin-top: 0;
+  margin-top: 4px;
+  gap: 8px;
 }
 .rp .mem-fields {
   display: grid;
@@ -127,13 +418,18 @@
   min-width: 0;
 }
 .rp .mem-fields label > span:first-child {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 500;
   color: var(--mute);
 }
 .rp .mem-fields .selw,
 .rp .mem-fields .sel {
   width: 100%;
+}
+.rp .mem-fields .sel {
+  max-width: none;
+  height: 36px;
+  border-radius: 9px;
 }
 .rp .mem-input {
   height: 36px;
@@ -162,7 +458,42 @@
   border-bottom: 0;
 }
 
-/* The timeline */
+/* The timeline: when, who did what, and the memory it touched */
+.rp .tl {
+  width: 760px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 8px 24px 40px;
+  display: flex;
+  flex-direction: column;
+}
+.rp .tl li {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 16px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.rp .tl time {
+  font-size: 12.5px;
+  line-height: 21px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .tl span {
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .tl span b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.rp .tl p {
+  margin-top: 2px;
+  font-size: 14.5px;
+  line-height: 1.5;
+}
 .rp .tl-open {
   max-width: 100%;
   white-space: normal;
@@ -171,10 +502,10 @@
   font-size: 14.5px;
   line-height: 1.5;
   color: var(--ink);
+  text-decoration-color: transparent;
 }
-.rp .tl time {
-  font-family: inherit;
-  font-variant-numeric: tabular-nums;
+.rp .tl-open:hover {
+  text-decoration-color: var(--ink);
 }
 .rp .tl-more {
   display: flex;

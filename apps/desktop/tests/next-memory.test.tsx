@@ -54,7 +54,9 @@ const configs = () =>
 const button = (name: string | RegExp, within: ParentNode = document) =>
   [...within.querySelectorAll('button')].find((each) =>
     typeof name === 'string'
-      ? each.textContent === name || each.getAttribute('aria-label') === name
+      ? each.textContent === name ||
+        each.getAttribute('aria-label') === name ||
+        each.querySelector('.mi-t')?.textContent === name
       : name.test(each.textContent ?? ''),
   );
 async function click(name: string | RegExp, within?: ParentNode) {
@@ -75,8 +77,8 @@ async function typeInto(field: Element, value: string) {
 }
 const list = () =>
   [...container.querySelectorAll('.mem-list .mg')].map((group) => [
-    group.querySelector('.mg-h')?.textContent,
-    [...group.querySelectorAll('.mi')].map((item) => item.textContent),
+    group.querySelector('.mg-t')?.textContent,
+    [...group.querySelectorAll('.mi-t')].map((item) => item.textContent),
   ]);
 const opened = () => container.querySelector('.md .mem-words')?.textContent;
 const field = (label: string) => container.querySelector(`[aria-label="${label}"]`)!;
@@ -139,24 +141,41 @@ it('names where a memory applies in the user’s words', () => {
   expect(scopeWords('warp:w1', [{ id: 'w1', name: 'Payments' } as never])).toBe('Payments');
 });
 
-it('lists memories by folder, opens the first, and says what waits and when it learns next', async () => {
+it('lists what waits first, then memories by folder, opens the first, and says when it learns next', async () => {
   await show(<MemoryPage />);
-  expect(container.querySelector('.mem-h b')?.textContent).toBe('8 memories');
+  expect(container.querySelector('.mem-h b')?.textContent).toBe('8 memories in use');
   expect(container.querySelector('.mem-h small')?.textContent).toMatch(
-    /^1 waiting for you · last dream .+ · next at /,
+    /^Last learned .+ · next at /,
   );
   const groups = list();
-  expect(groups[0]).toEqual(['Deploys', ['No search deploys during the rebuild']]);
+  expect(groups[0]).toEqual(['Waiting for you', ['Release notes order']]);
+  expect(groups[1]).toEqual(['Deploys', ['No search deploys during the rebuild']]);
   expect(groups.map(([name]) => name)).toContain('Testing · Flaky tests');
-  expect(groups.at(-1)).toEqual(['Writing', ['Release notes order']]);
+  // A waiting memory leaves its folder until it is decided.
+  expect(groups.map(([name]) => name)).not.toContain('Writing');
   // The first memory as the list shows it is open.
-  expect(opened()).toMatch(/^Search index rebuilds run at 02:00/);
-  expect(container.querySelector('.mi.is-on')?.textContent).toBe(
-    'No search deploys during the rebuild',
+  expect(opened()).toMatch(/^Release notes list user-facing changes first/);
+  expect(container.querySelector('.mi.is-on .mi-t')?.textContent).toBe('Release notes order');
+  expect(
+    container.querySelector('.mi .pdot.is-wait')?.closest('.mi')?.querySelector('.mi-t')
+      ?.textContent,
+  ).toBe('Release notes order');
+  // Under each name, where it applies and its kind.
+  expect(
+    [...container.querySelectorAll('.mi')]
+      .find((item) => item.querySelector('.mi-t')?.textContent === 'Money is integer cents')
+      ?.querySelector('.mi-s')?.textContent,
+  ).toBe('payments-service · Rule');
+
+  // The search finds a memory by its words, and says when none does.
+  await typeInto(field('Find a memory'), 'forecast');
+  expect(list()).toEqual([['Performance', ['Cold forecast cache']]]);
+  await typeInto(field('Find a memory'), 'nothing like it');
+  expect(container.querySelector('.mem-list .mem-none')?.textContent).toContain(
+    'No memory mentions “nothing like it”.',
   );
-  expect(container.querySelector('.mi .pdot.is-wait')?.closest('.mi')?.textContent).toBe(
-    'Release notes order',
-  );
+  await click('Clear the search');
+  expect(list()[0][0]).toBe('Waiting for you');
   // The retired one stays out of sight until asked for.
   expect(container.textContent).not.toContain('Run the dependency audit with npm audit.');
   await click('Show 1 retired');
@@ -164,6 +183,7 @@ it('lists memories by folder, opens the first, and says what waits and when it l
 
   await click('Projects');
   expect(list().map(([name]) => name)).toEqual([
+    'Waiting for you',
     'Everywhere',
     'payments-service',
     'river-pilot-sandbox',
@@ -174,18 +194,18 @@ it('lists memories by folder, opens the first, and says what waits and when it l
 it('keeps a waiting memory, which opens as yours, or declines it', async () => {
   await show(<MemoryPage />);
   await click('Release notes order');
-  expect([...container.querySelectorAll('.md-top .badge')].map((each) => each.textContent)).toEqual(
-    ['Learned', 'Waiting for you'],
+  expect([...container.querySelectorAll('.md-top .md-st')].map((each) => each.textContent)).toEqual(
+    ['Waiting for you', 'Learned'],
   );
   await click('Keep it');
   await settle();
   const [promote] = changes();
   expect(promote).toMatchObject({ op: 'promote', id: lab.proposal.id, revision: 1 });
   expect((promote as { request?: string }).request).toMatch(/^[0-9a-f-]{36}$/);
-  expect([...container.querySelectorAll('.md-top .badge')].map((each) => each.textContent)).toEqual(
-    ['You said', 'In use'],
+  expect([...container.querySelectorAll('.md-top .md-st')].map((each) => each.textContent)).toEqual(
+    ['In use', 'You said'],
   );
-  expect(container.querySelector('.mem-h small')?.textContent).not.toContain('waiting');
+  expect(list().map(([name]) => name)).not.toContain('Waiting for you');
   expect(container.querySelector('.mi .pdot')).toBeNull();
 });
 
@@ -205,7 +225,7 @@ it('declines a waiting memory, and sends a card that asks about it to Needs you'
   await settle();
   expect(changes()).toEqual([{ op: 'invalidate', id: lab.proposal.id, revision: 1 }]);
   // Retired, it leaves the list; still open, it says so.
-  expect(container.querySelector('.md-top .badge:last-child')?.textContent).toBe('Retired');
+  expect(container.querySelector('.md-top .md-st:first-child')?.textContent).toBe('Retired');
   expect(list().flatMap(([, items]) => items)).not.toContain('Release notes order');
 });
 
@@ -283,7 +303,7 @@ it('purges a memory with the ones it replaced, after asking in place', async () 
   await click('Release notes order');
   await click('Keep it');
   await settle();
-  const kept = container.querySelector('.mi.is-on')?.textContent;
+  const kept = container.querySelector('.mi.is-on .mi-t')?.textContent;
   expect(kept).toBe('Release notes order');
   await click('Purge…');
   expect(container.querySelector('.md-ask')?.textContent).toContain(
@@ -321,7 +341,7 @@ it('shows the timeline of who changed what, and takes back the memory agent’s 
   expect(rows()[0]).toBe('You changed · took back Memory’s change');
   // Its memory is in use again.
   await click('Run the dependency audit with npm audit.');
-  expect(container.querySelector('.md-top .badge:last-child')?.textContent).toBe('In use');
+  expect(container.querySelector('.md-top .md-st:first-child')?.textContent).toBe('In use');
 });
 
 it('turns memory on, and says how it learns with the switches Settings has', async () => {
@@ -349,7 +369,7 @@ it('turns memory on, and says how it learns with the switches Settings has', asy
 it('leaves out folders, timeline and Let Memory decide for a daemon without the memory agent', async () => {
   await show(<MemoryPage />, ['memory']);
   expect(button('Timeline')).toBeUndefined();
-  expect(list()[0][0]).toBe('Everywhere');
+  expect(list()[1][0]).toBe('Everywhere');
   expect(container.querySelector('.md-dl')?.textContent).not.toContain('Folder');
   await click('How it learns');
   expect(document.querySelectorAll('.sheet [role="switch"]')).toHaveLength(2);
