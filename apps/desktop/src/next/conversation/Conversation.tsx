@@ -127,12 +127,12 @@ export const Conversation = memo(function Conversation({
       : 'none';
   const working = isWorking(thread);
   const entries = useMemo(() => groupWork(items, working), [items, working]);
-  // Work already under way says Working on its own fold: one line says it, not two.
   const folded = working && entries.at(-1)?.kind === 'work';
-  const statusWords =
-    status in STATUS_WORDS && !(status === 'working' && folded)
-      ? STATUS_WORDS[status as keyof typeof STATUS_WORDS]
-      : undefined;
+  const said =
+    status in STATUS_WORDS ? STATUS_WORDS[status as keyof typeof STATUS_WORDS] : undefined;
+  // Work already under way says it on its own line, Working or Trying again: one line, not two.
+  const statusWords = folded ? undefined : said;
+  const foldWords = folded && status !== 'working' ? said : undefined;
   const names = useMemo(
     () => Object.fromEntries(threads.map((each) => [each.id, titleOf(each)])),
     [threads],
@@ -156,11 +156,13 @@ export const Conversation = memo(function Conversation({
   );
   const liveWords = useMemo(
     () =>
-      // Compacting and trying again say more than the step they interrupt.
-      liveRun && status !== 'compacting' && status !== 'retry'
-        ? nowWords(liveRun.items, names)
+      liveRun
+        ? // Compacting and trying again say more than the step they interrupt.
+          status === 'compacting' || status === 'retry'
+          ? said
+          : nowWords(liveRun.items, names)
         : (statusWords ?? (between ? STATUS_WORDS.working : undefined)),
-    [liveRun, names, status, statusWords, between],
+    [liveRun, names, status, said, statusWords, between],
   );
   const owners = useMemo(() => (lite ? workOwners(entries) : undefined), [lite, entries]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
@@ -348,6 +350,7 @@ export const Conversation = memo(function Conversation({
                           titles={names}
                           opened={!!answer}
                           answer={answer}
+                          doing={entry === latestEntry ? foldWords : undefined}
                         />
                       </Fragment>
                     );

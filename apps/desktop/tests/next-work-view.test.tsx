@@ -211,6 +211,21 @@ it('shows only what the thread is doing while it works, in one line', async () =
   expect(host.textContent).not.toContain('Thought for');
 });
 
+it('says Trying again on the one live line, never under a second Working', async () => {
+  const id = 'retrying';
+  const items = [asked(id), command(id, 'Run the retry tests', 'running')];
+  const retry = { attempt: 2, maxAttempts: 5, retryAt: later(30), reason: 'rate limited' };
+  await open({ ...thread(id, 'running'), retry }, items);
+  expect([...host.querySelectorAll('.wf')].map((each) => each.textContent)).toEqual([
+    'Trying again',
+  ]);
+  act(() => chooseWorkView('steps'));
+  const lines = [...host.querySelectorAll('.wf')];
+  expect(lines).toHaveLength(1);
+  expect(lines[0].querySelector('.wf-h b')?.textContent).toBe('Trying again');
+  expect(host.querySelector('.wf.is-status')).toBeNull();
+});
+
 it('says Working between an answer and the next step, but not under a turn just ending', async () => {
   const id = 'between';
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

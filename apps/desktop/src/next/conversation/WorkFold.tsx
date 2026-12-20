@@ -15,6 +15,7 @@ export const WorkFold = memo(function WorkFold({
   titles,
   opened = false,
   answer,
+  doing,
 }: {
   run: WorkRun;
   /** The turn ended without finishing: stopped by the user or cut short. */
@@ -24,6 +25,8 @@ export const WorkFold = memo(function WorkFold({
   opened?: boolean;
   /** The answer this work led to, when the work shows only on that answer's asking. */
   answer?: string;
+  /** What the thread does, live, when it is more than Working: "Trying again", "Compacting…". */
+  doing?: string;
 }) {
   const live =
     run.continuing ||
@@ -43,7 +46,7 @@ export const WorkFold = memo(function WorkFold({
         {live ? (
           <>
             <span className="spin sm" />
-            <b>Working</b>
+            <b>{doing ?? 'Working'}</b>
             {time && <span className="wf-t mono">{time}</span>}
             {current && <span className="wf-now">{stepWords(current, titles)}</span>}
           </>
