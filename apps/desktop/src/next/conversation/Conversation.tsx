@@ -34,6 +34,7 @@ import { isWorking, titleOf } from '../data/model';
 import { markSending } from '../data/sending';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
+import { useWorkView } from '../data/workView';
 import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { dayLabel, timeOf } from '../ui/time';
@@ -42,6 +43,7 @@ import { AskCard } from '../pages/AskForms';
 import { RetryMenu } from './ModelMenu';
 import { branchPoints, type BranchPoint } from './branches';
 import { WorkFold } from './WorkFold';
+import { nowWords } from './working';
 
 /** Who speaks for the thread: the Chief, a captain, or a worker answering. */
 export type Speaker = 'chief' | 'captain' | 'worker';
@@ -135,6 +137,45 @@ export const Conversation = memo(function Conversation({
     () => Object.fromEntries(threads.map((each) => [each.id, titleOf(each)])),
     [threads],
   );
+  // Only what it works on: the work under way is the line under the latest entry, saying what
+  // it does now, and each finished run of work shows when the answer it led to is asked for it.
+  const lite = useWorkView() === 'lite';
+  const latestEntry = entries.at(-1);
+  const liveRun = lite && folded ? (latestEntry as WorkRun) : undefined;
+  // Between an answer and the turn's next step the line stays, saying Working, so the turn never
+  // looks over before it is. It comes a moment late: a turn's last answer lands just before the
+  // turn ends, and the line should not blink under it.
+  const between = useLate(
+    lite &&
+      thread.status === 'running' &&
+      !statusWords &&
+      latestEntry?.kind === 'assistant' &&
+      latestEntry.state !== 'running'
+      ? latestEntry.id
+      : undefined,
+  );
+  const liveWords = useMemo(
+    () =>
+      // Compacting and trying again say more than the step they interrupt.
+      liveRun && status !== 'compacting' && status !== 'retry'
+        ? nowWords(liveRun.items, names)
+        : (statusWords ?? (between ? STATUS_WORDS.working : undefined)),
+    [liveRun, names, status, statusWords, between],
+  );
+  const owners = useMemo(() => (lite ? workOwners(entries) : undefined), [lite, entries]);
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const shown = useMemo(
+    () =>
+      owners
+        ? entries.filter((entry) => {
+            if (entry.kind !== 'work') return true;
+            const answer = owners.get(entry.id);
+            return !!answer && opened.has(answer);
+          })
+        : entries,
+    [entries, owners, opened],
+  );
+  const withWork = useMemo(() => new Set(owners?.values()), [owners]);
   const references = useThreadReferences(thread.id);
   const lastAnswer = useMemo(
     () => [...items].reverse().find((item) => item.kind === 'assistant' && item.text.trim())?.id,
@@ -212,6 +253,37 @@ export const Conversation = memo(function Conversation({
     }
   }, [history, keepLatest]);
 
+  // Work the user asked an answer for opens where they read: above that answer, in view.
+  const revealing = useRef<string | null>(null);
+  const toggleWork = useCallback(
+    (answer: string) => {
+      revealing.current = opened.has(answer) ? null : answer;
+      setOpened((current) => {
+        const next = new Set(current);
+        if (next.has(answer)) next.delete(answer);
+        else next.add(answer);
+        return next;
+      });
+    },
+    [opened],
+  );
+  useLayoutEffect(() => {
+    const answer = revealing.current;
+    const element = scroller.current;
+    revealing.current = null;
+    if (!answer || !element) return;
+    const work = [...element.querySelectorAll<HTMLElement>('[data-work-of]')].find(
+      (each) => each.dataset.workOf === answer,
+    );
+    if (!work) return;
+    const top = work.getBoundingClientRect().top - element.getBoundingClientRect().top;
+    if (top < 0) element.scrollTop += top - 16;
+    // Keeping to the latest now would carry the work out of view as it opens.
+    const bottom = element.scrollHeight - element.scrollTop - element.clientHeight < AT_BOTTOM;
+    pinned.current = bottom;
+    setAway(!bottom);
+  }, [opened]);
+
   const quote = useCallback(
     (text: string) => {
       const quoted = text
@@ -237,7 +309,7 @@ export const Conversation = memo(function Conversation({
   const days = useMemo(() => {
     const starts = new Map<string, string>();
     let day = '';
-    for (const entry of entries) {
+    for (const entry of shown) {
       const at = entry.kind === 'work' ? (entry as WorkRun).items[0]?.at : (entry as Item).at;
       if (!at) continue;
       const label = dayLabel(at);
@@ -246,7 +318,7 @@ export const Conversation = memo(function Conversation({
       starts.set(entry.id, label);
     }
     return starts;
-  }, [entries]);
+  }, [shown]);
   const dayOf = (id: string) => {
     const label = days.get(id);
     return label ? (
@@ -265,12 +337,18 @@ export const Conversation = memo(function Conversation({
               <div className="th-col">
                 {history.loading && !items.length && <p className="conv-note">Opening…</p>}
                 {before}
-                {entries.map((entry) => {
+                {shown.map((entry) => {
                   if (entry.kind === 'work') {
+                    const answer = owners?.get(entry.id);
                     return (
                       <Fragment key={entry.id}>
                         {dayOf(entry.id)}
-                        <WorkFold run={entry as WorkRun} titles={names} />
+                        <WorkFold
+                          run={entry as WorkRun}
+                          titles={names}
+                          opened={!!answer}
+                          answer={answer}
+                        />
                       </Fragment>
                     );
                   }
@@ -290,6 +368,11 @@ export const Conversation = memo(function Conversation({
                         branching={branching === item.id}
                         onBranch={branch}
                         onQuote={quote}
+                        work={
+                          withWork.has(item.id)
+                            ? { shown: opened.has(item.id), onToggle: () => toggleWork(item.id) }
+                            : undefined
+                        }
                         onFork={() =>
                           void forkThread(thread, item.id).then(
                             (created) => go({ page: 'thread', id: created.id }),
@@ -318,14 +401,24 @@ export const Conversation = memo(function Conversation({
                     <MyWords item={item} cwd={thread.cwd} references={references} />
                   </div>
                 ))}
-                {statusWords && (
-                  <div className="wf is-live is-status" role="status">
-                    <span className="wf-h">
-                      <span className="spin sm" />
-                      <b>{statusWords}</b>
-                    </span>
-                  </div>
-                )}
+                {liveWords &&
+                  (lite ? (
+                    <div className="wf is-live is-status is-now" role="status">
+                      <span className="wf-h">
+                        <span className="spin sm" />
+                        <span className="wf-said" key={liveWords}>
+                          {liveWords}
+                        </span>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="wf is-live is-status" role="status">
+                      <span className="wf-h">
+                        <span className="spin sm" />
+                        <b>{liveWords}</b>
+                      </span>
+                    </div>
+                  ))}
                 {!items.length && !pending.length && history.loaded && !before && (
                   <p className="conv-note">Nothing here yet. Say what you need below.</p>
                 )}
@@ -403,6 +496,7 @@ function Entry({
   onBranch,
   onQuote,
   onFork,
+  work,
 }: {
   item: Item;
   thread: Thread;
@@ -416,6 +510,8 @@ function Entry({
   onBranch(key: string, before: string | undefined, text: string, options: BranchOptions): void;
   onQuote(text: string): void;
   onFork(): void;
+  /** The work behind this answer, when it shows only on asking. */
+  work?: WorkToggle;
 }) {
   const streaming = item.state === 'running';
   const [editing, setEditing] = useState(false);
@@ -500,6 +596,7 @@ function Entry({
                   retrying={branching}
                   onRetry={retry}
                   onQuote={onQuote}
+                  work={work}
                 />
               )}
             </div>
@@ -522,6 +619,7 @@ function Entry({
               onRetry={retry}
               onQuote={onQuote}
               onFork={onFork}
+              work={work}
             />
           )}
         </>
@@ -606,6 +704,7 @@ function AnswerBar({
   onRetry,
   onQuote,
   onFork,
+  work,
 }: {
   thread: Thread;
   text: string;
@@ -617,6 +716,7 @@ function AnswerBar({
   onRetry?(model?: string): void;
   onQuote(text: string): void;
   onFork?(): void;
+  work?: WorkToggle;
 }) {
   const [copied, setCopied] = useState(false);
   const [menu, setMenu] = useState(false);
@@ -630,7 +730,7 @@ function AnswerBar({
   }, [copied]);
   return (
     <div
-      className={`mb${latest || copied || menu || retrying ? ' is-on' : ''}`}
+      className={`mb${latest || copied || menu || retrying || work?.shown ? ' is-on' : ''}`}
       role="toolbar"
       aria-label="Answer actions"
     >
@@ -679,6 +779,17 @@ function AnswerBar({
       {onFork && (
         <button type="button" aria-label="Fork from here" title="Fork from here" onClick={onFork}>
           <Icon name="fork" size={15} />
+        </button>
+      )}
+      {work && (
+        <button
+          type="button"
+          aria-pressed={work.shown}
+          aria-label="Show the work"
+          title={work.shown ? 'Hide the work' : 'Show the work'}
+          onClick={work.onToggle}
+        >
+          <Icon name="list" size={15} />
         </button>
       )}
       {at && <span className="mb-t">{timeOf(at)}</span>}
@@ -797,3 +908,39 @@ function fit(element: HTMLTextAreaElement) {
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? '';
+
+interface WorkToggle {
+  shown: boolean;
+  onToggle(): void;
+}
+
+/**
+ * Which answer each finished run of work led to: the next answer of the same turn. Work with no
+ * answer after it, as work still under way, belongs to none.
+ */
+export function workOwners(entries: readonly (Item | WorkRun)[]): Map<string, string> {
+  const owners = new Map<string, string>();
+  let waiting: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind === 'work') waiting.push(entry.id);
+    else if (entry.kind === 'assistant') {
+      for (const id of waiting) owners.set(id, entry.id);
+      waiting = [];
+    } else if (entry.kind === 'user' || entry.kind === 'peer') waiting = [];
+  }
+  return owners;
+}
+
+/** How long a turn's answer stands alone before the line under it says the turn goes on. */
+const BETWEEN_STEPS_MS = 700;
+
+/** Whether `key` has stayed the same for a moment: false as soon as it changes or goes. */
+function useLate(key: string | undefined): boolean {
+  const [late, setLate] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (key === undefined) return;
+    const timer = setTimeout(() => setLate(key), BETWEEN_STEPS_MS);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return key !== undefined && late === key;
+}

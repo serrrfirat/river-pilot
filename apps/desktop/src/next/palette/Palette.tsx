@@ -7,6 +7,7 @@ import type { Thread } from '../../types';
 import { send, startThread } from '../data/actions';
 import { leadOf, projectThreads, threadsIn, titleOf, type Project } from '../data/model';
 import { isFolded, setFolded } from '../data/panels';
+import { chooseWorkView, workView } from '../data/workView';
 import { go, openSettings, type SettingsPage } from '../data/route';
 import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
@@ -164,6 +165,12 @@ export function Palette({
         icon: 'panelLeft',
         side: '⌘B',
         run: () => setFolded('rail', !isFolded('rail')),
+      },
+      {
+        group: 'Do',
+        title: workView() === 'lite' ? 'Show every step of the work' : 'Show only what it’s doing',
+        icon: 'list',
+        run: () => chooseWorkView(workView() === 'lite' ? 'steps' : 'lite'),
       },
       {
         group: 'Do',

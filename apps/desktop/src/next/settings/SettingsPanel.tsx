@@ -10,6 +10,7 @@ import { ACCENTS, chooseAccent, useAccent } from '../ui/accent';
 import { setConfig } from '../data/actions';
 import { closeSettings, openSettings, type SettingsPage } from '../data/route';
 import { useApp } from '../data/store';
+import { chooseWorkView, useWorkView } from '../data/workView';
 import { effortWord } from '../ui/models';
 import { shortPath } from '../ui/path';
 import { openImport } from '../pages/ImportSheet';
@@ -547,6 +548,7 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
 function Look() {
   const mode = useThemeMode();
   const accent = useAccent();
+  const work = useWorkView();
   const config = useApp((state) => state.config);
   const chat = config.chat?.fontSize ?? 14;
   const code = config.editor.fontSize;
@@ -606,6 +608,32 @@ function Look() {
             options={['12', '13', '14', '15'].map((size) => [size, `${size} px`] as const)}
             onChange={(size) => save({ editor: { fontSize: Number(size) } })}
           />
+        </Row>
+      </Group>
+      <Group title="Conversations">
+        <Row
+          id="work"
+          title="Show the work"
+          about="Only what it’s doing: one line while it works, and an answer’s steps open from the answer."
+        >
+          <div className="seg" role="group" aria-label="Show the work">
+            {(
+              [
+                ['lite', 'Only what it’s doing'],
+                ['steps', 'Every step'],
+              ] as const
+            ).map(([key, text]) => (
+              <button
+                key={key}
+                className={work === key ? 'is-on' : ''}
+                type="button"
+                aria-pressed={work === key}
+                onClick={() => chooseWorkView(key)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
         </Row>
       </Group>
       <Group title="Keyboard">

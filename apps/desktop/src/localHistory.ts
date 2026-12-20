@@ -80,6 +80,8 @@ export const KEPT_STORAGE = [
   'river-pilot-next-project-order',
   // The new app's accent colour, chosen per machine.
   'river-pilot-accent',
+  // How much of the work the new app's conversations show.
+  'river-pilot-next-work-view',
   'river-pilot-plan-hidden-columns',
   'river-pilot-plan-hidden-columns-widths',
   'river-pilot-brief-hidden-columns',

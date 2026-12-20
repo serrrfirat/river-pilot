@@ -23,7 +23,12 @@ export const SETTINGS_PAGES: readonly (readonly [SettingsPage, string, IconName,
     'laptop',
     'Other computers that run threads for you, and phones that follow them.',
   ],
-  ['look', 'Look and keys', 'sun', 'Light or dark, accent, text size, and the shortcuts.'],
+  [
+    'look',
+    'Look and keys',
+    'sun',
+    'Light or dark, accent, text size, how much of the work shows, and the shortcuts.',
+  ],
   ['privacy', 'Privacy', 'lock', 'Where your data goes, updates, and deleting.'],
 ];
 
@@ -117,6 +122,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ['look', 'Look', 'accent', 'Accent', 'colour color brand green chief'],
     ['look', 'Look', 'text', 'Text size', 'font chat size'],
     ['look', 'Look', 'code', 'Code size', 'font editor mono'],
+    [
+      'look',
+      'Conversations',
+      'work',
+      'Show the work',
+      'lite steps tools commands thinking trace working on hide every step',
+    ],
     ['look', 'Keyboard', 'keys', 'Shortcuts', 'keyboard keys bindings'],
     ['privacy', 'Where your data goes', 'telemetry', 'River Pilot itself', 'telemetry analytics'],
     ['privacy', 'Updates', 'updates', 'Check for updates automatically', 'update version'],

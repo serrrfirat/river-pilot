@@ -13,21 +13,27 @@ export const WorkFold = memo(function WorkFold({
   run,
   stopped,
   titles,
+  opened = false,
+  answer,
 }: {
   run: WorkRun;
   /** The turn ended without finishing: stopped by the user or cut short. */
   stopped?: boolean;
   titles: Record<string, string>;
+  /** Shows each step from the start, as when the user asked its answer for them. */
+  opened?: boolean;
+  /** The answer this work led to, when the work shows only on that answer's asking. */
+  answer?: string;
 }) {
   const live =
     run.continuing ||
     run.items.some((item) => item.state === 'running' || item.state === 'pending');
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(opened);
   const now = useNow(live);
   const time = duration(run.items, now);
   const current = live ? [...run.items].reverse().find((item) => item.kind === 'tool') : undefined;
   return (
-    <div className={`wf${live ? ' is-live' : ''}${open ? ' is-open' : ''}`}>
+    <div className={`wf${live ? ' is-live' : ''}${open ? ' is-open' : ''}`} data-work-of={answer}>
       <button
         className="wf-h"
         type="button"

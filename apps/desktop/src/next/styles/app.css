@@ -2004,3 +2004,23 @@
 .rp .wf.is-live:not(.is-status) {
   animation: none;
 }
+
+/* Only what it works on: the one line while a thread works says what it does now, in words.
+   A new step's words fade in over the old, so a change reads as progress, not a flicker. */
+.rp .wf.is-now .wf-h {
+  gap: 9px;
+  font-size: 14px;
+}
+.rp .wf-said {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--mid);
+  animation: rp-fade 0.16s ease-out both;
+}
+/* an answer's own work, shown on asking: the button stays pressed while it shows */
+.rp .mb > button[aria-pressed='true'] {
+  background: var(--wash);
+  color: var(--ink);
+}
