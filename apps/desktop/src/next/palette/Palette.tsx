@@ -7,7 +7,7 @@ import { reportUnscoped } from '../../report';
 import type { ThreadBranch } from '../../threadTree';
 import type { Thread } from '../../types';
 import { send, startThread } from '../data/actions';
-import { leadOf, projectThreads, threadsIn, titleOf, type Project } from '../data/model';
+import { captainOf, projectThreads, threadsIn, titleOf, type Project } from '../data/model';
 import { isFolded, setFolded } from '../data/panels';
 import { chooseWorkView, workView } from '../data/workView';
 import { go, openSettings, type SettingsPage } from '../data/route';
@@ -96,9 +96,9 @@ export function Palette({
         side: 'Project',
         run: () => go({ page: 'project', key: project.key }),
       });
-      const lead = leadOf(project);
+      const leader = captainOf(project)?.id;
       for (const thread of projectThreads(project)) {
-        const captain = lead?.thread.id === thread.id && lead.workers > 0;
+        const captain = leader === thread.id;
         places.push({
           group: 'Go to',
           title: captain ? `Captain of ${project.name}` : titleOf(thread),

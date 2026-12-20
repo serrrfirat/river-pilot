@@ -21,12 +21,16 @@ export interface ClosedProject {
   at: string;
 }
 
-/** What the sidebar's Undo takes back: one thread, or a whole project. */
+/** What the sidebar's Undo takes back: a thread or a project closed, or a project ungrouped. */
 export interface Undoable {
+  /** What was done, before its name: "Closed" when absent. */
+  said?: string;
   title: string;
   closings: Closing[];
   /** The project closed, when it was one. */
   project?: string;
+  /** Puts back what isn't a close. */
+  back?: () => void;
 }
 
 const KEY = 'river-pilot-next-closed-projects';
@@ -160,6 +164,7 @@ export function undo(taken: Undoable) {
     forget(taken.project);
   }
   for (const closed of taken.closings) void undoClose(closed);
+  taken.back?.();
 }
 
 /** Puts each thread of a closed project back where it was before it closed. */

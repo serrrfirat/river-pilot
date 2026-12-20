@@ -14,8 +14,8 @@ import type { AppState } from './store';
  *   those in a folder named for the Chief (`crewOf`),
  * - projects: each warp, plus one per folder for threads in no warp,
  * - each project's thread tree, nested under the thread that started each,
- *   and its lead: the root with the most threads under it, a captain once it
- *   leads others, else the one worker,
+ *   and its captain, when it has one: the standing thread that keeps watch
+ *   over the others (River's /warp-captain),
  * - Needs you: what waits on the user, by the thread it came from.
  */
 
@@ -186,7 +186,10 @@ export function projectThreads(project: Project): Thread[] {
   return project.roots.flatMap(threadsIn);
 }
 
-/** The thread that leads a project: the root with the most threads under it. */
+/**
+ * The thread a new thread in the project starts beside, for its host and folder: the root with
+ * the most threads under it. Not a captain: see `captainOf`.
+ */
 export function leadOf(project: Project): { thread: Thread; workers: number } | undefined {
   let best: ThreadBranch | undefined;
   let size = 0;
@@ -199,6 +202,36 @@ export function leadOf(project: Project): { thread: Thread; workers: number } | 
     }
   }
   return best && { thread: best.thread, workers: size - 1 };
+}
+
+/**
+ * A project's captain, when it has one: an open thread that keeps going on its own
+ * (persistent, as River's /warp-captain makes it) and keeps watch over the project, preferring
+ * the one that runs the most threads; else a thread others in the project report to. A thread
+ * that only started others is no captain.
+ */
+export function captainOf(project: Project): Thread | undefined {
+  const threads = projectThreads(project);
+  const open = (thread: Thread) => thread.placement !== 'retired' && !thread.deleted;
+  let best: Thread | undefined;
+  let size = -1;
+  for (const branch of project.roots) {
+    const thread = branch.thread;
+    if (!thread.persistent || !open(thread)) continue;
+    const count =
+      threadsIn(branch).length + threads.filter((t) => t.reportsTo === thread.id).length;
+    if (count > size) {
+      best = thread;
+      size = count;
+    }
+  }
+  if (best) return best;
+  const reported = new Map<string, number>();
+  for (const thread of threads)
+    if (thread.reportsTo) reported.set(thread.reportsTo, (reported.get(thread.reportsTo) ?? 0) + 1);
+  return threads
+    .filter((thread) => open(thread) && reported.has(thread.id))
+    .sort((a, b) => reported.get(b.id)! - reported.get(a.id)!)[0];
 }
 
 /** The project a thread is in. */

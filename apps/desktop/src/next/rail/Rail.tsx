@@ -1,19 +1,23 @@
 import {
   memo,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type { HumanNeed } from '../../NeedsYou';
 import type { ThreadBranch } from '../../threadTree';
 import type { Thread } from '../../types';
 import { closeThread, createThread, reopen } from '../data/actions';
 import {
   isWorking,
+  captainOf,
   leadOf,
   needsByThread,
   shapeOf,
@@ -41,24 +45,12 @@ import { Shape } from '../ui/Shape';
 import { modelLabel } from '../ui/models';
 import { reportUnscoped } from '../../report';
 import { useCardSort } from './sortCards';
+import { ungroupProject } from '../data/projectEdit';
+import { LookSheet, ProjectItems, type ProjectAct } from '../pages/ProjectMenu';
+import { useDismiss } from '../ui/dismiss';
 
 /** Each project's pale hue, by its warp's colour slot, as RGB for `rgb(var(--tg) / a)`. */
-export const HUES = [
-  '103 176 249',
-  '94 195 134',
-  '227 152 73',
-  '190 149 236',
-  '242 135 136',
-  '0 195 203',
-  '232 135 182',
-  '176 178 70',
-  '184 151 240',
-  '155 161 251',
-  '212 141 216',
-  '232 135 182',
-  '242 137 126',
-  '240 134 152',
-];
+import { HUES } from './hues';
 
 const FOLD_KEY = 'river-pilot-next-folded';
 /** Set while the Chief's own threads show under it; folded away until asked for. */
@@ -110,6 +102,9 @@ export const Rail = memo(function Rail({
   const undoable = useUndoable();
   const threads = useApp((state) => state.threads);
   const [closedOpen, setClosedOpen] = useState(false);
+  // The menu a right click on a card opens, where it was opened, and the sheet it opens.
+  const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  const [naming, setNaming] = useState<Project | null>(null);
   const [crewOpen, setCrewOpen] = useState(() => localStorage.getItem(CREW_KEY) === '1');
   const searchBox = useRef<HTMLInputElement>(null);
   const foldButton = useRef<HTMLButtonElement>(null);
@@ -190,6 +185,18 @@ export const Rail = memo(function Rail({
   const askOrShut = (project: Project) => {
     if (projectCloseCost(project, counts, isWorking).text) setAsking(`project:${project.key}`);
     else shutProject(project);
+  };
+  const menuFor = menu && projects.find((project) => project.key === menu.key);
+  const pick = (project: Project, act: ProjectAct) => {
+    setMenu(null);
+    if (act === 'look') setNaming(project);
+    else if (act === 'close') askOrShut(project);
+    else {
+      // Its threads stay, and so may the one on screen; only the project's own page goes.
+      if (!settings && route.page === 'project' && route.key === project.key)
+        go({ page: 'chief' }, { replace: true });
+      void ungroupProject(project);
+    }
   };
 
   // Closed: projects closed as one, then the threads closed on their own.
@@ -409,6 +416,8 @@ export const Rail = memo(function Rail({
               onNew={() => newThread(project)}
               onAskShut={() => askOrShut(project)}
               onShut={() => shutProject(project)}
+              onMenu={(x, y) => setMenu({ key: project.key, x, y })}
+              onName={() => setNaming(project)}
             />
           ))}
           {!projects.length && <p className="rail-empty">No projects yet</p>}
@@ -486,10 +495,16 @@ export const Rail = memo(function Rail({
       <span className="rail-said" role="status">
         {sort.said}
       </span>
+      {menuFor && menu && (
+        <CardMenu x={menu.x} y={menu.y} label={menuFor.name} close={() => setMenu(null)}>
+          <ProjectItems project={menuFor} onPick={(act) => pick(menuFor, act)} />
+        </CardMenu>
+      )}
+      {naming && <LookSheet project={naming} close={() => setNaming(null)} />}
       {undoable && (
         <div className="rail-undo" role="status">
           <span>
-            Closed <b>{undoable.title}</b>
+            {undoable.said ?? 'Closed'} <b>{undoable.title}</b>
           </span>
           <button type="button" autoFocus onClick={() => undo(undoable)}>
             Undo
@@ -654,6 +669,10 @@ interface CardProps {
   onAskShut(): void;
   /** Closes the project, once asked. */
   onShut(): void;
+  /** Opens the project's menu where the user right-clicked, or under the card's name. */
+  onMenu(x: number, y: number): void;
+  /** Opens the sheet that renames and recolours it. */
+  onName(): void;
   /** A press on the header that may become a drag to a new place. */
   onGrab(event: ReactPointerEvent<HTMLElement>, key: string): void;
   /** ⌥↑ or ⌥↓ on the name moves the card a place. */
@@ -668,6 +687,8 @@ function ProjectCard({
   onNew,
   onAskShut,
   onShut,
+  onMenu,
+  onName,
   onGrab,
   onMoveKey,
   ...row
@@ -680,9 +701,8 @@ function ProjectCard({
   }, [asking]);
   const cost = asking ? projectCloseCost(project, row.counts, isWorking) : undefined;
   const threads = project.roots.flatMap(threadsIn);
-  // The project's lead, marked on its row once it runs other threads: the captain.
-  const lead = leadOf(project);
-  const captain = lead?.workers ? lead.thread.id : undefined;
+  // The project's captain, when it has one, marked on its row.
+  const captain = captainOf(project)?.id;
   const live = threads.filter(isWorking).length;
   const need = threads.reduce((total, thread) => total + (row.counts.get(thread.id) ?? 0), 0);
   const hasRows = project.roots.length > 0;
@@ -697,7 +717,19 @@ function ProjectCard({
       data-project={project.key}
       style={{ '--tg': HUES[project.hue % HUES.length] } as CSSProperties}
     >
-      <div className="tg-h" onPointerDown={(event) => onGrab(event, project.key)}>
+      <div
+        className="tg-h"
+        onPointerDown={(event) => onGrab(event, project.key)}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          // From the keyboard (the menu key, ⇧F10) there is no pointer: under the name, then.
+          if (event.clientX || event.clientY) onMenu(event.clientX, event.clientY);
+          else {
+            const box = event.currentTarget.getBoundingClientRect();
+            onMenu(box.left + 24, box.bottom);
+          }
+        }}
+      >
         {hasRows ? (
           <button
             className="tg-c"
@@ -716,7 +748,9 @@ function ProjectCard({
           type="button"
           aria-current={open ? 'page' : undefined}
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+          title="Open the project · right-click for more"
           onClick={() => go({ page: 'project', key: project.key })}
+          onDoubleClick={onName}
           onKeyDown={(event) => onMoveKey(event, project.key)}
         >
           {project.name}
@@ -918,4 +952,59 @@ export function leaveIfInside(
     (route.page === 'project' && route.key === project.key) ||
     (!!current && project.roots.flatMap(threadsIn).some((thread) => thread.id === current));
   if (inside) go({ page: 'chief' }, { replace: true });
+}
+
+/**
+ * The menu a right click on a project's card opens, where it was clicked, kept inside the
+ * window. Its first item takes focus, so the keyboard goes on from there; Escape or a click
+ * elsewhere closes it.
+ */
+function CardMenu({
+  x,
+  y,
+  label,
+  close,
+  children,
+}: {
+  x: number;
+  y: number;
+  label: string;
+  close(): void;
+  children: ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState({ left: x, top: y });
+  useDismiss(box, true, close);
+  useLayoutEffect(() => {
+    const element = box.current;
+    if (!element) return;
+    const { width, height } = element.getBoundingClientRect();
+    setAt({
+      left: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
+    });
+    element.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [x, y]);
+  // Over the whole window, not in the sidebar's own flow, which positions what it holds.
+  return createPortal(
+    <div
+      ref={box}
+      className="menu-pop th-pop is-at"
+      role="menu"
+      aria-label={label}
+      style={at}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        event.preventDefault();
+        const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+        const index = items.indexOf(document.activeElement as HTMLElement);
+        const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next]?.focus();
+      }}
+      onClick={(event) => event.stopPropagation()}
+    >
+      {children}
+    </div>,
+    document.querySelector('.rp') ?? document.body,
+  );
 }

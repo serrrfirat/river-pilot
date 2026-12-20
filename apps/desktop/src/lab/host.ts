@@ -1,8 +1,8 @@
 import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { repositoryName } from '../CloneRepository';
-import type { Batch } from '../rows';
-import type { Action, DailyDay, Thread } from '../types';
+import type { Batch, Entry } from '../rows';
+import type { Action, DailyDay, Thread, Warp } from '../types';
 import type { Scene } from './scenes';
 
 /** What a scene left unanswered, by command, so a gap in the fixtures shows up as a list. */
@@ -129,6 +129,69 @@ export function placeRows(
     row: { id: thread.id, body: { ...thread, placement } },
   }));
   return { ...rows, entries, through: rows.through + entries.length };
+}
+
+type WarpAction = Extract<
+  Action,
+  { action: 'create_warp' } | { action: 'update_warp' } | { action: 'delete_warp' }
+>;
+
+/**
+ * Names, recolours, makes and ungroups warps as the host does, so a project renamed or
+ * ungrouped in the lab changes in the sidebar: a new warp takes each thread named and the
+ * threads under it, and a warp ungrouped leaves its threads where they are, in no warp. Returns
+ * the rows that changed and the warp made or changed.
+ */
+export function warpRows(rows: Batch, action: WarpAction): { moved: Batch; warp?: Warp } {
+  const threads = rows.entries
+    .filter((entry) => entry.tbl === 'threads' && entry.row)
+    .map((entry) => entry.row!.body as Thread);
+  const warps = rows.entries
+    .filter((entry) => entry.tbl === 'warps' && entry.row)
+    .map((entry) => entry.row!.body as Warp);
+  const changed: { tbl: string; key: string; row: Entry['row'] }[] = [];
+  const rethread = (thread: Thread, warp: string | null) =>
+    changed.push({
+      tbl: 'threads',
+      key: thread.id,
+      row: { id: thread.id, body: { ...thread, warp } },
+    });
+  let made: Warp | undefined;
+  if (action.action === 'update_warp') {
+    const warp = warps.find((each) => each.id === action.warp);
+    if (!warp) throw new Error(`Warp ${action.warp} not found`);
+    made = {
+      ...warp,
+      ...(action.name !== undefined && { name: action.name }),
+      ...(action.color !== undefined && { color: action.color % 14 }),
+    };
+    changed.push({ tbl: 'warps', key: warp.id, row: { id: warp.id, body: made } });
+  } else if (action.action === 'create_warp') {
+    if (warps.some((warp) => warp.name.toLowerCase() === action.name.toLowerCase()))
+      throw new Error(`A warp named ${JSON.stringify(action.name)} already exists`);
+    const id = `warp-lab-${rows.through + 1}`;
+    made = { id, name: action.name, color: (action.color ?? warps.length) % 14 };
+    changed.push({ tbl: 'warps', key: id, row: { id, body: made } });
+    const moving = new Set(action.threads);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const thread of threads)
+        if (thread.parent && moving.has(thread.parent) && !moving.has(thread.id)) {
+          moving.add(thread.id);
+          grew = true;
+        }
+    }
+    for (const thread of threads) if (moving.has(thread.id)) rethread(thread, id);
+  } else {
+    changed.push({ tbl: 'warps', key: action.warp, row: null });
+    for (const thread of threads) if (thread.warp === action.warp) rethread(thread, null);
+  }
+  const entries = changed.map((each, index) => ({
+    seq: rows.through + index + 1,
+    thread: each.tbl === 'threads' ? each.key : undefined,
+    ...each,
+  }));
+  return { moved: { ...rows, entries, through: rows.through + entries.length }, warp: made };
 }
 
 /** A recorded failure: the host threw this, and the lab throws it again. */
@@ -281,6 +344,26 @@ export function installHost(scene: Scene): LabReport {
         };
         void emit('river-pilot-rows', moved);
         return null;
+      }
+      if (
+        held &&
+        (action?.action === 'create_warp' ||
+          action?.action === 'update_warp' ||
+          action?.action === 'delete_warp')
+      ) {
+        const { moved, warp } = warpRows(held, action);
+        const latest = new Map(moved.entries.map((entry) => [`${entry.tbl}:${entry.key}`, entry]));
+        const known = new Set(held.entries.map((entry) => `${entry.tbl}:${entry.key}`));
+        held = {
+          ...held,
+          through: moved.through,
+          entries: [
+            ...held.entries.map((entry) => latest.get(`${entry.tbl}:${entry.key}`) ?? entry),
+            ...moved.entries.filter((entry) => !known.has(`${entry.tbl}:${entry.key}`)),
+          ],
+        };
+        void emit('river-pilot-rows', moved);
+        return warp ?? null;
       }
       if (held && action?.action === 'move_thread') {
         const moved = moveRows(held, action);

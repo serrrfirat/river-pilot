@@ -9,7 +9,7 @@ import { Beside } from './ChiefPage';
 import { Conversation, type Speaker } from '../conversation/Conversation';
 import { timeOf } from '../ui/time';
 import { markRead } from '../data/actions';
-import { leadOf, projectOfThread, titleOf, type Project } from '../data/model';
+import { captainOf, projectOfThread, titleOf, type Project } from '../data/model';
 import { go, type ThreadTab } from '../data/route';
 import { useApp } from '../data/store';
 import { useSending } from '../data/sending';
@@ -79,8 +79,7 @@ export function ThreadPage({
   }, [id, unread]);
   if (!thread) return null;
   const project = projectOfThread(projects, id);
-  const lead = project && leadOf(project);
-  const speaker: Speaker = lead?.thread.id === id && lead.workers ? 'captain' : 'worker';
+  const speaker: Speaker = project && captainOf(project)?.id === id ? 'captain' : 'worker';
   const waits = needs.filter((need) => need.threadId === id && !need.dismissed).length;
   const state = threadState(thread, waits, sending);
   const model = modelLabel(thread.model || config.defaultModel, config);

@@ -77,3 +77,10 @@ export function resetProjectOrderForTest() {
   cached = undefined;
   listeners.forEach((listener) => listener());
 }
+
+/** Gives `from`'s place to `to`, as when a folder's threads become a named project. */
+export function renameProjectKey(from: string, to: string) {
+  const order = read();
+  if (!order.includes(from) || from === to) return;
+  write(order.filter((key) => key !== to).map((key) => (key === from ? to : key)));
+}

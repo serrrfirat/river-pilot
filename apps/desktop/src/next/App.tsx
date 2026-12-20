@@ -21,6 +21,7 @@ import {
 } from './data/model';
 import { ordered, useProjectOrder } from './data/projectOrder';
 import { settleClosing, stillClosed, useClosedProjects, useClosing } from './data/projectClose';
+import { settleEdits, useProjectEdits, withEdits } from './data/projectEdit';
 import { useSending } from './data/sending';
 import { useShowChiefMood } from './ui/chief';
 import {
@@ -86,13 +87,20 @@ export function App() {
     () => ordered(projectsOf({ threads, warps, repoUrls }, chief), projectOrder),
     [threads, warps, repoUrls, chief, projectOrder],
   );
-  // A project being closed leaves in the frame it was closed, before its host has moved it.
+  // A project being closed leaves in the frame it was closed, before its host has moved it, and
+  // a new name or colour shows in the frame it was saved.
   const closing = useClosing();
+  const edits = useProjectEdits();
   const projects = useMemo(
-    () => (closing.size ? listed.filter((project) => !closing.has(project.key)) : listed),
-    [listed, closing],
+    () =>
+      withEdits(
+        closing.size ? listed.filter((project) => !closing.has(project.key)) : listed,
+        edits,
+      ),
+    [listed, closing, edits],
   );
   useEffect(() => settleClosing(new Set(listed.map((project) => project.key))), [listed]);
+  useEffect(() => settleEdits(listed), [listed]);
   const crew = useMemo(
     () => crewOf({ threads, warps, repoUrls }, chief),
     [threads, warps, repoUrls, chief],

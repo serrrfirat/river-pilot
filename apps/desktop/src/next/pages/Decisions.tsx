@@ -13,7 +13,7 @@ import {
 } from '../data/decisions';
 import {
   chiefOf,
-  leadOf,
+  captainOf,
   projectOfThread,
   projectThreads,
   titleOf,
@@ -41,8 +41,7 @@ function makerOf(
 ): Maker {
   const thread = threads.find((each) => each.id === decision.threadId);
   const isChief = !!chief && decision.threadId === chief.id;
-  const lead = project && leadOf(project);
-  const captain = !!lead?.workers && lead.thread.id === decision.threadId;
+  const captain = !!project && captainOf(project)?.id === decision.threadId;
   const name = thread ? titleOf(thread) : decision.threadTitle || 'An agent';
   if (decision.by === 'you')
     return {
