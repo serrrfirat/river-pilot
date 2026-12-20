@@ -14,7 +14,15 @@ import {
   providerSpeaker,
   talkThrough,
 } from './partsBrowser';
-import { canListenHere, partModel, voiceSettings, wayOf } from './settings';
+import {
+  canListenHere,
+  partModel,
+  REALTIME_PRESETS,
+  relayed,
+  voiceSettings,
+  wayOf,
+} from './settings';
+import { socketPeer } from './socket';
 import {
   chiefNote,
   handedOver,
@@ -151,6 +159,7 @@ export function failureOf(error: unknown): CallFailure {
     return 'account';
   if (/cannot listen|no speech recognition/i.test(String(error))) return 'listening';
   if (/No model can talk/.test(String(error))) return 'talking';
+  if (/Name the realtime model/.test(String(error))) return 'account';
   return 'connection';
 }
 
@@ -447,7 +456,12 @@ export const browserDeps: CallDeps = {
   peer(microphone, events, threadId) {
     const providers = appStore.get().config.providers;
     const settings = voiceSettings();
-    if (wayOf(settings, providers) === 'one') return browserPeer(microphone, events);
+    if (wayOf(settings, providers) === 'one') {
+      const picked = providers.find((entry) => entry.id === settings.realtime.provider);
+      return relayed(picked)
+        ? socketPeer(microphone, events, streams)
+        : browserPeer(microphone, events);
+    }
     streams.mic = microphone;
     const listen = partModel(settings.listen, providers, 'listen');
     const speakWith = partModel(settings.speak, providers, 'speak');
@@ -488,6 +502,24 @@ export const browserDeps: CallDeps = {
   open(threadId, sdp) {
     const { config } = appStore.get();
     const settings = voiceSettings();
+    const picked = config.providers.find((entry) => entry.id === settings.realtime.provider);
+    if (wayOf(settings, config.providers) === 'one' && relayed(picked)) {
+      const model =
+        settings.realtime.model.trim() || REALTIME_PRESETS[picked?.preset ?? '']?.model || '';
+      if (!model)
+        return Promise.reject(
+          new Error('Name the realtime model to call: Voice calls has no model for this server'),
+        );
+      return workflow<{ url: string; via: string; model: string }>(threadId, 'open_voice_relay', {
+        provider: settings.realtime.provider,
+        model,
+        voice: settings.realtime.voice ?? '',
+      }).then((opened) => ({
+        sdp: opened.url,
+        wire: 'realtime' as const,
+        via: `${opened.model} · ${opened.via}`,
+      }));
+    }
     if (wayOf(settings, config.providers) === 'one')
       return workflow<{ sdp: string; wire: Wire; via: string }>(threadId, 'start_voice_call', {
         sdp,

@@ -10947,6 +10947,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "voice_talk"
             | "voice_transcribe"
             | "voice_speak"
+            | "open_voice_relay"
             | "export"
             | "switch_workspace"
             | "workspace"

@@ -368,3 +368,32 @@ describe('a call built from parts, held by the call', () => {
     expect(callStore.get()?.muted).toBe(true);
   });
 });
+
+describe('a realtime call over the host’s relay', () => {
+  it('sends 16-bit PCM and plays it back as it was', async () => {
+    const { pcm16, samplesOf } = await import('../src/next/voice/socket');
+    const { base64 } = await import('../src/next/voice/partsBrowser');
+    const samples = new Float32Array([0, 0.5, -0.5, 1, -1]);
+    const back = samplesOf(base64(pcm16(samples)));
+    expect(back).toHaveLength(5);
+    back.forEach((value, index) => expect(value).toBeCloseTo(samples[index] ?? 0, 3));
+  });
+
+  it('relays every realtime provider but ChatGPT and OpenAI, which call over WebRTC', async () => {
+    const { holdsRealtime, relayed } = await import('../src/next/voice/settings');
+    const openrouter = provider('openrouter', 'openrouter');
+    const xai = provider('xai', 'xai');
+    const mine = provider('mine', 'custom', { credential: 'none' });
+    const openai = provider('openai', 'openai');
+    const near = provider('near', 'nearai');
+    expect([openrouter, xai, mine, openai, near].map(holdsRealtime)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect([openrouter, xai, mine, openai].map(relayed)).toEqual([true, true, true, false]);
+    expect(holdsRealtime(provider('xai', 'xai', { credential: 'none' }))).toBe(false);
+  });
+});

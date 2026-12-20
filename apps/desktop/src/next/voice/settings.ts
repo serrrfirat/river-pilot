@@ -30,7 +30,7 @@ export interface VoicePart {
 export interface VoiceSettings {
   way?: VoiceWay;
   /** `one`: the provider to call through, `''` for ChatGPT then an OpenAI key. */
-  realtime: { provider: string; model: string };
+  realtime: { provider: string; model: string; voice?: string };
   listen: VoicePart;
   /** The chat model that talks, as `provider/model`; `''` for the Chief's own. */
   talk: string;
@@ -63,10 +63,9 @@ export function readVoice(raw: string | null): VoiceSettings {
   if (!raw) return DEFAULT_VOICE;
   try {
     const saved = JSON.parse(raw) as Record<string, unknown>;
-    const realtime = part(saved.realtime);
     return {
       way: saved.way === 'one' || saved.way === 'parts' ? saved.way : undefined,
-      realtime: { provider: realtime.provider, model: realtime.model },
+      realtime: { ...part(saved.realtime, true) },
       listen: part(saved.listen),
       talk: text(saved.talk),
       speak: part(saved.speak, true),
@@ -119,11 +118,29 @@ export function useVoiceSettings(): VoiceSettings {
 const session = (provider: ProviderConfig) => provider.credential.startsWith('session:');
 const keyed = (provider: ProviderConfig) => !session(provider) && provider.credential !== 'none';
 
-/** Whether `provider` can hold a realtime call: a ChatGPT sign-in, or an OpenAI-style server. */
+/** Whether `provider` can hold a realtime call: a ChatGPT sign-in, or a Realtime API server. */
 export function holdsRealtime(provider: ProviderConfig): boolean {
   if (provider.api === 'claude-code') return false;
   if (session(provider)) return provider.preset === 'chatgpt';
-  return provider.preset === 'openai' ? keyed(provider) : provider.preset === 'custom';
+  const preset = provider.preset ?? '';
+  return preset in REALTIME_PRESETS && (preset === 'custom' || keyed(provider));
+}
+
+/** The realtime model and voice each provider preset is asked for when none is named. */
+export const REALTIME_PRESETS: Readonly<Record<string, { model: string; voice?: string }>> = {
+  openai: { model: 'gpt-realtime-2.1', voice: 'marin' },
+  openrouter: { model: 'openai/gpt-realtime-2.1', voice: 'marin' },
+  xai: { model: 'grok-voice-latest', voice: 'eve' },
+  // A server the user runs (Hugging Face speech-to-speech, Azure, Speaches): its models are its own.
+  custom: { model: '' },
+};
+
+/**
+ * Whether a call through `provider` goes over the host's WebSocket relay (`open_voice_relay`)
+ * rather than WebRTC: every realtime provider but ChatGPT and OpenAI itself.
+ */
+export function relayed(provider: ProviderConfig | undefined): boolean {
+  return !!provider && provider.preset !== 'chatgpt' && provider.preset !== 'openai';
 }
 
 /** Whether a call with no provider picked finds a realtime account (core's `pick_route`). */

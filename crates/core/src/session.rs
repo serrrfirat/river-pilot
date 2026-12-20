@@ -571,6 +571,9 @@ impl Request {
             Self::Workflow { operation, .. } if operation == "start_voice_call" => {
                 crate::voice_call::TIMEOUT.as_secs() + 15
             }
+            Self::Workflow { operation, .. } if operation == "open_voice_relay" => {
+                crate::voice_relay::TIMEOUT.as_secs() + 15
+            }
             Self::Workflow { operation, .. } if operation == "voice_talk" => {
                 crate::voice_parts::TALK_TIMEOUT.as_secs() + 15
             }

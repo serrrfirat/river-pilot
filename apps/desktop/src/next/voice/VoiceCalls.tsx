@@ -18,6 +18,7 @@ import {
   hasRealtimeAccount,
   holdsRealtime,
   partModel,
+  REALTIME_PRESETS,
   saveVoice,
   useVoiceSettings,
   wayOf,
@@ -159,13 +160,18 @@ function OneModel({ providers }: { providers: readonly ProviderConfig[] }) {
     ['', auto ? 'ChatGPT, else your OpenAI key' : 'ChatGPT or an OpenAI key'],
     ...servers.map((provider) => [provider.id, name(provider)] as [string, string]),
   ];
+  const preset = REALTIME_PRESETS[picked?.preset ?? ''];
   const about = !picked
     ? auto
       ? 'Your ChatGPT sign-in first, else your OpenAI key, on OpenAI’s realtime voice.'
-      : 'Needs a ChatGPT sign-in or an OpenAI key, or a realtime server you added as a provider. You have neither yet.'
+      : 'Needs a ChatGPT sign-in, an OpenAI, OpenRouter or xAI key, or a realtime server you added as a provider.'
     : picked.preset === 'chatgpt'
       ? 'Through your ChatGPT sign-in.'
-      : 'Any server that speaks OpenAI’s Realtime API, at its own address.';
+      : picked.preset === 'openrouter'
+        ? 'Any of OpenRouter’s realtime models: gpt-realtime, Grok Voice, Qwen, Gemini Live.'
+        : picked.preset === 'custom'
+          ? 'Any server that speaks OpenAI’s Realtime API, such as Hugging Face’s speech-to-speech on this computer.'
+          : `${name(picked)}’s realtime voice, with your key.`;
   return (
     <Row id="voiceModel" title="Voice model" about={about}>
       <span className="v-ctl">
@@ -179,8 +185,16 @@ function OneModel({ providers }: { providers: readonly ProviderConfig[] }) {
           <ModelField
             label="Realtime model"
             value={settings.realtime.model}
-            placeholder="gpt-realtime-2.1"
+            placeholder={preset?.model || 'model'}
             onChange={(model) => saveVoice({ realtime: { ...settings.realtime, model } })}
+          />
+        )}
+        {picked && picked.preset !== 'chatgpt' && (
+          <ModelField
+            label="Voice"
+            value={settings.realtime.voice ?? ''}
+            placeholder={preset?.voice || 'voice'}
+            onChange={(voice) => saveVoice({ realtime: { ...settings.realtime, voice } })}
           />
         )}
       </span>

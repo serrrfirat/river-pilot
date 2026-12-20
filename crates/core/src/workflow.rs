@@ -142,6 +142,7 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("voice_talk", Replay::Unsafe),
     ("voice_transcribe", Replay::Unsafe),
     ("voice_speak", Replay::Unsafe),
+    ("open_voice_relay", Replay::Unsafe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -2837,6 +2838,8 @@ async fn execute_inner(
         "artifact_tool" => crate::artifact_tools::artifact_tool(core, id, &input).await?,
         "start_voice_call" if agent => bail!("Only the user starts a voice call"),
         "start_voice_call" => crate::voice_call::start_voice_call(core, id, &input).await?,
+        "open_voice_relay" if agent => bail!("Only the user starts a voice call"),
+        "open_voice_relay" => crate::voice_relay::open_voice_relay(core, id, &input).await?,
         "voice_talk" | "voice_transcribe" | "voice_speak" if agent => {
             bail!("Only the user's own call talks, listens and speaks")
         }
@@ -3804,6 +3807,7 @@ async fn execute_inner(
         "voice_talk",
         "voice_transcribe",
         "voice_speak",
+        "open_voice_relay",
         "export",
         "activity",
         "analytics",

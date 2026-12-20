@@ -458,6 +458,7 @@ mod user_context_tests;
 mod video_tests;
 pub mod voice_call;
 pub mod voice_parts;
+pub mod voice_relay;
 pub mod warps;
 #[cfg(test)]
 mod warps_tests;
