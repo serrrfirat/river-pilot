@@ -39,7 +39,7 @@ import { moveProject } from '../data/projectOrder';
 import { useSending } from '../data/sending';
 import { go, openSettings, usePlace } from '../data/route';
 import { useApp } from '../data/store';
-import { ChiefAvatar, Wordmark } from '../ui/brand';
+import { ChiefAvatar, LiveCaptain, Wordmark } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { Shape } from '../ui/Shape';
 import { modelLabel } from '../ui/models';
@@ -805,7 +805,13 @@ function ProjectCard({
       {hasRows && !isFolded && (
         <div className="tg-rows">
           {project.roots.map((branch) => (
-            <TreeRow key={branch.thread.id} branch={branch} captain={captain} {...row} />
+            <TreeRow
+              key={branch.thread.id}
+              branch={branch}
+              captain={captain}
+              hue={project.hue}
+              {...row}
+            />
           ))}
         </div>
       )}
@@ -820,11 +826,13 @@ type RowProps = Pick<
   branch: ThreadBranch;
   parentTitle?: string;
   captain?: string;
+  /** The project's colour, which its captain's ring wears. */
+  hue?: number;
   /** Whether its row offers Close: not the memory agent's, which Memory turns off instead. */
   closable?: boolean;
 };
 
-function TreeRow({ branch, parentTitle, captain, closable = true, ...row }: RowProps) {
+function TreeRow({ branch, parentTitle, captain, hue, closable = true, ...row }: RowProps) {
   const { thread, children } = branch;
   const { current, counts, alerts, asking, onAsk, onClose, onKeep } = row;
   // A message on its way shows as work at once, as the conversation does.
@@ -891,7 +899,7 @@ function TreeRow({ branch, parentTitle, captain, closable = true, ...row }: RowP
             <span className="tr-t">{title}</span>
             {leads && (
               <span className="tr-lead" title="Captain: runs the threads under it">
-                <Icon name="flag" size={12} stroke={2} />
+                <LiveCaptain thread={thread} hue={hue} asks={need} size={16} />
               </span>
             )}
             {need ? (
@@ -921,6 +929,7 @@ function TreeRow({ branch, parentTitle, captain, closable = true, ...row }: RowP
               branch={child}
               parentTitle={title}
               captain={captain}
+              hue={hue}
               {...row}
             />
           ))}

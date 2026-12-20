@@ -163,10 +163,6 @@
 .rp .me.is-pending p {
   opacity: 0.7;
 }
-.rp .capav.peer {
-  background: var(--wash2);
-  color: var(--mid);
-}
 .rp .say {
   align-items: start;
 }
@@ -1159,16 +1155,11 @@
   }
 }
 
-/* the sidebar marks a project's captain on its own row, where the overview used to say it */
+/* the sidebar marks a project's captain on its own row with its ring, where the overview used to say it */
 .rp .tr-lead {
   flex: none;
   display: grid;
   place-items: center;
-  color: #9b9b9b;
-}
-.rp .tr.is-on .tr-lead,
-.rp .tr-b:hover .tr-lead {
-  color: #d4d4d4;
 }
 
 /* the message box's words: a textarea with its @ chips drawn behind it (MentionTextarea) */

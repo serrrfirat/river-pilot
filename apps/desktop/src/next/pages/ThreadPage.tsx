@@ -13,6 +13,7 @@ import { captainOf, projectOfThread, titleOf, type Project } from '../data/model
 import { go, type ThreadTab } from '../data/route';
 import { useApp } from '../data/store';
 import { useSending } from '../data/sending';
+import { LiveCaptain } from '../ui/brand';
 import { Head, StatePill } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { modelLabel } from '../ui/models';
@@ -83,6 +84,11 @@ export function ThreadPage({
     <div className="tv">
       <div className="tv-main">
         <Head
+          lead={
+            speaker === 'captain' ? (
+              <LiveCaptain thread={thread} hue={project?.hue} asks={waits} size={30} label />
+            ) : undefined
+          }
           title={
             <>
               {project && (
@@ -125,7 +131,7 @@ export function ThreadPage({
         />
         {tab === 'conversation' ? (
           <>
-            <Conversation thread={thread} speaker={speaker} />
+            <Conversation thread={thread} speaker={speaker} hue={project?.hue} />
             <Composer
               thread={thread}
               placeholder={

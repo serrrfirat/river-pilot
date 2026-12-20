@@ -21,7 +21,7 @@ import {
 } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { useApp } from '../data/store';
-import { ChiefAvatar } from '../ui/brand';
+import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
 import { Icon, type IconName } from '../ui/icons';
 import { ago, whenOf } from '../ui/time';
 
@@ -29,7 +29,9 @@ type By = 'all' | 'you' | 'agents';
 
 /** Who made a decision, as its row says it and the face beside it. */
 interface Maker {
-  face: 'chief' | IconName;
+  face: 'chief' | 'captain' | IconName;
+  /** A captain's project colour. */
+  hue?: number;
   words: string;
 }
 
@@ -54,15 +56,16 @@ function makerOf(
             : `You, to ${captain ? 'its captain' : name}`,
     };
   if (isChief) return { face: 'chief', words: 'Chief of Staff, under your orders' };
-  if (captain) return { face: 'flag', words: 'Captain, under your orders' };
+  if (captain) return { face: 'captain', hue: project?.hue, words: 'Captain, under your orders' };
   return {
     face: thread?.role?.kind === 'reviewer' ? 'eye' : 'branch',
     words: `${name}, under your orders`,
   };
 }
 
-function Face({ face }: { face: Maker['face'] }) {
+function Face({ face, hue }: { face: Maker['face']; hue?: number }) {
   if (face === 'chief') return <ChiefAvatar size={18} still />;
+  if (face === 'captain') return <CaptainAvatar hue={hue} size={18} />;
   return (
     <span className="dc-av">
       <Icon name={face} size={12} stroke={2} />
@@ -222,7 +225,7 @@ function Row({
           {undone && <span className="badge xs">Undone</span>}
           {decision.why && <span className="dc-why">{decision.why}</span>}
           <span className="dc-by">
-            <Face face={maker.face} />
+            <Face face={maker.face} hue={maker.hue} />
             {maker.words}
           </span>
         </span>
@@ -378,7 +381,7 @@ export function DecisionCard({
   return (
     <span className="dref">
       <span className="dref-h">
-        <Face face={maker.face} />
+        <Face face={maker.face} hue={maker.hue} />
         <span>
           <b>{decision.title}</b>
           <small>

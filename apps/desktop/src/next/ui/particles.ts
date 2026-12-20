@@ -4,6 +4,11 @@
  * thinks, three orbits while its crew works, pulled tight in amber with rings
  * leaving it when it needs you, and a tick when it is done.
  *
+ * A captain wears the same points as a ring, the Chief's equator on its own,
+ * in its project's colour: it wobbles while it thinks, breaks into four
+ * runners while its crew works, closes to a small amber circle when it needs
+ * you, and makes the same tick.
+ *
  * Every mark is a canvas drawn by one shared animation loop. A mark off screen
  * is not drawn, a still mark draws once, and Reduce Motion holds each pose.
  */
@@ -87,8 +92,54 @@ function points(n: number): Point[] {
   return out;
 }
 
+/** Whose mark it is: the Chief's sphere, or a captain's ring. */
+export type Kind = 'chief' | 'captain';
+
+type Place = [number, number, number, number];
+
+function tickAt(p: Point, t: number): Place {
+  // spread across the stroke, at right angles to whichever arm the point is on
+  const [x, y] = onTick(p.s);
+  const off = (p.s2 - 0.5) * 7.5;
+  const side = p.s < SHORT_ARM ? -1 : 1;
+  return [
+    x + off * 0.7,
+    y + off * 0.7 * side + Math.sin(t * 1.3 + p.s * 5) * 0.5,
+    (p.s2 - 0.5) * 10,
+    1,
+  ];
+}
+
+/** Where a captain's point belongs: on its ring, or in the tick. */
+function ringTarget(mood: Mood, p: Point, t: number, small: boolean): Place {
+  if (mood === 'done') return tickAt(p, t);
+  let ang = p.s2 * TAU + t * 0.5;
+  let r = 31 + (p.s - 0.5) * 2.4;
+  let flat = small ? 0.5 : 0.36;
+  let tilt = -0.32 + 0.1 * Math.sin(t * 0.6);
+  if (mood === 'think') r += 3.2 * Math.sin(ang * 3 + t * 2.2);
+  if (mood === 'work') {
+    // four runners chasing round the ring
+    const k = Math.floor(p.s2 * 4);
+    ang = (k / 4) * TAU + ((p.s2 * 4) % 1) * 1.1 + t * 3.2;
+  }
+  if (mood === 'wait') {
+    r = 17 + (p.s - 0.5) * 2 + 1.6 * Math.sin(t * 4);
+    flat = 1;
+    tilt = 0;
+  }
+  const x = Math.cos(ang) * r;
+  const y = Math.sin(ang) * r * flat;
+  return [
+    50 + x * Math.cos(tilt) - y * Math.sin(tilt),
+    50 + x * Math.sin(tilt) + y * Math.cos(tilt),
+    Math.sin(ang) * r,
+    1,
+  ];
+}
+
 /** Where a point belongs in a pose: x, y, depth and opacity. */
-function target(mood: Mood, p: Point, i: number, t: number): [number, number, number, number] {
+function target(mood: Mood, p: Point, i: number, t: number): Place {
   if (mood === 'work') {
     // a small core, and the rest on three orbits, the middle one turning the other way
     if (p.s < 0.1) return [50 + p.hx * 6, 50 + p.hy * 6, p.hz * 6, 1];
@@ -116,18 +167,7 @@ function target(mood: Mood, p: Point, i: number, t: number): [number, number, nu
     const ang = Math.atan2(p.hy, p.hx);
     return [50 + Math.cos(ang) * r, 50 + Math.sin(ang) * r, 0, (1 - f) * 0.9];
   }
-  if (mood === 'done') {
-    // spread across the stroke, at right angles to whichever arm the point is on
-    const [x, y] = onTick(p.s);
-    const off = (p.s2 - 0.5) * 7.5;
-    const side = p.s < SHORT_ARM ? -1 : 1;
-    return [
-      x + off * 0.7,
-      y + off * 0.7 * side + Math.sin(t * 1.3 + p.s * 5) * 0.5,
-      (p.s2 - 0.5) * 10,
-      1,
-    ];
-  }
+  if (mood === 'done') return tickAt(p, t);
   // rest and think: a turning sphere, which thinking ripples like brain waves
   const a = t * (mood === 'think' ? 0.2 : 0.38);
   let r = 33 + 1.2 * Math.sin(t * 1.4);
@@ -173,12 +213,14 @@ class Mark {
     readonly size: number,
     mood: Mood,
     readonly still: boolean,
+    readonly kind: Kind,
   ) {
     this.ctx = ctx;
     this.mood = mood;
     this.prev = mood;
     this.t = 4 + Math.random() * 40;
-    this.pts = points(size >= 120 ? 1100 : size >= 40 ? 420 : 170);
+    const [large, mid, small] = kind === 'captain' ? [600, 260, 120] : [1100, 420, 170];
+    this.pts = points(size >= 120 ? large : size >= 40 ? mid : small);
     this.fit();
     this.recolour();
   }
@@ -194,10 +236,11 @@ class Mark {
   }
 
   recolour() {
-    // --chief-ink may hold color-mix() or light-dark(): let the browser resolve it
+    // --chief-ink and --lead-ink may hold color-mix() or light-dark(): let the browser resolve them
     const host = this.canvas.parentElement ?? document.body;
     const probe = document.createElement('span');
-    probe.style.cssText = 'position:absolute;visibility:hidden;color:#00925e;color:var(--chief-ink)';
+    const ink = this.kind === 'captain' ? '--lead-ink' : '--chief-ink';
+    probe.style.cssText = `position:absolute;visibility:hidden;color:#00925e;color:var(${ink})`;
     host.appendChild(probe);
     this.ink = readColour(getComputedStyle(probe).color);
     probe.remove();
@@ -228,7 +271,10 @@ class Mark {
     const damp = 0.8 ** f;
     const paths = ALPHAS.map(() => new Path2D());
     this.pts.forEach((p, i) => {
-      const [tx, ty, tz, ta] = target(this.mood, p, i, this.t);
+      const [tx, ty, tz, ta] =
+        this.kind === 'captain'
+          ? ringTarget(this.mood, p, this.t, this.size < 34)
+          : target(this.mood, p, i, this.t);
       if (this.snap) {
         p.x = tx;
         p.y = ty;
@@ -333,14 +379,15 @@ export interface Drawn {
 }
 
 /**
- * Draws the Chief on a canvas. Returns nothing where a canvas cannot be
- * drawn on, such as in tests; the canvas then stays empty.
+ * Draws the Chief, or a captain, on a canvas. Returns nothing where a canvas
+ * cannot be drawn on, such as in tests; the canvas then stays empty.
  */
 export function drawChief(
   canvas: HTMLCanvasElement,
   size: number,
   mood: Mood,
   still = false,
+  kind: Kind = 'chief',
 ): Drawn | undefined {
   let ctx: CanvasRenderingContext2D | null;
   try {
@@ -350,7 +397,7 @@ export function drawChief(
   }
   if (!ctx) return undefined;
   watch();
-  const mark = new Mark(canvas, ctx, size, mood, still);
+  const mark = new Mark(canvas, ctx, size, mood, still, kind);
   marks.add(mark);
   seen?.observe(canvas);
   mark.hold();
