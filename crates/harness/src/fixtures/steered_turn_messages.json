@@ -40,7 +40,7 @@
             "ttl": "1h",
             "type": "ephemeral"
           },
-          "text": "[An image was here, but it could not be sent: reading the image format from its bytes: The image format could not be determined]",
+          "text": "[An image was here, but it could not be sent.]",
           "type": "text"
         }
       ],

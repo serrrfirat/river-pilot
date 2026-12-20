@@ -2833,7 +2833,8 @@ fn oversized_decoded_dimensions_hit_memory_limit_and_become_a_note() {
     let encoded = STANDARD.encode(&jpeg);
     let err = format!(
         "{:#}",
-        crate::messages::resize_image_base64(&encoded).unwrap_err()
+        crate::messages::resize_image_base64(&encoded, crate::images::Policy::Dimensions)
+            .unwrap_err()
     );
     assert!(
         err.contains("decoding oversized image") && err.contains("Memory limit exceeded"),

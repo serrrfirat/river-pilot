@@ -23,6 +23,7 @@ use crate::{
     backoff::BusyScope,
     context::RUNNING_PLACEHOLDER,
     dialect::Dialect,
+    images::{self, MAX_BYTES, MAX_DIMENSION, Policy, UNREADABLE},
     item::{
         Content, FunctionCall, FunctionCallOutput, FunctionCallTag, Item, Message, MessageTag,
         Reasoning, ReasoningSource, ReasoningTag, Role,
@@ -85,13 +86,6 @@ fn mark_breakpoints(messages: &mut [Value]) {
     }
 }
 
-fn data_url_parts(url: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix("data:")?;
-    let (meta, data) = rest.split_once(',')?;
-    let mime = meta.strip_suffix(";base64")?;
-    Some((mime.to_owned(), data.to_owned()))
-}
-
 /// The Messages API block for one part of a message. Text that is empty or
 /// only whitespace has none: the API refuses such a block with a 400, and a
 /// model's own reply can be one (a newline before a tool call), which every
@@ -102,7 +96,10 @@ fn content_block(part: &Content) -> Option<Value> {
             (!text.trim().is_empty()).then(|| json!({"type":"text","text":text}))
         }
         Content::InputImage { image_url } => {
-            let (mime, data) = data_url_parts(image_url)?;
+            let inline = image_url.strip_prefix("data:")?;
+            let Some((mime, data)) = inline.split_once(";base64,") else {
+                return Some(json!({"type":"text", "text":UNREADABLE}));
+            };
             Some(json!({"type":"image","source":{"type":"base64","media_type":mime,"data":data}}))
         }
         Content::Other => None,
@@ -487,16 +484,13 @@ pub fn body_at(request: &Request, base_url: &str) -> Result<Value> {
             .iter_mut()
             .enumerate()
         {
-            if block["type"] == "image"
-                && let Err(error) = resize_image_source(&mut block["source"])
-            {
+            if block["type"] == "image" && resize_image_source(&mut block["source"]).is_none() {
                 warn!(
                     message = message_index,
                     block = block_index,
-                    error = format!("{error:#}"),
                     "an image in the request cannot be sent; replacing it with a note"
                 );
-                *block = json!({"type":"text","text":format!("[An image was here, but it could not be sent: {error:#}]")});
+                *block = json!({"type":"text","text":UNREADABLE});
             }
         }
     }
@@ -568,9 +562,12 @@ pub fn sniffed_media_type(bytes: &[u8]) -> Result<&'static str> {
     }
 }
 
-pub(crate) fn resize_image_base64(data: &str) -> Result<(&'static str, Option<String>)> {
-    const MAX_DIMENSION: u32 = 2_000;
-    const MAX_BYTES: usize = 5_000_000;
+pub(crate) fn resize_image_base64(
+    data: &str,
+    policy: Policy,
+) -> Result<(&'static str, Option<String>)> {
+    use image::{GenericImageView as _, ImageDecoder as _, metadata::Orientation};
+
     /// A resized image with nothing see-through is re-encoded as a JPEG at
     /// this quality, where a PNG of a photograph was several times its file's
     /// size. Confirmed by the maintainer, 2026-11-30.
@@ -578,27 +575,32 @@ pub(crate) fn resize_image_base64(data: &str) -> Result<(&'static str, Option<St
 
     let bytes = STANDARD.decode(data).context("decoding image base64")?;
     let media_type = sniffed_media_type(&bytes)?;
-    let reader = || ImageReader::new(Cursor::new(&bytes)).with_guessed_format();
-    let (width, height) = reader()?
-        .into_dimensions()
-        .context("reading image dimensions")?;
-    if width <= MAX_DIMENSION && height <= MAX_DIMENSION && bytes.len() <= MAX_BYTES {
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    limits.max_image_width = Some(65_535);
+    limits.max_image_height = Some(65_535);
+    let mut reader = ImageReader::new(Cursor::new(&bytes)).with_guessed_format()?;
+    reader.limits(limits.clone());
+    let mut decoder = reader.into_decoder()?;
+    // Reserve the output buffer as ImageReader::decode does, before asking
+    // the same decoder for orientation and pixels. A header alone isn't proof
+    // the scanlines are readable, even when no resize is needed.
+    limits
+        .reserve(decoder.total_bytes())
+        .context("decoding oversized image")?;
+    decoder.set_limits(limits)?;
+    let (width, height) = decoder.dimensions();
+    let resize = policy.resize(width, height, bytes.len());
+    let orientation = resize.then(|| decoder.orientation().unwrap_or(Orientation::NoTransforms));
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    let Some(orientation) = orientation else {
         return Ok((media_type, None));
-    }
-    use image::{ImageDecoder as _, metadata::Orientation};
-
-    let orientation = reader()?
-        .into_decoder()
-        .and_then(|mut decoder| decoder.orientation())
-        .unwrap_or(Orientation::NoTransforms);
-    // Keep `ImageReader::decode` so `image`'s default decoded-allocation limit
-    // still bounds decompressed pixel buffers before decoding.
-    let mut image = reader()?.decode().context("decoding oversized image")?;
+    };
     image.apply_orientation(orientation);
     // A picture with nothing see-through goes as JPEG. PNG keeps every pixel,
     // which makes a photograph several times the size of the JPEG it came from.
     let opaque =
-        !image.color().has_alpha() || image.to_rgba8().pixels().all(|pixel| pixel.0[3] == u8::MAX);
+        !image.color().has_alpha() || image.pixels().all(|(_, _, pixel)| pixel[3] == u8::MAX);
     // `resize` scales to the largest size within its bounds, so an image over
     // the byte limit alone keeps its own size.
     let mut resized = if image.width() > MAX_DIMENSION || image.height() > MAX_DIMENSION {
@@ -630,16 +632,13 @@ pub(crate) fn resize_image_base64(data: &str) -> Result<(&'static str, Option<St
     }
 }
 
-fn resize_image_source(source: &mut Value) -> Result<()> {
-    let data = source["data"]
-        .as_str()
-        .context("image source has no base64 data")?;
-    let (media_type, resized) = resize_image_base64(data)?;
-    match resized {
-        Some(data) => *source = json!({"type":"base64","media_type":media_type,"data":data}),
-        None => source["media_type"] = json!(media_type),
+fn resize_image_source(source: &mut Value) -> Option<()> {
+    let image = images::prepare(source["data"].as_str()?, Policy::Dimensions)?;
+    source["media_type"] = json!(image.media_type);
+    if let Some(data) = image.resized {
+        source["data"] = json!(data.as_ref());
     }
-    Ok(())
+    Some(())
 }
 
 /// What takes an image's place in a request sent again without its images.
