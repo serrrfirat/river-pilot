@@ -17,11 +17,12 @@ use tracing::warn;
 use crate::{
     backoff::BusyScope,
     dialect::Dialect,
+    images::{self, Policy, UNREADABLE},
     item::{
         Content, FunctionCall, FunctionCallTag, Item, Message, MessageTag, Reasoning,
         ReasoningSource, ReasoningTag, Role,
     },
-    messages::{IMAGE_LEFT_OUT, LeftOut, Upload, fingerprint, resize_image_base64},
+    messages::{IMAGE_LEFT_OUT, LeftOut, Upload, fingerprint},
     responses::{
         Authorizer, Completion, Endpoint, EventSink, ModelEntry, PREVIEW_OUTPUT_TOKENS,
         PREVIEW_STREAM_BYTES, Request, RequestError, ResponsesClient, RetryPolicy, Routing,
@@ -106,9 +107,9 @@ fn content(part: &Content) -> Result<Value> {
         }
         Content::InputImage { image_url } => {
             if let Some(data) = image_url.strip_prefix("data:") {
-                let (mime, data) = data
-                    .split_once(";base64,")
-                    .context("Gemini image must be a base64 data URL")?;
+                let Some((mime, data)) = data.split_once(";base64,") else {
+                    return Ok(json!({"type":"text","text":UNREADABLE}));
+                };
                 json!({"type":"image","mime_type":mime,"data":data})
             } else {
                 json!({"type":"image","uri":image_url})
@@ -376,14 +377,14 @@ pub(crate) fn body_omitting_images(request: &Request, omit_images_through: usize
             if part["type"] == "image"
                 && let Some(data) = part["data"].as_str()
             {
-                match resize_image_base64(data) {
-                    Ok((mime_type, resized)) => {
-                        part["mime_type"] = json!(mime_type);
-                        if let Some(data) = resized {
-                            part["data"] = json!(data);
+                match images::prepare(data, Policy::Dimensions) {
+                    Some(image) => {
+                        part["mime_type"] = json!(image.media_type);
+                        if let Some(data) = image.resized {
+                            part["data"] = json!(data.as_ref());
                         }
                     }
-                    Err(error) => {
+                    None => {
                         // The `image` crate does not decode HEIC/HEIF, which Gemini
                         // accepts natively. Preserve valid ISO-BMFF HEIC/HEIF containers
                         // unchanged (the stalled-upload fallback still bounds oversized
@@ -391,19 +392,19 @@ pub(crate) fn body_omitting_images(request: &Request, omit_images_through: usize
                         if matches!(
                             part["mime_type"].as_str(),
                             Some("image/heic" | "image/heif")
-                        ) && STANDARD
-                            .decode(data)
-                            .is_ok_and(|bytes| is_heif_container(&bytes))
+                        ) && data.len() <= images::MAX_BASE64
+                            && STANDARD
+                                .decode(data)
+                                .is_ok_and(|bytes| is_heif_container(&bytes))
                         {
                             continue;
                         }
                         warn!(
                             step = step_index,
                             part = part_index,
-                            error = format!("{error:#}"),
                             "an image in the request cannot be sent; replacing it with a note"
                         );
-                        *part = json!({"type":"text","text":format!("[An image was here, but it could not be sent: {error:#}]")});
+                        *part = json!({"type":"text","text":UNREADABLE});
                     }
                 }
             }
