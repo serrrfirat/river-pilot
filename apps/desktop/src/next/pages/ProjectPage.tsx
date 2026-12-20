@@ -1,21 +1,18 @@
-import { useMemo } from 'react';
 import type { HumanNeed } from '../../NeedsYou';
 import { openWebUrl, safeWebUrl } from '../../openLink';
 import { reportUnscoped } from '../../report';
 import type { PullRequest, Thread } from '../../types';
-import { useTranscript } from '../../useTranscript';
 import { leadOf, projectThreads, shapeOf, titleOf, type Project } from '../data/model';
 import { prState, usePrIndex } from '../data/prs';
 import { go, type ProjectTab } from '../data/route';
-import { transcripts, useApp } from '../data/store';
+import { useApp } from '../data/store';
 import { Head, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
 import { Shape } from '../ui/Shape';
 import { timeOf } from '../ui/time';
 import { DecisionsTab } from './Decisions';
-
-const NO_ITEMS: never[] = [];
+import { ProjectUpdates } from './ProjectUpdates';
 
 function waitsOn(project: Project, needs: readonly HumanNeed[]): number {
   const ids = new Set(projectThreads(project).map((thread) => thread.id));
@@ -29,9 +26,9 @@ function prsOf(project: Project, prs: readonly PullRequest[] | undefined): PullR
 }
 
 /**
- * One project, opened from its name in the sidebar: its lead and the lead's
- * updates, what waits on you, its pull requests and its open threads. Its
- * Decisions tab keeps the calls that shaped it, each with its reason.
+ * One project, opened from its name in the sidebar: where it stands, what
+ * waits on you and its lead's latest word, then its pull requests and its
+ * threads. Its Decisions tab keeps the calls that shaped it, each with its reason.
  */
 export function ProjectPage({
   project,
@@ -121,12 +118,13 @@ export function ProjectPage({
           {tab === 'decisions' ? (
             <DecisionsTab project={project} focus={decision} />
           ) : (
-            <section className="pg-main">
-              <h3 className="pg-h">
-                {lead ? `Updates from ${captain ? 'its captain' : 'its worker'}` : 'Updates'}
-              </h3>
-              {lead ? <Feed thread={lead.thread} /> : <p className="ev-text">No updates yet.</p>}
-            </section>
+            <ProjectUpdates
+              project={project}
+              needs={needs}
+              lead={lead?.thread}
+              captain={captain}
+              prs={prs}
+            />
           )}
           <aside className="pg-side">
             <div className="box">
@@ -236,43 +234,4 @@ function ThreadRow({ thread, alerts }: { thread: Thread; alerts: number }) {
       {thread.lastUsedAt && <small>{timeOf(thread.lastUsedAt)}</small>}
     </button>
   );
-}
-
-/** A lead's own words, newest first: one line per answer it gave. */
-function Feed({ thread }: { thread: Thread }) {
-  const history = useTranscript(transcripts, thread.id, NO_ITEMS);
-  const lines = useMemo(
-    () =>
-      history.items
-        .filter((item) => item.kind === 'assistant' && item.text.trim() && item.state !== 'running')
-        .slice(-12)
-        .reverse()
-        .map((item) => ({ id: item.id, at: item.at, text: firstParagraph(item.text) })),
-    [history.items],
-  );
-  if (!lines.length)
-    return <p className="ev-text">{history.loaded ? 'No updates yet.' : 'Opening…'}</p>;
-  return (
-    <ol className="feed">
-      {lines.map((line) => (
-        <li className="fd" key={line.id}>
-          <time>{line.at ? timeOf(line.at) : ''}</time>
-          <span>{line.text}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-/** The first paragraph of Markdown as plain words. */
-function firstParagraph(text: string): string {
-  const paragraph = text.trim().split(/\n\s*\n/)[0] ?? '';
-  return paragraph
-    .replace(/```[\s\S]*?```/g, '')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\*\*([^*]+)\*\*/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/^#+\s*/gm, '')
-    .replace(/\s+/g, ' ')
-    .trim();
 }

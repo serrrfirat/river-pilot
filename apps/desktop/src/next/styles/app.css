@@ -861,6 +861,180 @@
   outline-offset: 2px;
 }
 
+/* a project's Updates, summary first: where it stands, what waits on you, the lead's latest word */
+.rp .pu {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  min-width: 0;
+}
+.rp .pu-stand {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.rp .pu-dot {
+  flex: none;
+  width: 18px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+}
+.rp .pu-dot:empty::before {
+  content: '';
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--field);
+}
+.rp .pu-stand.is-warn .pu-dot::before {
+  background: #f59e0b;
+}
+.rp .pu-stand h2 {
+  font-size: 21px;
+  line-height: 26px;
+  font-weight: 500;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+.rp .pu-stand p {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .pu-stand p:empty {
+  display: none;
+}
+.rp .pu-sec > .pg-h {
+  margin-bottom: 10px;
+}
+.rp .pu-waits .ev-row > svg {
+  flex: none;
+  color: var(--mid);
+}
+.rp .pu-waits .ev-row small {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp .pu-now {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-bottom: 18px;
+  font-size: 14px;
+}
+.rp .pu-now > .spin {
+  margin-top: 3px;
+}
+.rp .pu-now b {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.rp .pu-live {
+  margin-left: auto;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--mid);
+}
+.rp .pu-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  margin-bottom: 8px;
+}
+.rp .pu-meta time {
+  margin-left: auto;
+  flex: none;
+  font-size: 12.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.rp .pu-ask {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--mute);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.rp .pu-ask > span {
+  color: var(--mid);
+  font-weight: 500;
+}
+.rp .pu-text {
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.rp .pu-text.is-folded {
+  max-height: 17em;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 72%, transparent);
+}
+.rp .pu-acts {
+  display: flex;
+  gap: 18px;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.rp .pu-day + .pu-day {
+  margin-top: 18px;
+}
+.rp .pu-day h4 {
+  margin-bottom: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.rp .pu-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rp .pu-row {
+  display: grid;
+  grid-template-columns: minmax(52px, max-content) minmax(0, 1fr);
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--line);
+}
+.rp .pu-row:not(:has(> time)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.rp .pu-row > time {
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--mute);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rp .pu-row .pu-ask {
+  -webkit-line-clamp: 1;
+  margin-bottom: 2px;
+}
+.rp .pu-said {
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.rp .pu-more {
+  margin-top: 12px;
+  font-size: 13px;
+}
+
 /* a project's feed: the time keeps to one line, whatever the clock format */
 .rp .fd {
   grid-template-columns: minmax(50px, max-content) minmax(0, 1fr);

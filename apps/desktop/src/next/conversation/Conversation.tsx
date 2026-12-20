@@ -22,6 +22,7 @@ import { reportUnscoped } from '../../report';
 import { useThreadReferences } from '../../threadReferences';
 import type { Item, Thread } from '../../types';
 import { useTranscript } from '../../useTranscript';
+import { userMessageText } from '../../userMessage';
 import { slotStatus } from '../../StatusSlot';
 import { groupWork, type WorkRun } from '../../WorkBlock';
 import { isMac } from '../../keys';
@@ -370,7 +371,8 @@ function MyWords({
   return (
     <>
       <div className="me-t">
-        <Markdown text={item.text} at={item.at} breaks cwd={cwd} {...references} />
+        {/* An answer reads as what was picked, not the record River Pilot sends the thread. */}
+        <Markdown text={userMessageText(item)} at={item.at} breaks cwd={cwd} {...references} />
       </div>
       {pictures.length > 0 && (
         <div className="me-pics">
@@ -449,7 +451,7 @@ function Entry({
           )}
           <MyWords item={item} cwd={cwd} references={references} />
           <MeBar
-            text={item.text}
+            text={userMessageText(item)}
             at={item.at}
             onEdit={branch ? () => setEditing(true) : undefined}
           />
