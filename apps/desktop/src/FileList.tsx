@@ -2,8 +2,10 @@ import { Fzf, extendedMatch } from 'fzf';
 import {
   Fragment,
   memo,
+  useDeferredValue,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -87,6 +89,10 @@ function readWidths(key: string): Record<string, number> {
 }
 
 const collate = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+const FileCell = memo(function FileCell<T>({ column, row }: { column: FileColumn<T>; row: T }) {
+  return column.cell(row);
+}) as <T>(props: { column: FileColumn<T>; row: T }) => ReactNode;
 
 function FileListContent<T>(p: FileListProps<T>) {
   const [query, setQuery] = useState('');
@@ -181,50 +187,68 @@ function FileListContent<T>(p: FileListProps<T>) {
     window.addEventListener('blur', onBlur);
     handle.addEventListener('lostpointercapture', onLostCapture);
   };
-  const visible = p.columns.filter((c) => !hiddenColumns.includes(c.id));
+  const visible = useMemo(
+    () => p.columns.filter((c) => !hiddenColumns.includes(c.id)),
+    [p.columns, hiddenColumns],
+  );
   // Only fixed-width columns to the left of the flexible column resize intuitively
   // from their right edge; columns to the right (like Time) would grow leftward.
   const flexIndex = visible.findIndex((c) => c.width === undefined);
   const canResize = (c: FileColumn<T>, index: number) =>
     c.width !== undefined && (flexIndex < 0 ? index < visible.length - 1 : index < flexIndex);
   const [choosing, setChoosing] = useState(false);
+  // Keep the controlled input responsive while the deferred search catches up.
+  // Non-search actions always use current rows, so their feedback is never deferred.
+  const deferredQuery = useDeferredValue(query);
+  const deferredByScore = useDeferredValue(byScore);
   const picker = useRef<HTMLDivElement>(null);
   useDismiss(choosing, picker, () => setChoosing(false));
-  const term = query.trim();
+  const term = deferredQuery.trim();
   const notifyQueryChange = useEffectEvent((next: string) => p.onQueryChange?.(next));
   useEffect(() => {
     notifyQueryChange(term);
   }, [term]);
-  const sorted = [...p.rows].sort((a, b) => {
-    const x = column.value(a);
-    const y = column.value(b);
-    if (x === undefined || y === undefined)
-      return Number(x === undefined) - Number(y === undefined);
-    return (
-      (desc ? -1 : 1) *
-      (typeof x === 'number' && typeof y === 'number'
-        ? x - y
-        : collate.compare(String(x), String(y)))
-    );
-  });
+  const sorted = useMemo(
+    () =>
+      [...p.rows].sort((a, b) => {
+        const x = column.value(a);
+        const y = column.value(b);
+        if (x === undefined || y === undefined)
+          return Number(x === undefined) - Number(y === undefined);
+        return (
+          (desc ? -1 : 1) *
+          (typeof x === 'number' && typeof y === 'number'
+            ? x - y
+            : collate.compare(String(x), String(y)))
+        );
+      }),
+    [p.rows, column, desc],
+  );
   const pinned = p.pinned;
-  const matches = pinned
-    ? [...sorted.filter((row) => pinned(row)), ...sorted.filter((row) => !pinned(row))]
-    : sorted;
-  const ranked = (() => {
+  const matches = useMemo(
+    () =>
+      pinned
+        ? [...sorted.filter((row) => pinned(row)), ...sorted.filter((row) => !pinned(row))]
+        : sorted,
+    [sorted, pinned],
+  );
+  const hasSearch = query.trim().length > 0;
+  const searchText = p.searchText;
+  const bodySearchLower = p.bodySearchLower;
+  const ranked = useMemo(() => {
     if (!term) return matches;
     const metaHits = new Fzf(
-      matches.map((row) => ({ row, text: p.searchText(row) })),
+      matches.map((row) => ({ row, text: searchText(row) })),
       {
         selector: (entry) => entry.text,
         match: extendedMatch,
         casing: 'case-insensitive',
-        sort: byScore,
+        sort: deferredByScore,
       },
     )
       .find(term)
       .map(({ item }) => item.row);
-    if (!p.bodySearchLower) return metaHits;
+    if (!bodySearchLower) return metaHits;
     type TermBranch = {
       negated: boolean;
       prefix: boolean;
@@ -309,8 +333,8 @@ function FileListContent<T>(p: FileListProps<T>) {
     };
     const filteredMetaHits = hasNegation
       ? metaHits.filter((row) => {
-          const metaLower = p.searchText(row).toLowerCase();
-          const bodyLower = p.bodySearchLower!(row);
+          const metaLower = searchText(row).toLowerCase();
+          const bodyLower = bodySearchLower!(row);
           return groups.every((group) =>
             group.some((branch) => branchMatchesForMetaHit(branch, metaLower, bodyLower)),
           );
@@ -321,27 +345,29 @@ function FileListContent<T>(p: FileListProps<T>) {
     if (groups.length > 0) {
       for (const row of matches) {
         if (matched.has(row) || (hasNegation && metaHitSet.has(row))) continue;
-        const bodyLower = p.bodySearchLower(row);
+        const bodyLower = bodySearchLower(row);
         if (bodyLower === undefined) continue;
-        const metaLower = p.searchText(row).toLowerCase();
+        const metaLower = searchText(row).toLowerCase();
         if (groups.every((group) => groupMatchesExact(group, metaLower, bodyLower))) {
           matched.add(row);
           bodyHits.push(row);
         }
       }
     }
-    if (byScore) return [...filteredMetaHits, ...bodyHits];
+    if (deferredByScore) return [...filteredMetaHits, ...bodyHits];
     return matches.filter((row) => matched.has(row));
-  })();
+  }, [matches, term, deferredByScore, searchText, bodySearchLower]);
+  const searching = query.trim() !== term || (!!term && byScore !== deferredByScore);
+  const displayedRows = searching ? [] : ranked;
   const groups = new Map<string, T[]>([['', []]]);
-  for (const row of ranked) {
+  for (const row of displayedRows) {
     const group = p.section?.(row) ?? '';
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group)!.push(row);
   }
-  const direction = term && byScore ? undefined : desc ? 'descending' : 'ascending';
+  const direction = hasSearch && deferredByScore ? undefined : desc ? 'descending' : 'ascending';
   // Relevance decides the order of a search, so pinned rows lead only otherwise.
-  const pinsLead = !!pinned && !(term && byScore);
+  const pinsLead = !!pinned && !(hasSearch && deferredByScore);
   const columnWidth = (c: FileColumn<T>, index: number) =>
     canResize(c, index) && widths[c.id] !== undefined ? `${widths[c.id]}px` : c.width;
   const table = (rows: T[], label: string) => {
@@ -496,16 +522,19 @@ function FileListContent<T>(p: FileListProps<T>) {
                     className={className}
                     tabIndex={0}
                     aria-label={p.rowLabel(row)}
-                    onClick={(e) =>
-                      p.open(row, rows, e.metaKey || e.ctrlKey ? { newTab: true } : undefined)
-                    }
+                    onClick={(e) => {
+                      if (searching) return;
+                      p.open(row, rows, e.metaKey || e.ctrlKey ? { newTab: true } : undefined);
+                    }}
                     onAuxClick={(e) => {
                       if (e.button === 1) {
                         e.preventDefault();
+                        if (searching) return;
                         p.open(row, rows, { newTab: true });
                       }
                     }}
                     onKeyDown={(e) => {
+                      if (searching) return;
                       if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
                         e.preventDefault();
                         p.open(row, rows, e.metaKey || e.ctrlKey ? { newTab: true } : undefined);
@@ -528,7 +557,7 @@ function FileListContent<T>(p: FileListProps<T>) {
                     )}
                     {visible.map((c) => (
                       <td key={c.id} data-column={c.id}>
-                        {c.cell(row)}
+                        <FileCell column={c} row={row} />
                       </td>
                     ))}
                     {p.actions && (
@@ -558,7 +587,7 @@ function FileListContent<T>(p: FileListProps<T>) {
   };
   return (
     <>
-      <div className="index-filters">
+      <div className="index-filters" aria-busy={searching || undefined}>
         <div className="file-list-search">
           <input
             aria-label={`Search ${p.label.toLowerCase()}`}
@@ -642,9 +671,14 @@ function FileListContent<T>(p: FileListProps<T>) {
           <Fragment key="">{p.grid && rows.length ? p.grid(rows) : table(rows, p.label)}</Fragment>
         ),
       )}
-      {!ranked.length && (
+      {searching && (
         <p className="muted" role="status">
-          {term ? `No ${p.label.toLowerCase()} match.` : p.empty}
+          Searching {p.label.toLowerCase()}…
+        </p>
+      )}
+      {!searching && !displayedRows.length && (
+        <p className="muted" role="status">
+          {hasSearch ? `No ${p.label.toLowerCase()} match.` : p.empty}
         </p>
       )}
     </>

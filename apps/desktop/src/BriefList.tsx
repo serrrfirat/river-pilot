@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useId,
@@ -60,6 +61,19 @@ const EMPTY_SELECTED_KEYS: ReadonlySet<string> = new Set();
  * Move to folder, Archive, Download, Link to chat, and Open in new tab. Pinned
  * artifacts lead the list; a folder filter shows one folder at a time.
  */
+type BriefRow = {
+  brief: PlanSummary;
+  unread: boolean;
+  archived: boolean;
+  pinned: boolean;
+  folder: string | undefined;
+};
+
+// Reuse a row only while its summary identity and action flags both stay unchanged.
+// A replacement summary can carry new title, ownership or revision, which must update every cell.
+// Weak keys do not retain discarded summaries and their former read/place flags.
+const scopedBriefRows = new WeakMap<PlanSummary, BriefRow>();
+
 export function BriefList({
   index,
   error,
@@ -114,10 +128,19 @@ export function BriefList({
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(focusTarget);
     else focusTarget();
   };
-  const threads = new Map(index?.threads.map((thread) => [thread.id, thread]));
-  const warps = new Map(index?.warps.map((warp) => [warp.id, warp]));
-  const warpOf = (brief: PlanSummary) => warps.get(threads.get(brief.threadId)?.warp ?? '');
-  const owner = (brief: PlanSummary) => threads.get(brief.threadId)?.title ?? '';
+  const threads = useMemo(
+    () => new Map(index?.threads.map((thread) => [thread.id, thread])),
+    [index?.threads],
+  );
+  const warps = useMemo(() => new Map(index?.warps.map((warp) => [warp.id, warp])), [index?.warps]);
+  const warpOf = useCallback(
+    (brief: PlanSummary) => warps.get(threads.get(brief.threadId)?.warp ?? ''),
+    [threads, warps],
+  );
+  const owner = useCallback(
+    (brief: PlanSummary) => threads.get(brief.threadId)?.title ?? '',
+    [threads],
+  );
   const targetOf = (brief: PlanSummary): PlanSummary & BriefTarget => {
     const host = brief.host ?? threads.get(brief.threadId)?.host;
     return host ? { ...brief, host } : brief;
@@ -131,16 +154,29 @@ export function BriefList({
       [],
     [index?.plans, all, threadId],
   );
-  const scoped = useMemo(() => {
+  const scoped = useMemo<BriefRow[]>(() => {
     void briefStateVersion;
     void placesVersion;
-    return scopedBriefs.map((brief) => ({
-      brief,
-      unread: briefUnread(brief),
-      archived: briefArchived(brief),
-      pinned: artifactPinned(brief),
-      folder: artifactFolder(brief),
-    }));
+    return scopedBriefs.map((brief) => {
+      const values = {
+        brief,
+        unread: briefUnread(brief),
+        archived: briefArchived(brief),
+        pinned: artifactPinned(brief),
+        folder: artifactFolder(brief),
+      };
+      const before = scopedBriefRows.get(brief);
+      const row =
+        before?.brief === brief &&
+        before.unread === values.unread &&
+        before.archived === values.archived &&
+        before.pinned === values.pinned &&
+        before.folder === values.folder
+          ? before
+          : values;
+      if (row !== before) scopedBriefRows.set(brief, row);
+      return row;
+    });
   }, [scopedBriefs, briefStateVersion, placesVersion]);
   const folders = useMemo(() => artifactFolders(scoped.map((item) => item.brief)), [scoped]);
   // A folder that emptied out, or that only other threads use, shows every folder again.
@@ -172,6 +208,19 @@ export function BriefList({
     scopedBriefs,
     searchActive,
   );
+  const searchText = useCallback(
+    ({ brief, folder }: BriefRow) =>
+      [brief.title, brief.summary, owner(brief), warpOf(brief)?.name, folder].join(' '),
+    [owner, warpOf],
+  );
+  const bodySearchLower = useCallback(
+    ({ brief }: BriefRow) => {
+      const indexed = bodyTextById.get(brief.id);
+      return indexed && indexed.revision >= brief.revision ? indexed.lower : undefined;
+    },
+    [bodyTextById],
+  );
+  const pinned = useCallback((row: BriefRow) => row.pinned, []);
   const enqueuedRevisionsRef = useRef<Map<string, string>>(new Map());
   const searchPrefetchActiveRef = useRef(false);
   const lastRecoveryRef = useRef(bodyRecovery);
@@ -230,7 +279,6 @@ export function BriefList({
     },
     [searchSource],
   );
-  type BriefRow = (typeof scoped)[number];
   // The folder menu, the new-folder prompt and the tile menu, with the rows they act on.
   const [folderMenu, setFolderMenu] = useState<{ at: MenuPlace; rows: readonly BriefRow[] }>();
   const [folderPrompt, setFolderPrompt] = useState<{ at: MenuPlace; rows: readonly BriefRow[] }>();
@@ -297,93 +345,96 @@ export function BriefList({
     setSelectedIds(new Set());
     restoreFocus();
   };
-  const columns: FileColumn<BriefRow>[] = [
-    {
-      id: 'warp',
-      label: 'Warp',
-      width: '104px',
-      value: ({ brief }) => warpOf(brief)?.name,
-      cell: ({ brief }) => {
-        const warp = warpOf(brief);
-        return warp ? (
-          <span
-            className="warp-tag"
-            title={warp.name}
-            style={{ '--warp': warpAccent(warp) } as CSSProperties}
-          >
-            {warp.name}
-          </span>
-        ) : (
-          <span className="muted" title="No warp">
-            —
-          </span>
-        );
+  const columns = useMemo<FileColumn<BriefRow>[]>(
+    () => [
+      {
+        id: 'warp',
+        label: 'Warp',
+        width: '104px',
+        value: ({ brief }) => warpOf(brief)?.name,
+        cell: ({ brief }) => {
+          const warp = warpOf(brief);
+          return warp ? (
+            <span
+              className="warp-tag"
+              title={warp.name}
+              style={{ '--warp': warpAccent(warp) } as CSSProperties}
+            >
+              {warp.name}
+            </span>
+          ) : (
+            <span className="muted" title="No warp">
+              —
+            </span>
+          );
+        },
       },
-    },
-    {
-      id: 'thread',
-      label: 'Thread',
-      width: '116px',
-      value: ({ brief }) => owner(brief) || undefined,
-      cell: ({ brief, unread }) => {
-        const name = owner(brief);
-        return name ? (
-          <span className={`brief-thread${unread ? ' is-unread' : ''}`} title={name}>
-            {name}
-          </span>
-        ) : (
-          <span className="muted" title="Unknown thread">
-            —
-          </span>
-        );
+      {
+        id: 'thread',
+        label: 'Thread',
+        width: '116px',
+        value: ({ brief }) => owner(brief) || undefined,
+        cell: ({ brief, unread }) => {
+          const name = owner(brief);
+          return name ? (
+            <span className={`brief-thread${unread ? ' is-unread' : ''}`} title={name}>
+              {name}
+            </span>
+          ) : (
+            <span className="muted" title="Unknown thread">
+              —
+            </span>
+          );
+        },
       },
-    },
-    {
-      id: 'title',
-      label: 'Title',
-      value: ({ brief }) => brief.title,
-      cell: ({ brief, unread }) => {
-        const subtitle = [brief.summary, owner(brief)].filter(Boolean).join('\n');
-        return (
-          <span className="brief-title-cell" title={subtitle || brief.title}>
-            {unread && <span className="brief-unread-dot" aria-hidden="true" />}
-            <span className={`brief-title${unread ? ' is-unread' : ''}`}>{brief.title}</span>
-          </span>
-        );
+      {
+        id: 'title',
+        label: 'Title',
+        value: ({ brief }) => brief.title,
+        cell: ({ brief, unread }) => {
+          const subtitle = [brief.summary, owner(brief)].filter(Boolean).join('\n');
+          return (
+            <span className="brief-title-cell" title={subtitle || brief.title}>
+              {unread && <span className="brief-unread-dot" aria-hidden="true" />}
+              <span className={`brief-title${unread ? ' is-unread' : ''}`}>{brief.title}</span>
+            </span>
+          );
+        },
       },
-    },
-    ...(folders.length > 0
-      ? [
-          {
-            id: 'folder',
-            label: 'Folder',
-            width: '116px',
-            value: ({ folder }: BriefRow) => folder || undefined,
-            cell: ({ folder }: BriefRow) =>
-              folder ? (
-                <span className="brief-folder" title={folder}>
-                  {folder}
-                </span>
-              ) : (
-                <span className="muted" title="Not in a folder">
-                  —
-                </span>
-              ),
-          },
-        ]
-      : []),
-    {
-      id: 'at',
-      label: 'Time',
-      width: '124px',
-      descending: true,
-      value: ({ brief }) => {
-        const parsed = Date.parse(brief.at);
-        return Number.isFinite(parsed) ? parsed : brief.at;
+      ...(folders.length > 0
+        ? [
+            {
+              id: 'folder',
+              label: 'Folder',
+              width: '116px',
+              value: ({ folder }: BriefRow) => folder || undefined,
+              cell: ({ folder }: BriefRow) =>
+                folder ? (
+                  <span className="brief-folder" title={folder}>
+                    {folder}
+                  </span>
+                ) : (
+                  <span className="muted" title="Not in a folder">
+                    —
+                  </span>
+                ),
+            },
+          ]
+        : []),
+      {
+        id: 'at',
+        label: 'Time',
+        width: '124px',
+        descending: true,
+        value: ({ brief }) => {
+          const parsed = Date.parse(brief.at);
+          return Number.isFinite(parsed) ? parsed : brief.at;
+        },
+        cell: ({ brief }) => <Timestamp at={brief.at} format="datetime" />,
       },
-      cell: ({ brief }) => <Timestamp at={brief.at} format="datetime" />,
-    },
-  ];
+    ],
+    [warpOf, owner, folders.length],
+  );
   const activeFilters: Array<{ id: 'all' | 'unread'; label: string; count: number }> = [
     { id: 'all', label: 'All', count: activeCount },
     { id: 'unread', label: 'Unread', count: unreadCount },
@@ -457,14 +508,9 @@ export function BriefList({
             if (selectedVisibleKeys.has(brief.id)) classes.push('brief-selected');
             return classes.length ? classes.join(' ') : undefined;
           }}
-          searchText={({ brief, folder }) =>
-            [brief.title, brief.summary, owner(brief), warpOf(brief)?.name, folder].join(' ')
-          }
-          pinned={(row) => row.pinned}
-          bodySearchLower={({ brief }) => {
-            const indexed = bodyTextById.get(brief.id);
-            return indexed && indexed.revision >= brief.revision ? indexed.lower : undefined;
-          }}
+          searchText={searchText}
+          pinned={pinned}
+          bodySearchLower={bodySearchLower}
           onQueryChange={setSearchQuery}
           grid={
             view === 'gallery'
@@ -600,7 +646,11 @@ export function BriefList({
                   aria-label={`Move ${brief.title} to a folder`}
                   title={folder ? `In ${folder}: move to another folder` : 'Move to folder'}
                   aria-haspopup="menu"
-                  aria-expanded={folderMenu?.rows[0] === row && folderMenu.rows.length === 1}
+                  aria-expanded={
+                    folderMenu !== undefined &&
+                    folderMenu.rows[0] === row &&
+                    folderMenu.rows.length === 1
+                  }
                   onClick={(event) =>
                     setFolderMenu({ at: belowEnd(event.currentTarget), rows: [row] })
                   }
