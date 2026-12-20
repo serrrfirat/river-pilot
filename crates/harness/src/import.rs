@@ -98,6 +98,27 @@ pub struct Imported {
     pub subagent: bool,
     pub model: Option<String>,
     pub items: Vec<Item>,
+    /// When each of `items` was written, as its line in the session file says (RFC 3339), one
+    /// a line, so the history keeps its own times; `None` where the file says none.
+    pub times: Vec<Option<String>>,
+}
+
+impl Imported {
+    /// The items pushed since the last call were written at `at`.
+    fn stamp(&mut self, at: &Option<String>) {
+        let written = self.items.len();
+        if self.times.len() < written {
+            self.times.resize(written, at.clone());
+        }
+    }
+}
+
+/// When a session file's line was written: Codex and Claude Code both say, in `timestamp`.
+fn written_at(record: &Value) -> Option<String> {
+    record["timestamp"]
+        .as_str()
+        .filter(|at| at.len() >= 20 && at.as_bytes()[4] == b'-' && at.as_bytes()[10] == b'T')
+        .map(str::to_owned)
 }
 
 #[derive(Clone, Debug)]
@@ -926,10 +947,13 @@ pub fn parse_codex(text: &str) -> Result<Imported> {
         .or(meta["payload"]["session_id"].as_str())
         .map(str::to_owned);
     imported.subagent = meta["payload"]["source"].get("subagent").is_some();
+    let mut at = None;
     for line in lines {
+        imported.stamp(&at);
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        at = written_at(&record);
         match record["type"].as_str() {
             Some("turn_context") => {
                 if let Some(model) = record["payload"]["model"].as_str() {
@@ -992,6 +1016,7 @@ pub fn parse_codex(text: &str) -> Result<Imported> {
             _ => {}
         }
     }
+    imported.stamp(&at);
     finish(&mut imported);
     Ok(imported)
 }
@@ -1050,10 +1075,13 @@ pub fn parse_cursor(text: &str) -> Result<Imported> {
 pub fn parse_claude(text: &str) -> Result<Imported> {
     let mut imported = Imported::default();
     let (mut custom, mut generated) = (None, None);
+    let mut at = None;
     for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        imported.stamp(&at);
         let Ok(record) = serde_json::from_str::<Value>(line) else {
             continue;
         };
+        at = written_at(&record);
         if record["isSidechain"] == true || record["isMeta"] == true {
             continue;
         }
@@ -1144,6 +1172,7 @@ pub fn parse_claude(text: &str) -> Result<Imported> {
             _ => {}
         }
     }
+    imported.stamp(&at);
     if imported.items.is_empty() {
         bail!("no user or assistant messages in the Claude session");
     }
@@ -1163,7 +1192,12 @@ fn skip_claude_text(text: &str) -> bool {
 }
 
 fn finish(imported: &mut Imported) {
-    imported.items = complete_tool_calls(std::mem::take(&mut imported.items));
+    let items = std::mem::take(&mut imported.items);
+    let mut times = std::mem::take(&mut imported.times);
+    times.resize(items.len(), None);
+    (imported.items, imported.times) = complete_timed(items.into_iter().zip(times).collect())
+        .into_iter()
+        .unzip();
     if imported.title.is_empty() {
         imported.title =
             first_user_text(&imported.items).unwrap_or_else(|| "Imported session".to_owned());
@@ -1191,30 +1225,39 @@ fn typed_by_user(payload: &Value) -> String {
 }
 
 pub fn complete_tool_calls(items: Vec<Item>) -> Vec<Item> {
+    complete_timed(items.into_iter().map(|item| (item, ())).collect())
+        .into_iter()
+        .map(|(item, ())| item)
+        .collect()
+}
+
+/// `complete_tool_calls` for items with what goes with each, such as when it was written; an
+/// output it adds for a call that has none takes the call's.
+fn complete_timed<T: Clone>(items: Vec<(Item, T)>) -> Vec<(Item, T)> {
     let answered: HashSet<String> = items
         .iter()
-        .filter_map(|item| match item {
+        .filter_map(|(item, _)| match item {
             Item::FunctionCallOutput(output) => Some(output.call_id.clone()),
             _ => None,
         })
         .collect();
     let mut out = Vec::with_capacity(items.len());
-    let mut pending: Vec<String> = Vec::new();
-    for item in items {
+    let mut pending: Vec<(String, T)> = Vec::new();
+    for (item, with) in items {
         if !matches!(item, Item::FunctionCall(_) | Item::FunctionCallOutput(_)) {
-            for call_id in pending.drain(..) {
-                out.push(Item::function_call_output(call_id, MISSING_RESULT));
+            for (call_id, at) in pending.drain(..) {
+                out.push((Item::function_call_output(call_id, MISSING_RESULT), at));
             }
         }
         if let Item::FunctionCall(call) = &item
             && !answered.contains(&call.call_id)
         {
-            pending.push(call.call_id.clone());
+            pending.push((call.call_id.clone(), with.clone()));
         }
-        out.push(item);
+        out.push((item, with));
     }
-    for call_id in pending {
-        out.push(Item::function_call_output(call_id, MISSING_RESULT));
+    for (call_id, at) in pending {
+        out.push((Item::function_call_output(call_id, MISSING_RESULT), at));
     }
     out
 }
@@ -1979,5 +2022,50 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn brought_over_items_keep_the_times_their_lines_were_written() {
+        let codex = r#"{"timestamp":"2026-09-04T14:57:11.361Z","type":"session_meta","payload":{"session_id":"s1","cwd":"/work/repo"}}
+{"timestamp":"2026-09-04T14:57:12.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Find the retry bug"}]}}
+{"timestamp":"2026-09-04T14:58:00.500Z","type":"response_item","payload":{"type":"function_call","call_id":"call_1","name":"shell","arguments":"{}"}}
+{"timestamp":"2026-09-04T15:01:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Found it."}]}}
+"#;
+        let imported = parse_codex(codex).unwrap();
+        let kinds: Vec<&str> = imported.items.iter().map(Item::kind_name).collect();
+        assert_eq!(
+            kinds,
+            vec!["user", "function_call", "function_call_output", "assistant"]
+        );
+        // The output added for the call that had none takes the call's time.
+        let at = |time: &str| Some(format!("2026-09-04T{time}Z"));
+        assert_eq!(
+            imported.times,
+            vec![
+                at("14:57:12.000"),
+                at("14:58:00.500"),
+                at("14:58:00.500"),
+                at("15:01:30.000")
+            ]
+        );
+
+        let claude = r#"{"type":"user","timestamp":"2026-09-05T09:00:00.000Z","cwd":"/r","message":{"role":"user","content":"Fix it"}}
+{"type":"assistant","timestamp":"2026-09-05T09:03:00.000Z","cwd":"/r","message":{"model":"claude-x","role":"assistant","content":[{"type":"text","text":"Fixed."}]}}
+"#;
+        let imported = parse_claude(claude).unwrap();
+        assert_eq!(
+            imported.times,
+            vec![
+                Some("2026-09-05T09:00:00.000Z".to_owned()),
+                Some("2026-09-05T09:03:00.000Z".to_owned())
+            ]
+        );
+
+        // A file that says no time, or none that reads as one, keeps an entry for each item.
+        let untimed = parse_codex(CODEX).unwrap();
+        assert_eq!(untimed.times.len(), untimed.items.len());
+        assert!(untimed.times.iter().all(Option::is_none));
+        let cursor = parse_cursor(CURSOR).unwrap();
+        assert_eq!(cursor.times, vec![None; cursor.items.len()]);
     }
 }

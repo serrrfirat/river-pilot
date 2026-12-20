@@ -1786,6 +1786,60 @@ async fn only_the_users_own_choices_make_a_threads_model_theirs() -> anyhow::Res
     Ok(())
 }
 
+/// A brought-over session reads in its own time: each item keeps when the tool wrote it, in
+/// the store's form, and one whose time can't be read or is still to come is stamped now.
+#[tokio::test]
+async fn imported_items_keep_the_times_the_session_wrote_them() -> anyhow::Result<()> {
+    let (root, core) = crate::session_tests::core()?;
+    let rollout = root.path().join("rollout.jsonl");
+    let line = |at: &str, payload: serde_json::Value| {
+        json!({"timestamp": at, "type": "response_item", "payload": payload}).to_string()
+    };
+    fs_err::write(
+        &rollout,
+        [
+            json!({"type": "session_meta", "payload": {"cwd": root.path()}}).to_string(),
+            line(
+                "2026-09-04T14:57:12+02:00",
+                json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "Find the retry bug"}]}),
+            ),
+            line(
+                "2026-09-04T15:01:30.250Z",
+                json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Found it."}]}),
+            ),
+            line(
+                "2999-01-01T00:00:00Z",
+                json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "From the future."}]}),
+            ),
+        ]
+        .join("\n"),
+    )?;
+    let id = uuid::Uuid::new_v4().to_string();
+    let before = crate::store::utc_now();
+    crate::session::handle(
+        &core,
+        Actor::User,
+        crate::session::Request::Workflow {
+            thread_id: id.clone(),
+            operation: "import".into(),
+            input: Some(json!({"source": "codex", "path": rollout, "cwd": root.path()})),
+        },
+    )
+    .await?;
+    let page = core.state.store.lock().transcript_page(&id, None)?;
+    let times: Vec<(&str, &str)> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| (item["text"].as_str().unwrap(), item["at"].as_str().unwrap()))
+        .collect();
+    assert_eq!(times[0], ("Find the retry bug", "2026-09-04T12:57:12.000Z"));
+    assert_eq!(times[1], ("Found it.", "2026-09-04T15:01:30.250Z"));
+    assert_eq!(times[2].0, "From the future.");
+    assert!(times[2].1 >= before.as_str(), "{times:?}");
+    Ok(())
+}
+
 /// Sessions imported with their Claude Code or Codex project land in a warp of that name: the
 /// first makes it, the next joins it, and a warp already named so (in any case) is reused.
 #[tokio::test]

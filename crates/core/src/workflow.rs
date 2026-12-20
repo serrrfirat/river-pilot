@@ -2240,10 +2240,14 @@ async fn execute_inner(
                 // Share writes before the store, as every warp move takes them.
                 let share_guard = crate::team_sharing::rpcs::lock_share_mutations();
                 let mut store = state.store.lock();
-                for item in &mut imported.items {
+                let now = chrono::Utc::now();
+                for (index, item) in imported.items.iter_mut().enumerate() {
                     if let river_pilot_harness::Item::Message(message) = item {
                         message.id.get_or_insert_with(|| Uuid::new_v4().to_string());
                     }
+                    // When the tool wrote it, so the history reads in its own time.
+                    let at = imported.times.get(index).cloned().flatten();
+                    let at = at.and_then(|at| imported_at(&at, now));
                     store.event(&json!({
                         "threadId": id,
                         "kind": "modelItem",
@@ -2253,6 +2257,9 @@ async fn execute_inner(
                     let viewed = ui.viewed.clone();
                     for ui in ui {
                         let mut event = json!({"threadId": id, "kind": "item", "item": ui});
+                        if let Some(at) = &at {
+                            event["item"]["at"] = json!(at);
+                        }
                         store.event(&event)?;
                         store.set_item_seq(&mut event["item"])?;
                         core.emit("river-pilot-event", &event)?;
@@ -6931,4 +6938,13 @@ fn mark_imported(
         candidate.imported = imported.contains(&candidate.path);
     }
     Ok(())
+}
+
+/// A brought-over session line's time in the store's own form (`store::utc_now`), unless it
+/// can't be read or is still to come.
+fn imported_at(at: &str, now: chrono::DateTime<chrono::Utc>) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(at)
+        .ok()?
+        .with_timezone(&chrono::Utc);
+    (at <= now).then(|| at.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())
 }
