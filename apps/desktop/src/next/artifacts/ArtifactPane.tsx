@@ -51,6 +51,8 @@ import { go } from '../data/route';
 import { useApp } from '../data/store';
 import { Icon } from '../ui/icons';
 import { whenOf } from '../ui/time';
+import { elementTarget } from '../../elementAnchor';
+import { ElementPicker, type ElementLocation } from './ElementPicker';
 import { ArtifactMenu } from './ArtifactMenu';
 import { openOwnWindow } from './ownWindow';
 import { MIN_WIDTH, setBesideWidth, useBesideWidth } from './beside';
@@ -424,6 +426,7 @@ function Reader({
         ? "This thread's computer can't save pages yet"
         : undefined;
   const viewVersion = (revision: number | undefined) => {
+    setPickRevision(undefined);
     setViewed(revision);
     if (revision === undefined) versionsButton.current?.focus({ preventScroll: true });
   };
@@ -479,9 +482,25 @@ function Reader({
   // Comments: the drawer over the page, a comment being written, and the one shown.
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [commentDraft, setCommentDraft] = useState<CommentDraft>();
+  // Keep typing local to the composer. Snapshot it only when the drawer closes.
+  const draftText = useRef<string | undefined>(undefined);
   const [pageSelection, setPageSelection] = useState('');
   const [activeComment, setActiveComment] = useState<string>();
   const commentsButton = useRef<HTMLButtonElement>(null);
+  const pickButton = useRef<HTMLButtonElement>(null);
+  const [pickRevision, setPickRevision] = useState<number>();
+  const picking =
+    page &&
+    view === 'preview' &&
+    viewing === undefined &&
+    pickRevision === artifact.revision &&
+    !commentDraft;
+  const [location, setLocation] = useState<ElementLocation>();
+  const [missingElement, setMissingElement] = useState<string>();
+  const cancelPick = () => {
+    setPickRevision(undefined);
+    pickButton.current?.focus({ preventScroll: true });
+  };
   const stopPageFind = useRef<(() => void) | undefined>(undefined);
   const clearPageFind = () => {
     stopPageFind.current?.();
@@ -493,19 +512,36 @@ function Reader({
     // Text selected in a Markdown artifact is what a new comment is on.
     const root = doc.current;
     const anchor = root && !page ? selectionAnchor(root) : undefined;
-    if (anchor) setCommentDraft({ anchor });
+    if (anchor && !commentDraft) setCommentDraft({ anchor });
+    setPickRevision(undefined);
     setCommentsOpen(true);
   };
   const closeComments = () => {
+    if (commentDraft && draftText.current !== undefined) {
+      setCommentDraft({ ...commentDraft, text: draftText.current });
+    }
+    setPickRevision(undefined);
     setCommentsOpen(false);
+    if (location?.id !== 'draft') setLocation(undefined);
     setActiveComment(undefined);
     clearPageFind();
     commentsButton.current?.focus({ preventScroll: true });
   };
   /** Shows the passage `comment` is on; false when it is gone, undefined when unknown. */
   const locate = (comment: ArtifactComment): boolean | undefined => {
+    setPickRevision(undefined);
     setActiveComment(comment.id);
+    setLocation(undefined);
+    setMissingElement(undefined);
     if (!comment.anchor) return true;
+    const target = elementTarget(comment.anchor);
+    if (target) {
+      clearPageFind();
+      if (!page || target.revision !== artifact.revision) return false;
+      setView('preview');
+      setLocation({ id: comment.id, anchor: comment.anchor });
+      return undefined;
+    }
     const root = doc.current;
     if (root && !page) {
       const range = findAnchor(root, comment.anchor);
@@ -537,12 +573,18 @@ function Reader({
   };
 
   const source = html ?? artifact.text;
-  const markdown = html ? briefMarkdownFallback(artifact) : artifact.text;
+  const markdown = useMemo(
+    () => (html ? briefMarkdownFallback(artifact) : artifact.text),
+    [html, artifact],
+  );
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Escape from inside the pane, not from a menu opened out of it (a portal, whose keys still
     // reach here), leaves an earlier version, then closes the side pane.
     if (!event.currentTarget.contains(event.target as Node)) return;
-    if (viewing !== undefined && claimEscape(event.nativeEvent)) {
+    if (picking && claimEscape(event.nativeEvent)) {
+      event.stopPropagation();
+      cancelPick();
+    } else if (viewing !== undefined && claimEscape(event.nativeEvent)) {
       event.stopPropagation();
       viewVersion(undefined);
     } else if (layout === 'side' && !commentsOpen && claimEscape(event.nativeEvent)) {
@@ -581,8 +623,23 @@ function Reader({
     content = <Source text={source} />;
   } else if (page) {
     content = (
-      <div className="art-frame">
+      <ElementPicker
+        key={artifact.revision}
+        html={html!}
+        revision={artifact.revision}
+        picking={picking}
+        location={commentsOpen ? location : undefined}
+        onLocated={(found) => setMissingElement(found ? undefined : location?.id)}
+        onPick={(anchor) => {
+          setPickRevision(undefined);
+          setCommentDraft({ anchor });
+          setLocation({ id: 'draft', anchor });
+          setActiveComment(undefined);
+          setCommentsOpen(true);
+        }}
+      >
         <RichHtmlBrief
+          elementComments
           briefId={artifact.kind === 'brief' ? artifact.id : undefined}
           html={html!}
           title={artifact.title}
@@ -593,7 +650,7 @@ function Reader({
           toolbar={perms}
           onSelection={setPageSelection}
         />
-      </div>
+      </ElementPicker>
     );
   } else {
     content = (
@@ -626,7 +683,10 @@ function Reader({
             type="button"
             role="tab"
             aria-selected={view === 'code'}
-            onClick={() => setView('code')}
+            onClick={() => {
+              setPickRevision(undefined);
+              setView('code');
+            }}
           >
             {html ? 'HTML' : 'Markdown'}
           </button>
@@ -650,6 +710,36 @@ function Reader({
               id={artifact.id}
               open={commentsOpen}
               onToggle={() => (commentsOpen ? closeComments() : openComments())}
+              tool={
+                page &&
+                view === 'preview' && (
+                  <button
+                    type="button"
+                    className="sq-btn sm art-pick"
+                    ref={pickButton}
+                    aria-label="Comment on element"
+                    aria-pressed={picking}
+                    disabled={!!commentDraft && commentsOpen}
+                    title={
+                      commentDraft
+                        ? commentsOpen
+                          ? 'Finish or cancel the current comment first'
+                          : 'Resume comment'
+                        : picking
+                          ? 'Cancel picking (Esc)'
+                          : 'Comment on element'
+                    }
+                    onClick={() => {
+                      if (commentDraft) return openComments();
+                      if (picking) return cancelPick();
+                      clearPageFind();
+                      setPickRevision(artifact.revision);
+                    }}
+                  >
+                    <Icon name="scan" size={16} />
+                  </button>
+                )
+              }
             />
           )}
           {/* The page's permissions (replies, the model, connectors) show here once asked. */}
@@ -780,7 +870,16 @@ function Reader({
             threadId={ownerId}
             document={{ id: artifact.id, title: artifact.title, revision: artifact.revision }}
             draft={commentDraft}
-            onDraft={setCommentDraft}
+            onDraftText={(text) => {
+              draftText.current = text;
+            }}
+            onDraft={(draft) => {
+              draftText.current = undefined;
+              setPickRevision(undefined);
+              if (!draft && location?.id === 'draft') setLocation(undefined);
+              setCommentDraft(draft);
+            }}
+            missingElement={missingElement}
             pageSelection={page && view === 'preview' ? pageSelection : undefined}
             active={activeComment}
             sendBlocked={owner?.deleted ? 'This thread was deleted' : undefined}

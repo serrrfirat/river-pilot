@@ -143,6 +143,7 @@ export const config = {
         './tests/legacy-move.e2e.mjs',
         './tests/notification-click.e2e.mjs',
         './tests/artifact-share.e2e.mjs',
+        './tests/artifact-elements.e2e.mjs',
       ],
   maxInstances: 1,
   services: [

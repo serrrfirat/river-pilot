@@ -11,6 +11,7 @@ import {
   TEMPLATE_STYLES,
   usesTemplates,
 } from './briefTemplates';
+import { ELEMENT_RUNTIME } from './elementAnchor';
 import type { Artifact } from './types';
 
 export type BriefTheme = 'light' | 'dark';
@@ -3419,7 +3420,7 @@ function isRemoteUrl(value: string): boolean {
 export function prepareBriefHtml(
   rawHtml: string,
   theme: BriefTheme,
-  options: { replies?: boolean; storage?: boolean } = {},
+  options: { replies?: boolean; storage?: boolean; elementComments?: boolean } = {},
 ): string {
   const doc = new DOMParser().parseFromString(rawHtml, 'text/html');
 
@@ -3534,6 +3535,11 @@ export function prepareBriefHtml(
     }
   }
 
+  if (options.elementComments) {
+    const picker = doc.createElement('script');
+    picker.textContent = ELEMENT_RUNTIME;
+    baseStyle.after(picker);
+  }
   return `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { workflow } from './api';
+import { elementTarget } from './elementAnchor';
 
 /**
  * The passage a comment is on, as a W3C Web Annotation `TextQuoteSelector`:
@@ -308,7 +309,15 @@ export function commentsMessage(
     if (comment.author === 'agent' && comment.byThread)
       lines.push(`From the agent of thread ${comment.byThread}, reviewing:`);
     if (answered) lines.push(`In reply to “${excerpt(answered.text)}” (comment ${answered.id}):`);
-    else if (comment.anchor)
+    const target = elementTarget((answered ?? comment).anchor);
+    if (target) {
+      lines.push(`HTML element on version ${target.revision} (rendered CSS path): ${target.path}`);
+      if (target.preview) lines.push(`> ${target.preview}`);
+      if (target.revision !== revision)
+        lines.push(
+          'The page has changed. Check the target against the current HTML before editing.',
+        );
+    } else if (!answered && comment.anchor)
       lines.push(
         ...comment.anchor.exact
           .trim()

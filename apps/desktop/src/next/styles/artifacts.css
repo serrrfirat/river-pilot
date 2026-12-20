@@ -306,7 +306,36 @@
   flex-direction: column;
   background: var(--card);
 }
+.rp .art-pick[aria-pressed='true'] {
+  background: var(--btn);
+  color: var(--btnink);
+}
+.rp .art-pick-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: crosshair;
+  touch-action: none;
+}
+.rp .art-pick-shield:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.rp .art-pick-hint {
+  padding: 6px 12px;
+  background: var(--frame);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .rp .art-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;

@@ -14,6 +14,7 @@ import {
   type CommentAnchor,
   type Conversation,
 } from './commentStore';
+import { elementTarget } from './elementAnchor';
 import { claimEscape, ThreadTitles } from './hooks';
 import { submit } from './outbox';
 import { Timestamp } from './Timestamp';
@@ -21,8 +22,18 @@ import './artifactComments.css';
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** A comment being written: on a passage, or on the whole document. */
-export type CommentDraft = { anchor?: CommentAnchor; text?: string; error?: string };
+/** A comment being written on an element, a passage, or the document. */
+export type CommentDraft = {
+  anchor?: CommentAnchor;
+  text?: string;
+  error?: string;
+  saving?: boolean;
+};
+
+function anchorLabel(anchor: CommentAnchor) {
+  const target = elementTarget(anchor);
+  return target ? `${target.label} (v${target.revision})` : excerpt(anchor.exact, 160);
+}
 
 /** Whether `comment` is a review by another thread's agent, which goes to this one's agent as the user's comments do. */
 const reviewed = (comment: ArtifactComment) =>
@@ -80,34 +91,39 @@ export function CommentsTrigger({
   open,
   onToggle,
   buttonRef,
+  tool,
 }: {
   threadId: string;
   id: string;
   open: boolean;
   onToggle(): void;
   buttonRef?: RefObject<HTMLButtonElement | null>;
+  tool?: React.ReactNode;
 }) {
   const entry = useComments(threadId, id);
   if (entry.state === 'unsupported') return null;
   const comments = 'comments' in entry ? (entry.comments ?? []) : [];
   const count = conversations(comments).filter(({ comment }) => !comment.resolved).length;
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      className={`brief-bar-icon comments-trigger${open ? ' active' : ''}`}
-      aria-label={count ? `Comments, ${count} open` : 'Comments'}
-      aria-expanded={open}
-      title="Comments"
-      onClick={onToggle}
-    >
-      <CommentIcon />
-      {count > 0 && (
-        <span className="comments-trigger-count" aria-hidden="true">
-          {count > 99 ? '99+' : count}
-        </span>
-      )}
-    </button>
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`brief-bar-icon comments-trigger${open ? ' active' : ''}`}
+        aria-label={count ? `Comments, ${count} open` : 'Comments'}
+        aria-expanded={open}
+        title="Comments"
+        onClick={onToggle}
+      >
+        <CommentIcon />
+        {count > 0 && (
+          <span className="comments-trigger-count" aria-hidden="true">
+            {count > 99 ? '99+' : count}
+          </span>
+        )}
+      </button>
+      {tool}
+    </>
   );
 }
 
@@ -115,6 +131,7 @@ export function CommentsTrigger({
 function CommentComposer({
   anchor,
   initialText = '',
+  onText,
   error,
   placeholder,
   submitLabel,
@@ -124,6 +141,7 @@ function CommentComposer({
 }: {
   anchor?: CommentAnchor;
   initialText?: string;
+  onText?(value: string): void;
   error?: string;
   placeholder: string;
   submitLabel: string;
@@ -143,8 +161,11 @@ function CommentComposer({
     element.style.height = `${element.scrollHeight}px`;
   }, [text]);
   useEffect(() => {
-    if (autoFocus) box.current?.focus({ preventScroll: true });
-  }, [autoFocus]);
+    if (autoFocus) {
+      box.current?.focus({ preventScroll: true });
+      if (anchor) box.current?.form?.scrollIntoView?.({ block: 'nearest' });
+    }
+  }, [anchor, autoFocus]);
   const save = async () => {
     const sent = text.trim();
     if (!sent) return;
@@ -176,7 +197,9 @@ function CommentComposer({
       }}
     >
       {anchor && (
-        <blockquote className="comment-quote static">{excerpt(anchor.exact, 160)}</blockquote>
+        <blockquote className="comment-quote static" title={anchor.exact}>
+          {anchorLabel(anchor)}
+        </blockquote>
       )}
       <textarea
         ref={box}
@@ -185,7 +208,10 @@ function CommentComposer({
         placeholder={placeholder}
         aria-label={placeholder}
         aria-invalid={failed ? true : undefined}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => {
+          setText(event.target.value);
+          onText?.(event.target.value);
+        }}
         onKeyDown={key}
       />
       {failed && (
@@ -232,12 +258,14 @@ function ConversationCard({
   threadId,
   id,
   conversation,
+  stale,
   active,
   onLocate,
 }: {
   threadId: string;
   id: string;
   conversation: Conversation;
+  stale: boolean;
   active: boolean;
   /** Shows the passage the comment is on; false when it is no longer in the document. */
   onLocate(comment: ArtifactComment): boolean | undefined;
@@ -261,14 +289,26 @@ function ConversationCard({
       {comment.anchor && (
         <button
           type="button"
-          className={`comment-quote${gone ? ' gone' : ''}`}
-          title={gone ? 'This passage is no longer in the document' : 'Show in the document'}
+          className={`comment-quote${gone || stale ? ' gone' : ''}`}
+          title={
+            elementTarget(comment.anchor)
+              ? `Show element: ${comment.anchor.exact}`
+              : gone
+                ? 'This passage is no longer in the document'
+                : 'Show in the document'
+          }
           onClick={() => setGone(onLocate(comment) === false)}
         >
-          {excerpt(comment.anchor.exact, 160)}
+          {anchorLabel(comment.anchor)}
         </button>
       )}
-      {gone && <p className="comment-gone">This passage changed since the comment.</p>}
+      {(gone || stale) && (
+        <p className="comment-gone" role="status">
+          {elementTarget(comment.anchor)
+            ? 'This element could not be found on the current page.'
+            : 'This passage changed since the comment.'}
+        </p>
+      )}
       <CommentBody comment={comment} />
       {replies.length > 0 && (
         <ol className="comment-replies">
@@ -365,6 +405,8 @@ export function CommentsPanel({
   draft,
   onDraft,
   pageSelection,
+  onDraftText,
+  missingElement,
   active,
   sendBlocked,
   onLocate,
@@ -376,6 +418,8 @@ export function CommentsPanel({
   onDraft(draft: CommentDraft | undefined): void;
   /** Text selected in a page, which a new comment can be on. */
   pageSelection?: string;
+  onDraftText?(text: string): void;
+  missingElement?: string;
   /** The conversation whose passage the document shows. */
   active?: string;
   /** Why the comments cannot go to the agent now, if they cannot. */
@@ -481,22 +525,30 @@ export function CommentsPanel({
             This thread’s host keeps no comments yet. Update River Pilot there to comment on its
             documents.
           </p>
-        ) : draft ? (
+        ) : draft?.saving ? null : draft ? (
           <CommentComposer
             key={draft.anchor?.exact ?? 'document'}
             anchor={draft.anchor}
             initialText={draft.text}
+            onText={onDraftText}
             error={draft.error}
-            placeholder={draft.anchor ? 'Comment on this passage…' : 'Comment on the document…'}
+            placeholder={
+              elementTarget(draft.anchor)
+                ? 'Comment on this element…'
+                : draft.anchor
+                  ? 'Comment on this passage…'
+                  : 'Comment on the document…'
+            }
             submitLabel="Comment"
             autoFocus
             onCancel={() => onDraft(undefined)}
             onSubmit={async (text) => {
               const anchor = draft.anchor;
-              onDraft(undefined);
+              onDraft({ anchor, text, saving: true });
               setShowResolved(false);
               try {
                 await addComment(threadId, artifact.id, { text, anchor });
+                onDraft(undefined);
               } catch (problem) {
                 console.debug('saving a comment', problem);
                 onDraft({ anchor, text, error: message(problem) });
@@ -529,6 +581,7 @@ export function CommentsPanel({
                   id={artifact.id}
                   conversation={conversation}
                   active={conversation.comment.id === active}
+                  stale={conversation.comment.id === missingElement}
                   onLocate={onLocate}
                 />
               ))}
