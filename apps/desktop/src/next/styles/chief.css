@@ -49,6 +49,18 @@
   flex: none;
 }
 
+/* a captain's ring wears its project's colour (--lead-hue, as r g b): deeper on light ground */
+.rp .lav {
+  flex: none;
+  display: grid;
+  place-items: center;
+  --lead-ink: color-mix(in srgb, rgb(var(--lead-hue)) 62%, #000);
+}
+:root[data-theme='dark'] .rp .lav,
+.rp .rail .lav {
+  --lead-ink: rgb(var(--lead-hue));
+}
+
 /* the wordmark: the Chief is the o in Pilot */
 .rp .wordmark .wm-o {
   display: inline-block;

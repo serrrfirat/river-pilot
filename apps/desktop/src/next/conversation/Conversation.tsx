@@ -69,10 +69,13 @@ const AT_BOTTOM = 24;
 export const Conversation = memo(function Conversation({
   thread,
   speaker,
+  hue,
   before,
 }: {
   thread: Thread;
   speaker: Speaker;
+  /** A captain's project colour, which its avatar wears. */
+  hue?: number;
   /** What opens the conversation, above its first message. */
   before?: ReactNode;
 }) {
@@ -386,6 +389,7 @@ export const Conversation = memo(function Conversation({
                         item={item}
                         thread={thread}
                         speaker={speaker}
+                        hue={hue}
                         names={names}
                         cwd={thread.cwd}
                         references={references}
@@ -513,6 +517,7 @@ function Entry({
   item,
   thread,
   speaker,
+  hue,
   names,
   cwd,
   references,
@@ -527,6 +532,7 @@ function Entry({
   item: Item;
   thread: Thread;
   speaker: Speaker;
+  hue?: number;
   names: Record<string, string>;
   cwd: string;
   references: ReturnType<typeof useThreadReferences>;
@@ -587,7 +593,7 @@ function Entry({
       if (speaker !== 'worker')
         return (
           <div className="say m-host">
-            {speaker === 'chief' ? <ChiefAvatar size={26} still /> : <CaptainAvatar />}
+            {speaker === 'chief' ? <ChiefAvatar size={26} still /> : <CaptainAvatar hue={hue} />}
             <div>
               <div className="say-n">
                 {speaker === 'chief' ? 'Chief of Staff' : 'Captain'}

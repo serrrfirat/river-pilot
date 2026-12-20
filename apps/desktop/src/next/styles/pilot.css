@@ -4987,17 +4987,6 @@
 :root[data-theme='dark'] .rp .btn.pri.danger {
   color: #1a0a08;
 }
-/* a captain speaks with its own mark: the lead's flag on the ink colour */
-.rp .capav {
-  flex: none;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--ink);
-  color: var(--bg);
-}
 /* ---------------------------------------------------------------- round 6.1: the sidebar's thread tree
    Kept from today's app: a card per project in its own pale hue, threads nested under the thread
    that started them, one shape per state, a count per card, close from the row. */

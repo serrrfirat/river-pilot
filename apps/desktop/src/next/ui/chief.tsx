@@ -2,7 +2,7 @@
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Thread } from '../../types';
 import type { HumanNeed } from '../../NeedsYou';
-import { drawChief, type Drawn } from './particles';
+import { drawChief, type Drawn, type Kind } from './particles';
 // The accent is set on the root before the first mark draws.
 import './accent';
 
@@ -18,8 +18,9 @@ export const MOOD_WORDS: Record<Mood, string> = {
 };
 
 /**
- * The Chief's mood from its thread: waiting on the user when it has asked
- * something, thinking while it writes, working while its crew does.
+ * A lead's mood from its thread (the Chief's, or a captain's): waiting on the
+ * user when it has asked something, thinking while it writes, working while
+ * its crew does.
  */
 export function moodOf(
   chief: Thread | undefined,
@@ -35,9 +36,8 @@ export function moodOf(
 /** How long the Chief shows it has finished before it rests. */
 export const DONE_MS = 4000;
 
-/** The Chief's mood, with a short "done" once its work settles. */
-export function useChiefMood(chief: Thread | undefined, needs: readonly HumanNeed[]): Mood {
-  const mood = moodOf(chief, needs);
+/** A lead's mood, with a short "done" once its work settles. */
+export function useSettledMood(mood: Exclude<Mood, 'done'>): Mood {
   const last = useRef(mood);
   const [finished, setFinished] = useState(false);
   useEffect(() => {
@@ -52,6 +52,11 @@ export function useChiefMood(chief: Thread | undefined, needs: readonly HumanNee
     return () => window.clearTimeout(timer);
   }, [mood]);
   return finished && mood === 'rest' ? 'done' : mood;
+}
+
+/** The Chief's mood, with a short "done" once its work settles. */
+export function useChiefMood(chief: Thread | undefined, needs: readonly HumanNeed[]): Mood {
+  return useSettledMood(moodOf(chief, needs));
 }
 
 /*
@@ -84,31 +89,34 @@ export function useChiefMoodNow(): Mood {
 }
 
 /**
- * The mark itself: a canvas the particle engine draws on (ui/particles.ts).
- * The points fly to a new shape when the mood changes. `still` draws the
- * resting pose without motion, for marks that repeat down a page.
+ * The mark itself: a canvas the particle engine draws on (ui/particles.ts),
+ * the Chief's sphere or a captain's ring. The points fly to a new shape when
+ * the mood changes. `still` draws the resting pose without motion, for marks
+ * that repeat down a page.
  */
 export const ParticleMark = memo(function ParticleMark({
   mood,
   size,
   still,
+  kind = 'chief',
 }: {
   mood: Mood;
   size: number;
   still?: boolean;
+  kind?: Kind;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawn = useRef<Drawn | undefined>(undefined);
   const latest = useRef(mood);
   useEffect(() => {
     if (!canvas.current) return;
-    const mark = drawChief(canvas.current, size, latest.current, still);
+    const mark = drawChief(canvas.current, size, latest.current, still, kind);
     drawn.current = mark;
     return () => {
       mark?.stop();
       drawn.current = undefined;
     };
-  }, [size, still]);
+  }, [size, still, kind]);
   useEffect(() => {
     latest.current = mood;
     drawn.current?.set(mood);
@@ -116,7 +124,7 @@ export const ParticleMark = memo(function ParticleMark({
   return (
     <canvas
       ref={canvas}
-      className={`chief-mark is-${mood}${still ? ' is-still' : ''}`}
+      className={`chief-mark is-${kind} is-${mood}${still ? ' is-still' : ''}`}
       style={{ width: size, height: size }}
       aria-hidden="true"
     />

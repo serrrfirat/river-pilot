@@ -8,6 +8,8 @@ import type { Thread } from '../src/types';
 import { ChiefMark, DONE_MS, moodOf, useChiefMood, type Mood } from '../src/next/ui/chief';
 import { chooseAccent } from '../src/next/ui/accent';
 import { drawChief } from '../src/next/ui/particles';
+import { CaptainAvatar } from '../src/next/ui/brand';
+import { HUES } from '../src/next/rail/hues';
 
 const chief = (status: Thread['status'], sleep?: Thread['sleep']) =>
   ({ id: 'chief', status, sleep }) as Thread;
@@ -80,6 +82,20 @@ it('leaves the canvas empty, without failing, where it cannot be drawn on', () =
   act(() => root.render(<ChiefMark size={22} />));
   expect(box.querySelector('canvas.chief-mark')).not.toBeNull();
   act(() => root.unmount());
+});
+
+it('draws a captain as a ring in its project colour, still unless it has a mood', () => {
+  const box = document.createElement('div');
+  box.innerHTML = renderToStaticMarkup(<CaptainAvatar hue={2} />);
+  const mark = box.querySelector<HTMLElement>('.lav');
+  expect(mark?.style.getPropertyValue('--lead-hue')).toBe(HUES[2]);
+  expect(box.querySelector('canvas')?.className).toBe('chief-mark is-captain is-rest is-still');
+  box.innerHTML = renderToStaticMarkup(<CaptainAvatar hue={16} mood="wait" label />);
+  expect(box.querySelector('.lav')?.getAttribute('aria-label')).toBe('Captain: Needs you');
+  expect(box.querySelector<HTMLElement>('.lav')?.style.getPropertyValue('--lead-hue')).toBe(
+    HUES[2],
+  );
+  expect(box.querySelector('canvas')?.classList.contains('is-still')).toBe(false);
 });
 
 it('keeps the chosen accent on the root, and green as no choice at all', () => {
