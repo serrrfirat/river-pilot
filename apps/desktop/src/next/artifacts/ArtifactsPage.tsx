@@ -1,11 +1,12 @@
-import { memo, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ActionMenu, atPointer, belowEnd, type MenuPlace } from '../../ActionMenu';
 import { FOLDER_ICON } from '../../ArtifactFolders';
+import { useArtifactOpened } from '../../artifactOpened';
 import { artifactFolders, useArtifactPlaces } from '../../artifactPlaces';
 import { artifactView } from '../../artifactView';
 import { useBriefState } from '../../briefState';
 import { useClaudeAccount } from '../../ClaudeAccount';
-import { useClaudeArtifacts } from '../../claudeArtifacts';
+import { listClaudeArtifactsIfStale, useClaudeArtifacts } from '../../claudeArtifacts';
 import { useBriefSummaries } from '../../planStore';
 import type { PlanSummary, Thread } from '../../types';
 import { askChief } from '../data/actions';
@@ -16,13 +17,22 @@ import { Icon, type IconName } from '../ui/icons';
 import { whenOf } from '../ui/time';
 import { ArtifactMenu } from './ArtifactMenu';
 import { ArtifactPane } from './ArtifactPane';
-import { ClaudeCopies, ClaudeShelf, claudeSignedIn, showClaudeArtifacts } from './ClaudeShelf';
+import {
+  ClaudeCopies,
+  ClaudeRow,
+  ClaudeShelf,
+  ClaudeTile,
+  claudeSignedIn,
+  showClaudeArtifacts,
+} from './ClaudeShelf';
 import { openOwnWindow } from './ownWindow';
 import { Likeness } from './ArtifactCard';
 import {
+  claudeItems,
   libraryCounts,
+  libraryEntries,
   libraryItems,
-  libraryRows,
+  searchEntries,
   type LibraryFilter,
   type LibraryItem,
 } from './library';
@@ -38,7 +48,7 @@ const STARTERS: readonly (readonly [IconName, string, string])[] = [
   ['sticky', 'Whiteboard', 'Make a whiteboard for '],
 ];
 
-const FILTERS: readonly LibraryFilter[] = ['unread', 'all', 'archived'];
+const FILTERS: readonly Exclude<LibraryFilter, 'claude'>[] = ['unread', 'all', 'archived'];
 
 /**
  * The Chief's Artifacts tab: every page a thread made, kept in one place. Unread ones first
@@ -108,18 +118,39 @@ function Library({
   const [folder, setFolder] = useState<string | null>(null);
   // A folder that emptied is gone: the library shows every folder again.
   const inFolder = folder !== null && folders.some((each) => each.name === folder) ? folder : null;
-  const counts = libraryCounts(items, inFolder);
-  // Unread first while there are unread ones; once all are read, the rest.
-  const filter = chosen ?? (counts.unread ? 'unread' : 'all');
-  const rows = libraryRows(items, filter, inFolder);
+  const opened = useArtifactOpened();
+  const { status: account } = useClaudeAccount();
+  const signedIn = claudeSignedIn(account);
+  const shelf = useClaudeArtifacts();
+  // The claude.ai ones show while signed in with Claude, or until the host says whether it is.
+  const showClaude = !(account && !signedIn);
+  const claudeList = useMemo(
+    () => (showClaude ? claudeItems(shelf.artifacts, shelf.at) : []),
+    // A time an artifact was opened changes under the same listing; `opened` says when.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [showClaude, shelf.artifacts, shelf.at, opened],
+  );
+  useEffect(() => {
+    if (signedIn) listClaudeArtifactsIfStale();
+  }, [signedIn]);
+  const counts = libraryCounts(items, inFolder, claudeList.length);
+  const [query, setQuery] = useState('');
+  const searching = query.trim() !== '';
+  // Unread first while there are unread ones; once all are read, the rest. A search looks
+  // through every one, unless Unread or Archived was chosen.
+  const filter: LibraryFilter = claude
+    ? 'claude'
+    : (chosen ?? (counts.unread && !searching ? 'unread' : 'all'));
+  const entries = useMemo(
+    () => searchEntries(libraryEntries(items, claudeList, filter, inFolder), query),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [items, claudeList, filter, inFolder, opened, query],
+  );
   const [menu, setMenu] = useState<{ at: MenuPlace; brief: PlanSummary } | null>(null);
   const [folderMenu, setFolderMenu] = useState<MenuPlace | null>(null);
   const folderButton = useRef<HTMLButtonElement>(null);
   const loaded = useApp((app) => app.ready);
   const threads = useApp((app) => app.threads);
-  const { status: account } = useClaudeAccount();
-  const signedIn = claudeSignedIn(account);
-  const shelf = useClaudeArtifacts();
   // While claude.ai is shown, the library's own filters wait.
   const library = () => {
     if (claude) go({ page: 'chief', tab: 'artifacts' }, { replace: true });
@@ -150,8 +181,64 @@ function Library({
   const label: Record<LibraryFilter, string> = {
     unread: `Unread · ${counts.unread}`,
     all: `All · ${counts.all}`,
+    claude: shelf.artifacts && showClaude ? `On claude.ai · ${counts.claude}` : 'On claude.ai',
     archived: counts.archived ? `Archived · ${counts.archived}` : 'Archived',
   };
+  const quoted = `“${query.trim()}”`;
+  const noMatch =
+    inFolder !== null ? (
+      <>
+        Nothing in {inFolder} matches {quoted}.{' '}
+        <button className="link" type="button" onClick={() => setFolder(null)}>
+          Search every folder
+        </button>
+      </>
+    ) : filter === 'unread' ? (
+      <>
+        No unread artifact matches {quoted}.{' '}
+        <button className="link" type="button" onClick={() => setChosen('all')}>
+          Search all of them
+        </button>
+      </>
+    ) : (
+      <>
+        {filter === 'archived' ? 'Nothing archived' : 'No artifact'} matches {quoted}.{' '}
+        <button className="link" type="button" onClick={() => setQuery('')}>
+          Clear the search
+        </button>
+      </>
+    );
+  const search = (
+    <label className={`set-q lib-q${searching ? ' is-on' : ''}`}>
+      <Icon name="search" size={15} />
+      <input
+        type="search"
+        value={query}
+        placeholder="Search artifacts"
+        aria-label="Search artifacts"
+        spellCheck={false}
+        autoComplete="off"
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && query) {
+            event.preventDefault();
+            event.stopPropagation();
+            setQuery('');
+          }
+        }}
+      />
+      {query && (
+        <button
+          className="rs-x"
+          type="button"
+          aria-label="Clear the search"
+          onClick={() => setQuery('')}
+        >
+          <Icon name="x" size={13} stroke={2.2} />
+        </button>
+      )}
+    </label>
+  );
   const empty =
     inFolder !== null && filter !== 'archived' ? (
       <>
@@ -192,9 +279,9 @@ function Library({
               {FILTERS.map((each) => (
                 <button
                   key={each}
-                  className={!claude && filter === each ? 'is-on' : ''}
+                  className={filter === each ? 'is-on' : ''}
                   type="button"
-                  aria-pressed={!claude && filter === each}
+                  aria-pressed={filter === each}
                   onClick={() => {
                     library();
                     setChosen(each);
@@ -212,115 +299,123 @@ function Library({
                     go({ page: 'chief', tab: 'artifacts', claude: true }, { replace: true })
                   }
                 >
-                  {shelf.artifacts ? `On claude.ai · ${shelf.artifacts.length}` : 'On claude.ai'}
+                  {label.claude}
                 </button>
               )}
             </div>
-            {!claude && (
-              <div className="seg icons" role="group" aria-label="Artifacts view">
-                {(
-                  [
-                    ['gallery', 'grid', 'Gallery'],
-                    ['list', 'rows', 'List'],
-                  ] as const
-                ).map(([key, icon, name]) => (
-                  <button
-                    key={key}
-                    className={view === key ? 'is-on' : ''}
-                    type="button"
-                    aria-pressed={view === key}
-                    aria-label={name}
-                    title={name}
-                    onClick={() => artifactView.set(key)}
-                  >
-                    <Icon name={icon} size={15} />
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="seg icons" role="group" aria-label="Artifacts view">
+              {(
+                [
+                  ['gallery', 'grid', 'Gallery'],
+                  ['list', 'rows', 'List'],
+                ] as const
+              ).map(([key, icon, name]) => (
+                <button
+                  key={key}
+                  className={view === key ? 'is-on' : ''}
+                  type="button"
+                  aria-pressed={view === key}
+                  aria-label={name}
+                  title={name}
+                  onClick={() => artifactView.set(key)}
+                >
+                  <Icon name={icon} size={15} />
+                </button>
+              ))}
+            </div>
           </div>
         </header>
         <ClaudeCopies summaries={summaries} />
-        {claude ? (
-          <ClaudeShelf status={account} />
+        {filter === 'claude' ? (
+          <ClaudeShelf status={account} search={search} />
         ) : (
-          <>
-            {(chief || folders.length > 0) && (
-              <div className="tpls">
-                {chief && (
-                  <>
-                    <span>Start one</span>
-                    {STARTERS.map(([icon, name, words]) => (
-                      <button
-                        key={name}
-                        className="tpl"
-                        type="button"
-                        title={`Write “${words.trim()} …” to your Chief of Staff`}
-                        onClick={() => start(words)}
-                      >
-                        <Icon name={icon} size={16} />
-                        <span>{name}</span>
-                      </button>
-                    ))}
-                  </>
-                )}
-                <span className="grow" />
-                {folders.length > 0 && (
+          <div className="tpls">
+            {chief && (
+              <>
+                <span>Start one</span>
+                {STARTERS.map(([icon, name, words]) => (
                   <button
-                    ref={folderButton}
-                    className={`selbtn sm${inFolder !== null ? ' is-on' : ''}`}
+                    key={name}
+                    className="tpl"
                     type="button"
-                    aria-haspopup="menu"
-                    aria-expanded={folderMenu !== null}
-                    onClick={(event) => {
-                      const at = belowEnd(event.currentTarget);
-                      setFolderMenu((current) => (current ? null : at));
-                    }}
+                    title={`Write “${words.trim()} …” to your Chief of Staff`}
+                    onClick={() => start(words)}
                   >
-                    <Icon name="folder" size={14} />
-                    <span>{inFolder ?? 'All folders'}</span>
-                    <Icon name="down" size={13} stroke={2} />
+                    <Icon name={icon} size={16} />
+                    <span>{name}</span>
                   </button>
-                )}
-              </div>
+                ))}
+              </>
             )}
-            {!rows.length ? (
-              <div className="box">
-                <div className="bx">
-                  <p className="empty">{loaded || summaries.length ? empty : 'Opening…'}</p>
-                </div>
+            <span className="grow" />
+            {search}
+            {folders.length > 0 && (
+              <button
+                ref={folderButton}
+                className={`selbtn sm${inFolder !== null ? ' is-on' : ''}`}
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={folderMenu !== null}
+                onClick={(event) => {
+                  const at = belowEnd(event.currentTarget);
+                  setFolderMenu((current) => (current ? null : at));
+                }}
+              >
+                <Icon name="folder" size={14} />
+                <span>{inFolder ?? 'All folders'}</span>
+                <Icon name="down" size={13} stroke={2} />
+              </button>
+            )}
+          </div>
+        )}
+        {!entries.length ? (
+          // On claude.ai, the shelf says why there is none until there are some to search.
+          (filter !== 'claude' || (searching && !!shelf.artifacts?.length)) && (
+            <div className="box">
+              <div className="bx">
+                <p className="empty">
+                  {searching ? noMatch : loaded || summaries.length ? empty : 'Opening…'}
+                </p>
               </div>
-            ) : view === 'gallery' ? (
-              <div className="gals">
-                {rows.map((item) => (
-                  <Tile
-                    key={item.brief.id}
-                    item={item}
-                    where={where(item.brief)}
-                    menuOpen={menu?.brief.id === item.brief.id}
+            </div>
+          )
+        ) : view === 'gallery' ? (
+          <div className="gals">
+            {entries.map((entry) =>
+              entry.kind === 'claude' ? (
+                <ClaudeTile key={entry.item.artifact.url} item={entry.item} />
+              ) : (
+                <Tile
+                  key={entry.item.brief.id}
+                  item={entry.item}
+                  where={where(entry.item.brief)}
+                  menuOpen={menu?.brief.id === entry.item.brief.id}
+                  onOpen={open}
+                  onMore={more}
+                />
+              ),
+            )}
+          </div>
+        ) : (
+          <div className="box">
+            <div className="bx brs">
+              {entries.map((entry) =>
+                entry.kind === 'claude' ? (
+                  <ClaudeRow key={entry.item.artifact.url} item={entry.item} />
+                ) : (
+                  <Row
+                    key={entry.item.brief.id}
+                    item={entry.item}
+                    where={where(entry.item.brief)}
+                    by={by(entry.item.brief)}
+                    menuOpen={menu?.brief.id === entry.item.brief.id}
                     onOpen={open}
                     onMore={more}
                   />
-                ))}
-              </div>
-            ) : (
-              <div className="box">
-                <div className="bx brs">
-                  {rows.map((item) => (
-                    <Row
-                      key={item.brief.id}
-                      item={item}
-                      where={where(item.brief)}
-                      by={by(item.brief)}
-                      menuOpen={menu?.brief.id === item.brief.id}
-                      onOpen={open}
-                      onMore={more}
-                    />
-                  ))}
-                </div>
-              </div>
-            )}
-          </>
+                ),
+              )}
+            </div>
+          </div>
         )}
       </div>
       {menu && (

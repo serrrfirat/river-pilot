@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useArtifactOpened } from '../../artifactOpened';
 import { briefArchived } from '../../briefState';
+import { openClaudeArtifact, useClaudeArtifacts } from '../../claudeArtifacts';
 import { useBriefSummaries } from '../../planStore';
 import { reportUnscoped } from '../../report';
 import type { ThreadBranch } from '../../threadTree';
@@ -10,6 +12,7 @@ import { isFolded, setFolded } from '../data/panels';
 import { chooseWorkView, workView } from '../data/workView';
 import { go, openSettings, type SettingsPage } from '../data/route';
 import { showClaudeArtifacts } from '../artifacts/ClaudeShelf';
+import { claudeItems, lastTouched, searchWords, wordsMatch } from '../artifacts/library';
 import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
 import { Icon, type IconName } from '../ui/icons';
@@ -20,8 +23,15 @@ interface Entry {
   title: string;
   icon: IconName;
   side?: string;
+  /** More to match a search against than the title, such as an artifact's summary. */
+  words?: string;
+  /** Shows only for a search, not in the list an empty box opens with. */
+  quiet?: boolean;
   run(): void;
 }
+
+/** How many artifacts the box lists before anything is typed; a search finds every one. */
+const RECENT_ARTIFACTS = 40;
 
 /**
  * ⌘K: every place and every action in one box. A sentence that matches
@@ -48,6 +58,8 @@ export function Palette({
   const list = useRef<HTMLDivElement>(null);
 
   const artifacts = useBriefSummaries(true);
+  const shelf = useClaudeArtifacts();
+  const opened = useArtifactOpened();
   const entries = useMemo<Entry[]>(() => {
     const places: Entry[] = [
       {
@@ -112,18 +124,44 @@ export function Palette({
         side: 'Closed',
         run: () => go({ page: 'thread', id: thread.id }),
       });
-    const kept = artifacts
-      .filter((brief) => !brief.trashed && !briefArchived(brief))
-      .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
-    for (const brief of kept.slice(0, 40)) {
-      places.push({
-        group: 'Go to',
-        title: brief.title,
-        icon: 'book',
-        side: 'Artifact',
-        run: () => go({ page: 'chief', tab: 'artifacts', artifact: brief.id }),
-      });
-    }
+    // Every artifact, here or on claude.ai, the last opened or changed first, as the library
+    // lists them. Archived ones come last, and only for a search.
+    const found = [
+      ...artifacts
+        .filter((brief) => !brief.trashed)
+        .map((brief) => {
+          const archived = briefArchived(brief);
+          return {
+            at: lastTouched(brief),
+            archived,
+            entry: {
+              group: 'Go to',
+              title: brief.title,
+              icon: archived ? 'archive' : 'book',
+              side: archived ? 'Archived artifact' : 'Artifact',
+              words: brief.summary,
+              run: () => go({ page: 'chief', tab: 'artifacts', artifact: brief.id }),
+            } satisfies Entry,
+          };
+        }),
+      ...claudeItems(shelf.artifacts, shelf.at).map(({ artifact, at }) => ({
+        at,
+        archived: false,
+        entry: {
+          group: 'Go to',
+          title: artifact.title,
+          icon: 'external',
+          side: 'On claude.ai',
+          run: () => openClaudeArtifact(artifact),
+        } satisfies Entry,
+      })),
+    ].sort(
+      (a, b) =>
+        Number(a.archived) - Number(b.archived) || (b.at ?? -Infinity) - (a.at ?? -Infinity),
+    );
+    found.forEach(({ entry, archived }, index) =>
+      places.push({ ...entry, quiet: archived || index >= RECENT_ARTIFACTS }),
+    );
     const actions: Entry[] = [
       {
         group: 'Do',
@@ -195,14 +233,21 @@ export function Palette({
       run: () => openSettings(page as SettingsPage),
     }));
     return [...places, ...actions, ...settings];
-  }, [projects, crew, closed, artifacts, onNewThread]);
+    // An artifact opened changes the order under the same summaries; `opened` says when.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projects, crew, closed, artifacts, shelf, opened, onNewThread]);
 
+  // Each entry's words, split once rather than at every key.
+  const found = useMemo(
+    () => entries.map((entry) => searchWords(`${entry.title} ${entry.words ?? ''}`)),
+    [entries],
+  );
   const text = query.trim();
   const shown = useMemo(() => {
-    const lower = text.toLowerCase();
+    const words = searchWords(text);
     const hits = text
-      ? entries.filter((entry) => entry.title.toLowerCase().includes(lower))
-      : entries;
+      ? entries.filter((_, index) => words.length > 0 && wordsMatch(words, found[index]))
+      : entries.filter((entry) => !entry.quiet);
     if (!text) return hits;
     const ask: Entry = {
       group: 'Ask',
@@ -219,7 +264,7 @@ export function Palette({
       },
     };
     return /\s/.test(text) || !hits.length ? [ask, ...hits] : [...hits, ask];
-  }, [entries, text, chief]);
+  }, [entries, found, text, chief]);
 
   const current = Math.min(on, shown.length - 1);
   useEffect(() => {

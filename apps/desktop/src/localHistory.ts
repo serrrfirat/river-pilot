@@ -111,6 +111,8 @@ export const HISTORY_STORAGE = [
   'river-pilot-brief-ack-ledger',
   // The last listing of the user's claude.ai artifacts.
   'river-pilot-claude-artifacts',
+  // When each artifact was last opened here, for listing them by it.
+  'river-pilot-artifact-opened',
   'river-pilot-simulator-view:',
   // The new app's folded projects, where it was, and the artifact beside each thread.
   'river-pilot-next-folded',

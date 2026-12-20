@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { briefArchived, setBriefStates } from '../../briefState';
 import type { ClaudeAccountStatus } from '../../ClaudeAccount';
 import {
   changedAt,
   findClaudeCopies,
   listClaudeArtifacts,
-  listClaudeArtifactsIfStale,
   listedAgo,
   openClaudeArtifact,
   useClaudeArtifacts,
@@ -13,6 +12,7 @@ import {
 } from '../../claudeArtifacts';
 import { reportUnscoped } from '../../report';
 import type { PlanSummary } from '../../types';
+import type { ClaudeItem } from './library';
 import { go, openSettings } from '../data/route';
 import { Icon } from '../ui/icons';
 import { whenOf } from '../ui/time';
@@ -25,17 +25,20 @@ export const claudeSignedIn = (status: ClaudeAccountStatus | null) =>
 export const showClaudeArtifacts = () => go({ page: 'chief', tab: 'artifacts', claude: true });
 
 /**
- * The Artifacts tab's "On claude.ai": the artifacts the user made on claude.ai, only to look at.
- * Each opens there, in their browser, where every kind shows as it should; nothing comes into
- * the library. The last listing shows at once; Claude Code lists them again once it is a few
- * minutes old, or on Refresh.
+ * The Artifacts tab's "On claude.ai": when they were listed, the library's `search`, Refresh,
+ * and a word instead of the list while there is none to show (signed out, listing, failed, or
+ * none made yet). The artifacts themselves are rows of the library, among River Pilot's own in
+ * All; each opens on claude.ai, in the browser, where every kind shows as it should.
  */
-export function ClaudeShelf({ status }: { status: ClaudeAccountStatus | null }) {
+export function ClaudeShelf({
+  status,
+  search,
+}: {
+  status: ClaudeAccountStatus | null;
+  search?: ReactNode;
+}) {
   const { artifacts, at, listing, failed } = useClaudeArtifacts();
   const signedIn = claudeSignedIn(status);
-  useEffect(() => {
-    if (signedIn) listClaudeArtifactsIfStale();
-  }, [signedIn]);
 
   if (status && !signedIn)
     return (
@@ -65,6 +68,7 @@ export function ClaudeShelf({ status }: { status: ClaudeAccountStatus | null }) 
                 : ''}
         </span>
         <span className="grow" />
+        {!!artifacts?.length && search}
         <button
           className="selbtn sm"
           type="button"
@@ -100,37 +104,74 @@ export function ClaudeShelf({ status }: { status: ClaudeAccountStatus | null }) 
             </p>
           </div>
         </div>
-      ) : !artifacts.length ? (
-        <div className="box">
-          <div className="bx">
-            <p className="empty">
-              Nothing on claude.ai yet. The artifacts you make there show up here.
-            </p>
-          </div>
-        </div>
       ) : (
-        <div className="box">
-          <ul className="bx brs cai-list" aria-label="Your artifacts on claude.ai">
-            {artifacts.map((artifact) => (
-              <li key={artifact.url}>
-                <button
-                  className="br cai-r"
-                  type="button"
-                  title="Opens on claude.ai"
-                  onClick={() => openClaudeArtifact(artifact)}
-                >
-                  <b>{artifact.title}</b>
-                  <small className="when">{changedAt(artifact.updated, whenOf)}</small>
-                  <Icon name="external" size={14} />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        !artifacts.length && (
+          <div className="box">
+            <div className="bx">
+              <p className="empty">
+                Nothing on claude.ai yet. The artifacts you make there show up here.
+              </p>
+            </div>
+          </div>
+        )
       )}
     </>
   );
 }
+
+/** One claude.ai artifact in the gallery: a cover with its name, opening on claude.ai. */
+export const ClaudeTile = memo(function ClaudeTile({ item }: { item: ClaudeItem }) {
+  const { artifact } = item;
+  return (
+    <div className="gal-w">
+      <button
+        className="gal is-claude"
+        type="button"
+        title="Opens on claude.ai"
+        onClick={() => openClaudeArtifact(artifact)}
+      >
+        <span className="gal-pic cai-pic" aria-hidden="true">
+          <b>{artifact.title}</b>
+          <small>
+            claude.ai
+            <Icon name="external" size={12} />
+          </small>
+        </span>
+        <span className="gal-t">
+          <b>{artifact.title}</b>
+        </span>
+        <small className="gal-m">
+          <span>claude.ai</span>
+          {artifact.updated && <span> · {changedAt(artifact.updated, whenOf)}</span>}
+        </small>
+      </button>
+    </div>
+  );
+});
+
+/** One claude.ai artifact in the list, opening on claude.ai. */
+export const ClaudeRow = memo(function ClaudeRow({ item }: { item: ClaudeItem }) {
+  const { artifact } = item;
+  return (
+    <div className="br-w">
+      <button
+        className="br cai-row"
+        type="button"
+        title="Opens on claude.ai"
+        onClick={() => openClaudeArtifact(artifact)}
+      >
+        <span aria-hidden="true" />
+        <b>{artifact.title}</b>
+        <span className="chip">
+          <Icon name="external" size={12} />
+          claude.ai
+        </span>
+        <small />
+        <small className="when">{changedAt(artifact.updated, whenOf)}</small>
+      </button>
+    </div>
+  );
+});
 
 const copiesWord = (n: number) => `${n} ${n === 1 ? 'copy' : 'copies'}`;
 

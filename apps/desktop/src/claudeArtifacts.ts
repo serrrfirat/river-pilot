@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { backend } from './api';
+import { claudeKey, noteOpened, openedAt } from './artifactOpened';
 import { openWebUrl } from './openLink';
 import { reportUnscoped } from './report';
 
@@ -104,6 +105,17 @@ export async function listClaudeArtifacts() {
   }
 }
 
+/** Forgets the last listing, once the user signed out of Claude: the next account lists anew. */
+export function forgetClaudeArtifacts() {
+  generation++;
+  set({ artifacts: null, at: null, listing: false, failed: false });
+  try {
+    localStorage.removeItem(CLAUDE_ARTIFACTS_KEY);
+  } catch {
+    // Storage gone: nothing was kept.
+  }
+}
+
 /** Lists them again when the last listing is missing or a few minutes old. */
 export function listClaudeArtifactsIfStale(now = Date.now()) {
   if (shelf.listing) return;
@@ -112,7 +124,75 @@ export function listClaudeArtifactsIfStale(now = Date.now()) {
 
 /** Opens one on claude.ai, in the user's browser. */
 export function openClaudeArtifact(artifact: Pick<ClaudeArtifact, 'url'>) {
+  noteOpened(claudeKey(artifact.url));
   void openWebUrl(artifact.url).catch(reportUnscoped);
+}
+
+const UNITS: Record<string, number> = {
+  second: 1_000,
+  sec: 1_000,
+  minute: 60_000,
+  min: 60_000,
+  hour: 3_600_000,
+  hr: 3_600_000,
+  day: 86_400_000,
+  week: 7 * 86_400_000,
+  month: 30 * 86_400_000,
+  year: 365 * 86_400_000,
+};
+const MONTH = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i;
+
+/**
+ * The moment claude.ai's words for when one changed name, as of `now`: a date and time
+ * ("2026-12-19T22:10:00Z", "Dec 9, 2026"), a day of this year ("9 Dec", the year before if
+ * that is still to come), or a while ago ("2 hours ago", "yesterday"). Undefined when they
+ * name none.
+ */
+export function parseWhen(words: string, now: number): number | undefined {
+  const text = words.trim().toLowerCase();
+  if (!text) return undefined;
+  if (/^(just now|now|moments? ago|a moment ago|today)$/.test(text)) return now;
+  if (text === 'yesterday') return now - UNITS.day;
+  const ago = /^(\d+|an?|one)\s*(second|sec|minute|min|hour|hr|day|week|month|year)s?\s+ago$/.exec(
+    text,
+  );
+  if (ago) return now - (/^\d+$/.test(ago[1]) ? Number(ago[1]) : 1) * UNITS[ago[2]];
+  if (/\d{4}/.test(text)) {
+    const at = Date.parse(words.trim());
+    return Number.isNaN(at) ? undefined : at;
+  }
+  if (MONTH.test(text)) {
+    const year = new Date(now).getFullYear();
+    const at = Date.parse(`${words.trim()} ${year}`);
+    if (Number.isNaN(at)) return undefined;
+    return at > now + UNITS.day ? Date.parse(`${words.trim()} ${year - 1}`) : at;
+  }
+  return undefined;
+}
+
+/**
+ * When each listed artifact was last opened or changed, for listing them among River Pilot's
+ * own by time. claude.ai lists them most recently opened or changed first, so one is at least
+ * as recent as any below it; one opened from here is as recent as that. Undefined for one
+ * with no time at or below it.
+ */
+export function claudeTimes(
+  artifacts: readonly ClaudeArtifact[],
+  listedAt: number,
+): (number | undefined)[] {
+  const times: (number | undefined)[] = [];
+  let below: number | undefined;
+  for (let index = artifacts.length - 1; index >= 0; index--) {
+    const artifact = artifacts[index];
+    const said = parseWhen(artifact.updated, listedAt);
+    const here = openedAt(claudeKey(artifact.url));
+    const known = [said, below, here].filter((at): at is number => at !== undefined);
+    const at = known.length ? Math.max(...known) : undefined;
+    times[index] = at;
+    if (said !== undefined || below !== undefined)
+      below = Math.max(said ?? -Infinity, below ?? -Infinity);
+  }
+  return times;
 }
 
 /**

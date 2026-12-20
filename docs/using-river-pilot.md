@@ -350,6 +350,12 @@ in a folder, a Folder column and a folder filter appear beside **Archived**. A f
 while it holds an artifact. Pins and folders are kept by the host that owns the artifact,
 so a new version keeps them and every window that lists it shows them.
 
+In the Chief of Staff's Artifacts tab, the last opened or changed comes first, whether you
+opened it here or on claude.ai (see [Your artifacts on claude.ai](#your-artifacts-on-claudeai)).
+**Search artifacts** beside **Start one** finds one by the start of any word in its name,
+summary or folder, the claude.ai ones by name; it looks through all of them unless you chose
+**Unread** or **Archived**. ⌘K finds every artifact the same way, archived ones too.
+
 ## Reading an artifact aloud
 
 **Read aloud** in an artifact's toolbar reads it to you with your computer's own voices, or
@@ -364,6 +370,13 @@ agent saves new versions, and its pages work as they do beside the chat. Click t
 thread's name in the window's bar to go back to it. Comments and versions stay in River
 Pilot's main window.
 
+## An artifact in your browser
+
+**Open in your browser** (the globe) in an HTML artifact's bar opens it in your own browser.
+One published to claude.ai with Share, and current there, opens on claude.ai, where it runs
+in full. Any other opens as **Download** saves it: a page that runs no script and loads
+nothing from outside the file, so its interactive parts stay in River Pilot.
+
 ## Big pages built from files
 
 An agent can build a large artifact, such as a clickable prototype or a design board, as
@@ -376,10 +389,11 @@ other artifact. Pages have no network, so fonts and libraries must be among thos
 
 Signed in with Claude, **On claude.ai** in the Chief of Staff's Artifacts tab (also in ⌘K and
 in Settings → Models → Claude account) lists the artifacts you made on claude.ai, newest
-first. In the classic app it is **On claude.ai** in the Artifacts library. They are only to
+first, and **All** lists them among River Pilot's own, by when each was last opened or
+changed. In the classic app it is **On claude.ai** in the Artifacts library. They are only to
 look at: each opens on claude.ai, in your browser, where every kind of artifact (a page, a
 design, a doc, a deck) shows as it should. Nothing is copied into River Pilot's own
-artifacts.
+artifacts. Signing out of Claude forgets the list.
 
 Claude Code on this computer, signed in with Claude, does the listing, so the list asks for
 that sign-in first when it is missing; River Pilot never sees your account. The last listing

@@ -27,7 +27,8 @@ import {
   RICH_HTML_BRIEFS_CAPABILITY,
   supportsRichHtmlPreview,
 } from '../../briefHtml';
-import { downloadBrief } from '../../briefDownload';
+import { noteOpened } from '../../artifactOpened';
+import { downloadBrief, openBriefInBrowser } from '../../briefDownload';
 import { artifactFolder, artifactFolders, useArtifactPlaces } from '../../artifactPlaces';
 import { briefUnread, setBriefState } from '../../briefState';
 import { copyText } from '../../clipboard';
@@ -385,6 +386,7 @@ function Reader({
   const page = Boolean(html) && supportsRichHtmlPreview();
   const [view, setView] = useState<View>('preview');
   const [copied, setCopied] = useState(false);
+  const [toBrowser, setToBrowser] = useState(false);
   const [perms, setPerms] = useState<HTMLSpanElement | null>(null);
   const download = useRef<HTMLButtonElement>(null);
   const reader = useRef<HTMLDivElement>(null);
@@ -394,6 +396,8 @@ function Reader({
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  // The library lists artifacts by when they were last opened, as claude.ai lists its own.
+  useEffect(() => noteOpened(artifact.id), [artifact.id]);
 
   // Replies from the page go to the thread that made it, once its message box takes them.
   const submitting = useSubmitting(ownerId);
@@ -683,6 +687,28 @@ function Reader({
         >
           <Icon name="download" size={14} />
         </button>
+        {html && (
+          <button
+            className="sq-btn sm"
+            type="button"
+            aria-label="Open in your browser"
+            title="Open in your browser"
+            aria-busy={toBrowser}
+            disabled={toBrowser}
+            onClick={() => {
+              setToBrowser(true);
+              void openBriefInBrowser(artifact)
+                .catch(reportUnscoped)
+                .finally(() => setToBrowser(false));
+            }}
+          >
+            {toBrowser ? (
+              <span className="spin" aria-hidden="true" />
+            ) : (
+              <Icon name="globe" size={14} />
+            )}
+          </button>
+        )}
         {artifact.kind === 'brief' && (
           <button
             className="sq-btn sm"

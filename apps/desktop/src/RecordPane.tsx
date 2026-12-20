@@ -47,9 +47,9 @@ import { PlanPane } from './PlanPane';
 import { ThreadChanges } from './ThreadChanges';
 import { ThreadPrsPane } from './ThreadPrsPane';
 import { Scratchpad, ThreadInstructions } from './ThreadInstructions';
-import { supportsRichHtmlPreview } from './briefHtml';
+import { briefHtmlSource, supportsRichHtmlPreview } from './briefHtml';
 import { BriefBar, findWarpCaptain, type BriefBarDocument } from './BriefBar';
-import { downloadBrief } from './briefDownload';
+import { downloadBrief, openBriefInBrowser } from './briefDownload';
 import { openArtifactWindow } from './artifactWindow';
 import { BriefList } from './BriefList';
 import { briefArchived, briefUnread, setBriefState, useBriefState } from './briefState';
@@ -3776,6 +3776,11 @@ export function RecordPane({
                               ? () => openBriefWindow(briefMeta, owner)
                               : undefined
                           }
+                          onOpenBrowser={
+                            plan && briefHtmlSource(plan) !== undefined
+                              ? () => void openBriefInBrowser(plan).catch(fail)
+                              : undefined
+                          }
                           viewSlot={workspace.active === tab.id ? setBriefView : undefined}
                         />
                         {owner && plan ? (
@@ -3955,6 +3960,11 @@ export function RecordPane({
                         onOpenWindow={
                           briefMeta?.kind === 'brief'
                             ? () => openBriefWindow(briefMeta, owner)
+                            : undefined
+                        }
+                        onOpenBrowser={
+                          plan && briefHtmlSource(plan) !== undefined
+                            ? () => void openBriefInBrowser(plan).catch(fail)
                             : undefined
                         }
                         viewSlot={workspace.active === tab.id ? setBriefView : undefined}

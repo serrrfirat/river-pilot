@@ -3,10 +3,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { invoke } from '@tauri-apps/api/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { workflow } from '../src/api';
+import { openUrl } from '@tauri-apps/plugin-opener';
+import { backend, workflow } from '../src/api';
 import { asciiJson } from '../src/attachments';
 import { BriefBar } from '../src/BriefBar';
-import { briefFile, briefFileName, briefSlug, downloadBrief } from '../src/briefDownload';
+import {
+  briefFile,
+  briefFileName,
+  briefSlug,
+  downloadBrief,
+  openBriefInBrowser,
+} from '../src/briefDownload';
 import { BriefList } from '../src/BriefList';
 import { resetBriefStateForTest } from '../src/briefState';
 import { rememberSavedPlan, resetPlanStoreForTest, type PlanIndex } from '../src/planStore';
@@ -15,9 +22,11 @@ import type { Artifact, PlanSummary, Thread } from '../src/types';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 vi.mock('../src/api', () => ({
+  backend: vi.fn(async () => ({})),
   workflow: vi.fn(async () => ({})),
   isLinkError: () => false,
 }));
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: vi.fn(async () => {}) }));
 vi.mock('../src/Toast', () => ({
   Toast: () => null,
   showToast: vi.fn((text: string) => (text === 'Loading…' ? 7 : 1)),
@@ -452,5 +461,64 @@ describe('Download buttons', () => {
     await vi.waitFor(() => expect(invoke).toHaveBeenCalled());
     expect(savedFile().header).toBe(asciiJson('2026-12-17-hourly-brief.md'));
     expect(savedFile().text).toBe(brief.text);
+  });
+});
+
+describe('openBriefInBrowser', () => {
+  const page = markdownBrief({ title: 'Prefill chart', html: HTML_BRIEF, text: '# Prefill' });
+
+  beforeEach(() => {
+    vi.mocked(backend).mockClear();
+    vi.mocked(openUrl).mockClear();
+  });
+
+  it('hands the host the page as Download saves it, running nothing', async () => {
+    vi.mocked(workflow).mockResolvedValue({ shares: [] });
+    await openBriefInBrowser(page);
+    expect(backend).toHaveBeenCalledTimes(1);
+    const [method, input] = vi.mocked(backend).mock.calls[0] as [
+      string,
+      { id: string; title: string; html: string },
+    ];
+    expect(method).toBe('open_page_in_browser');
+    expect(input.id).toBe('b1');
+    expect(input.title).toBe('Prefill chart');
+    expect(activeParts(openedPage(input.html))).toEqual(INERT);
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it('opens the claude.ai page instead when the artifact is published there and current', async () => {
+    const share = {
+      provider: 'claude-ai',
+      state: 'active',
+      localChanged: false,
+      url: 'https://claude.ai/artifact/abc',
+    };
+    vi.mocked(workflow).mockResolvedValue({ shares: [share] });
+    await openBriefInBrowser(page);
+    expect(workflow).toHaveBeenCalledWith(
+      't1',
+      'share_list',
+      expect.objectContaining({ targetKind: 'brief', targetRef: 'b1' }),
+    );
+    expect(openUrl).toHaveBeenCalledWith('https://claude.ai/artifact/abc');
+    expect(backend).not.toHaveBeenCalled();
+
+    // Changed here since it was published, it opens from this computer.
+    vi.mocked(workflow).mockResolvedValue({ shares: [{ ...share, localChanged: true }] });
+    await openBriefInBrowser(page);
+    expect(openUrl).toHaveBeenCalledTimes(1);
+    expect(backend).toHaveBeenCalledWith('open_page_in_browser', expect.anything());
+  });
+
+  it('opens from this computer when the shares can’t be read, and skips a Markdown brief', async () => {
+    const debug = vi.spyOn(console, 'debug').mockImplementation(() => {});
+    vi.mocked(workflow).mockRejectedValue(new Error('offline'));
+    await openBriefInBrowser(page);
+    expect(backend).toHaveBeenCalledWith('open_page_in_browser', expect.anything());
+    vi.mocked(backend).mockClear();
+    await openBriefInBrowser(markdownBrief());
+    expect(backend).not.toHaveBeenCalled();
+    debug.mockRestore();
   });
 });

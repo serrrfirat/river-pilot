@@ -2987,6 +2987,7 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "claude_account_sign_out"
                     | "claude_artifacts_list"
                     | "claude_artifacts_copies"
+                    | "open_page_in_browser"
                     | "provider_sharing_set"
                     | "provider_billing"
                     | "provider_billing_checkout_subscription"
@@ -5712,6 +5713,7 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("claude_account_sign_out", Replay::Unsafe),
     ("claude_artifacts_list", Replay::Unsafe),
     ("claude_artifacts_copies", Replay::Unsafe),
+    ("open_page_in_browser", Replay::Unsafe),
     ("web_search_remove_key", Replay::Unsafe),
     #[cfg(river_pilot_chatgpt_sign_in)]
     ("chatgpt_cancel", Replay::Unsafe),
@@ -5898,6 +5900,7 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("claude_account_sign_out", &[]),
     ("claude_artifacts_list", &[]),
     ("claude_artifacts_copies", &[]),
+    ("open_page_in_browser", &["id", "title", "html"]),
     ("web_search_remove_key", &[]),
     ("open_external", &["path", "cwd", "host"]),
     ("open_image", &["path", "cwd", "host"]),
@@ -6705,6 +6708,16 @@ async fn backend_method(
                 .await
         }
         "claude_artifacts_copies" => crate::claude_gallery::copies(core),
+        "open_page_in_browser" => crate::page_browser::open(
+            core,
+            params["id"]
+                .as_str()
+                .context("open_page_in_browser takes the artifact")?,
+            params["title"].as_str().unwrap_or_default(),
+            params["html"]
+                .as_str()
+                .context("open_page_in_browser takes the page")?,
+        ),
         "web_search_set_key" => {
             let key = params["key"]
                 .as_str()

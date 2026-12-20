@@ -1,4 +1,7 @@
+import { backend } from './api';
+import { listArtifactShares } from './artifactShares';
 import { briefFileHtml, briefHtmlSource, currentDocumentTheme, type BriefTheme } from './briefHtml';
+import { openWebUrl, safeWebUrl } from './openLink';
 import { loadedPlan, readPlan } from './planStore';
 import { report } from './report';
 import { saveFile } from './saveFile';
@@ -98,4 +101,44 @@ export async function downloadBrief(
   } catch (error) {
     fail(error);
   }
+}
+
+/** The share provider that publishes artifacts to claude.ai (the host's `share_claude`). */
+const CLAUDE_AI_PROVIDER = 'claude-ai';
+
+/**
+ * The claude.ai page `brief` is published to and kept current on, if it is: there it runs in
+ * full, as the Claude app opens it.
+ */
+async function claudePage(brief: Pick<Artifact, 'id' | 'threadId' | 'host'>) {
+  const shares = await listArtifactShares(brief.threadId, {
+    host: brief.host,
+    targetKind: 'brief',
+    targetRef: brief.id,
+  });
+  const share = shares.find(
+    (each) => each.provider === CLAUDE_AI_PROVIDER && each.state === 'active' && !each.localChanged,
+  );
+  return share && safeWebUrl(share.url, { httpsOnly: true });
+}
+
+/**
+ * Opens an HTML brief's page in the user's own browser. One published to claude.ai, and current
+ * there, opens on claude.ai. Any other opens as Download saves it: a static page that runs no
+ * script and loads nothing from outside the file (`briefFileHtml`), which the host writes to a
+ * new file of the user's own for the system to open.
+ */
+export async function openBriefInBrowser(
+  brief: Pick<Artifact, 'id' | 'threadId' | 'host' | 'kind' | 'title' | 'text' | 'html'>,
+): Promise<void> {
+  const html = briefHtmlSource(brief);
+  if (html === undefined) return;
+  const published = await claudePage(brief).catch((failure: unknown) => {
+    // Shares that can't be read leave the page to open from this computer.
+    console.debug('Reading the artifact’s shares failed', failure);
+    return undefined;
+  });
+  if (published) return openWebUrl(published);
+  const page = await briefFileHtml(html, brief.title, currentDocumentTheme());
+  await backend('open_page_in_browser', { id: brief.id, title: brief.title, html: page });
 }

@@ -1,3 +1,4 @@
+import { noteOpened } from '../../artifactOpened';
 import { openArtifactWindow } from '../../artifactWindow';
 import { fileHost } from '../../hosts';
 import type { PlanSummary, Thread } from '../../types';
@@ -11,6 +12,7 @@ export function openOwnWindow(
   artifact: Pick<PlanSummary, 'id' | 'threadId' | 'host' | 'title'>,
   owner: Thread | undefined,
 ) {
+  noteOpened(artifact.id);
   void openArtifactWindow({
     id: artifact.id,
     threadId: artifact.threadId,

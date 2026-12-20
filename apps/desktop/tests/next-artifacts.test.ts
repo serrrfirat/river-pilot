@@ -11,9 +11,12 @@ import {
 } from '../src/next/artifacts/beside';
 import {
   libraryCounts,
+  libraryEntries,
   libraryItems,
   libraryRows,
   madeDocument,
+  matchesQuery,
+  searchEntries,
 } from '../src/next/artifacts/library';
 import { whenOf } from '../src/next/ui/time';
 import type { Item, PlanSummary } from '../src/types';
@@ -72,8 +75,46 @@ describe('the Artifacts library', () => {
       'old',
       'new',
     ]);
-    expect(libraryCounts(items, null)).toEqual({ unread: 2, all: 3, archived: 1 });
-    expect(libraryCounts(items, 'Launch')).toEqual({ unread: 1, all: 2, archived: 0 });
+    expect(libraryCounts(items, null)).toEqual({ unread: 2, all: 3, claude: 0, archived: 1 });
+    expect(libraryCounts(items, 'Launch')).toEqual({ unread: 1, all: 2, claude: 0, archived: 0 });
+    // The user's claude.ai artifacts count in All, but not in a folder: claude.ai has none.
+    expect(libraryCounts(items, null, 4)).toMatchObject({ all: 7, claude: 4 });
+    expect(libraryCounts(items, 'Launch', 4)).toMatchObject({ all: 2, claude: 0 });
+  });
+
+  it('finds an artifact by the start of any word in its name, summary or folder', () => {
+    expect(matchesQuery('pro fin', 'Proactive fin')).toBe(true);
+    expect(matchesQuery('fin pro', 'Proactive fin')).toBe(true);
+    expect(matchesQuery('ro', 'Growth by route')).toBe(true);
+    expect(matchesQuery('ro', 'Growth')).toBe(false);
+    expect(matchesQuery('duration', 'Fix formatDuration rounding')).toBe(true);
+    expect(matchesQuery('', 'Anything')).toBe(true);
+    expect(matchesQuery('?', 'Anything')).toBe(false);
+    const items = libraryItems(summaries);
+    const entries = libraryEntries(items, [], 'all', null);
+    expect(searchEntries(entries, 'launch').map((entry) => entry.kind)).toEqual(['here', 'here']);
+  });
+
+  it('puts the user’s claude.ai artifacts among River Pilot’s by time, only in All', () => {
+    const items = libraryItems(summaries);
+    const claude = [
+      {
+        artifact: { url: 'https://claude.ai/artifacts/1', title: 'From claude.ai', updated: '' },
+        at: Date.parse('2099-01-01T00:00:00Z'),
+      },
+    ];
+    const all = libraryEntries(items, claude, 'all', null);
+    // Pinned first, then the newest, wherever it was made.
+    expect(all.map((entry) => entry.kind)).toEqual(['here', 'claude', 'here', 'here']);
+    expect(libraryEntries(items, claude, 'claude', null).map((entry) => entry.kind)).toEqual([
+      'claude',
+    ]);
+    expect(libraryEntries(items, claude, 'unread', null).some((e) => e.kind === 'claude')).toBe(
+      false,
+    );
+    expect(libraryEntries(items, claude, 'all', 'Launch').some((e) => e.kind === 'claude')).toBe(
+      false,
+    );
   });
 
   it('finds the artifact a finished create_brief call made, and nothing while it runs', () => {

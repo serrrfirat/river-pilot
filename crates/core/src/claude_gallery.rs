@@ -31,7 +31,7 @@ pub async fn list(core: &Core, claude: &ClaudeAiShareProvider) -> Result<Value> 
         .tempdir()
         .context("Making a folder for Claude Code")?;
     let prompt = format!(
-        "List the user's own claude.ai artifacts with the Artifact tool: action \"list\", scope \"mine\", limit {LIST_LIMIT}. Do nothing else: don't read, publish, change or delete anything, and use no other tool. Then reply with only a JSON array, one object per artifact listed, in the order listed: {{\"title\": \"its title\", \"url\": \"its claude.ai URL\", \"updated\": \"when it last changed, as listed\"}}. Reply [] if none are listed."
+        "List the user's own claude.ai artifacts with the Artifact tool: action \"list\", scope \"mine\", limit {LIST_LIMIT}. Do nothing else: don't read, publish, change or delete anything, and use no other tool. Then reply with only a JSON array, one object per artifact listed, in the order listed: {{\"title\": \"its title\", \"url\": \"its claude.ai URL\", \"updated\": \"when it last changed: an ISO 8601 date-time when the listing gives a date, else exactly as listed\"}}. Reply [] if none are listed."
     );
     let run = claude
         .run(folder.path(), &prompt)

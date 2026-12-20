@@ -6,15 +6,20 @@ import { openUrl } from '@tauri-apps/plugin-opener';
 import { backend, workflow } from '../src/api';
 import type { ClaudeAccountStatus } from '../src/ClaudeAccount';
 import { ClaudeArtifactsDialog } from '../src/ClaudeArtifacts';
+import { claudeKey, openedAt, resetArtifactOpenedForTests } from '../src/artifactOpened';
 import {
   CLAUDE_ARTIFACTS_KEY,
   changedAt,
+  claudeTimes,
+  forgetClaudeArtifacts,
   listedAgo,
+  parseWhen,
   resetClaudeArtifactsForTests,
   type ClaudeArtifact,
 } from '../src/claudeArtifacts';
 import { resetBriefStateForTest } from '../src/briefState';
 import { ArtifactsPage } from '../src/next/artifacts/ArtifactsPage';
+import { Palette } from '../src/next/palette/Palette';
 import { resetPlanStoreForTest } from '../src/planStore';
 import { currentPlace, resetPlace } from '../src/next/data/route';
 
@@ -77,6 +82,7 @@ beforeEach(() => {
   resetPlanStoreForTest();
   resetBriefStateForTest();
   resetClaudeArtifactsForTests();
+  resetArtifactOpenedForTests();
   status = { ...signedIn };
   calls = [];
   list = async () => ({ artifacts: LISTED });
@@ -172,10 +178,12 @@ it('shows them in the new app as Artifacts › On claude.ai', async () => {
   expect(on?.getAttribute('aria-pressed')).toBe('true');
   expect(on?.textContent).toBe('On claude.ai · 3');
   expect(text()).toContain('Each opens on claude.ai, in your browser.');
-  // Only the list: no view switch, folders or starters for claude.ai.
-  expect(document.body.querySelector('[aria-label="Artifacts view"]')).toBeNull();
+  // Only claude.ai's: no folders or starters, which are River Pilot's.
+  expect(text()).not.toContain('Start one');
   await click(button(/^Mascot directions/), 'Mascot directions');
   expect(openUrl).toHaveBeenCalledWith('https://claude.ai/artifacts/3');
+  // Opened, it counts as just opened when the library orders them.
+  expect(openedAt(claudeKey('https://claude.ai/artifacts/3'))).toBeGreaterThan(Date.now() - 5000);
 
   // The library's own filters go back to the library.
   await click(button(/^All/), 'All');
@@ -229,6 +237,167 @@ it('offers to archive the copies an earlier import left in the library, with Und
     vi.mocked(workflow).mock.calls.filter(([, operation]) => operation === 'set_brief_state'),
   ).toHaveLength(2);
   vi.mocked(workflow).mockImplementation(async () => ({ plans: [] }));
+});
+
+it('lists both kinds in All by when each was last opened or changed, and searches both', async () => {
+  const hour = 3_600_000;
+  const brief = (id: string, title: string, at: number, summary = '') => ({
+    id,
+    threadId: 'chief-1',
+    kind: 'brief',
+    title,
+    summary,
+    revision: 1,
+    at: new Date(at).toISOString(),
+  });
+  const now = Date.now();
+  vi.mocked(workflow).mockImplementation(async (_thread: string, operation: string) =>
+    operation === 'plans'
+      ? {
+          plans: [
+            brief('fresh', 'Deploy failures', now - hour, 'Checkout is the outlier'),
+            brief('stale', 'Launch checklist', now - 30 * 24 * hour),
+          ],
+        }
+      : {},
+  );
+  // Opened here a minute ago, the stale one goes first.
+  localStorage.setItem('river-pilot-artifact-opened', JSON.stringify({ stale: now - 60_000 }));
+  resetArtifactOpenedForTests();
+  resetPlace({ page: 'chief', tab: 'artifacts' });
+  await render(
+    <div className="rp">
+      <ArtifactsPage chief={undefined} projects={[]} />
+    </div>,
+  );
+  const titles = () =>
+    [...document.body.querySelectorAll('.gal-t b, .br b')].map((each) => each.textContent);
+  await click(button(/^All ·/), 'All');
+  expect(button(/^All ·/)?.textContent).toBe('All · 5');
+  // claude.ai says "2 hours ago", "9 Dec" and "18 Nov": they fall in among River Pilot's.
+  expect(titles()).toEqual([
+    'Launch checklist',
+    'Deploy failures',
+    'Q1 roadmap',
+    'Pricing copy',
+    'Mascot directions',
+  ]);
+
+  const search = document.body.querySelector<HTMLInputElement>(
+    'input[aria-label="Search artifacts"]',
+  );
+  const type = async (words: string) => {
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(search, words);
+      search!.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  await type('outlier');
+  expect(titles()).toEqual(['Deploy failures']);
+  await type('pri co');
+  expect(titles()).toEqual(['Pricing copy']);
+  await type('nothing like it');
+  expect(text()).toContain('No artifact matches “nothing like it”.');
+  await click(button('Clear the search'), 'Clear the search');
+  expect(titles()).toHaveLength(5);
+  vi.mocked(workflow).mockImplementation(async () => ({ plans: [] }));
+});
+
+it('finds every artifact in ⌘K, claude.ai ones too, by name or summary', async () => {
+  const brief = (id: string, title: string, extra: object = {}) => ({
+    id,
+    threadId: 'chief-1',
+    kind: 'brief',
+    title,
+    summary: '',
+    revision: 1,
+    at: '2026-12-20T09:19:00Z',
+    ...extra,
+  });
+  vi.mocked(workflow).mockImplementation(async (_thread: string, operation: string) =>
+    operation === 'plans'
+      ? {
+          plans: [
+            brief('fresh', 'Deploy failures', { summary: 'Checkout is the outlier' }),
+            brief('away', 'Proactive fin', { archived: true }),
+          ],
+        }
+      : {},
+  );
+  localStorage.setItem(CLAUDE_ARTIFACTS_KEY, JSON.stringify({ artifacts: LISTED, at: Date.now() }));
+  resetClaudeArtifactsForTests();
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = vi.fn();
+  const onClose = vi.fn();
+  await render(
+    <div className="rp">
+      <Palette
+        projects={[]}
+        crew={[]}
+        chief={undefined}
+        closed={[]}
+        onNewThread={() => {}}
+        onClose={onClose}
+      />
+    </div>,
+  );
+  const rows = () =>
+    [...document.body.querySelectorAll('.pal-row')].map((row) => row.textContent ?? '');
+  // Opened empty, it lists what is kept, not what is archived.
+  expect(rows().some((row) => row.startsWith('Deploy failures'))).toBe(true);
+  expect(rows().some((row) => row.startsWith('Proactive fin'))).toBe(false);
+  const box = document.body.querySelector<HTMLInputElement>('.pal-in input')!;
+  const type = async (words: string) => {
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      set.call(box, words);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  await type('pro');
+  expect(rows()).toContain('Proactive finArchived artifact');
+  await type('outlier');
+  expect(rows()).toContain('Deploy failuresArtifact');
+  await type('pri');
+  expect(rows()).toContain('Pricing copyOn claude.ai');
+  await click(
+    [...document.body.querySelectorAll<HTMLElement>('.pal-row')].find((row) =>
+      row.textContent?.startsWith('Pricing copy'),
+    ),
+    'Pricing copy',
+  );
+  expect(onClose).toHaveBeenCalled();
+  expect(openUrl).toHaveBeenCalledWith('https://claude.ai/artifacts/2');
+  vi.mocked(workflow).mockImplementation(async () => ({ plans: [] }));
+});
+
+it('reads when claude.ai says they changed, and orders the ones it can’t read by their place', () => {
+  const now = Date.UTC(2026, 11, 20, 12);
+  expect(parseWhen('2 hours ago', now)).toBe(now - 2 * 3_600_000);
+  expect(parseWhen('yesterday', now)).toBeLessThan(now - 12 * 3_600_000);
+  expect(parseWhen('2026-12-09T10:20:00Z', now)).toBe(Date.UTC(2026, 11, 9, 10, 20));
+  expect(new Date(parseWhen('9 Dec', now)!).getFullYear()).toBe(2026);
+  // A month and day still to come this year was last year.
+  expect(new Date(parseWhen('24 Dec', now)!).getFullYear()).toBe(2025);
+  expect(parseWhen('a while back', now)).toBeUndefined();
+  // Listed newest first: one with no time readable is no newer than the one below it.
+  const times = claudeTimes(
+    [
+      { url: 'https://claude.ai/artifacts/a', title: 'A', updated: '' },
+      { url: 'https://claude.ai/artifacts/b', title: 'B', updated: '3 days ago' },
+    ],
+    now,
+  );
+  expect(times[1]).toBe(now - 3 * 86_400_000);
+  expect(times[0]).toBeGreaterThanOrEqual(times[1]!);
+});
+
+it('forgets the listing when the user signs out of Claude', async () => {
+  localStorage.setItem(CLAUDE_ARTIFACTS_KEY, JSON.stringify({ artifacts: LISTED, at: 1 }));
+  resetClaudeArtifactsForTests();
+  forgetClaudeArtifacts();
+  expect(localStorage.getItem(CLAUDE_ARTIFACTS_KEY)).toBeNull();
 });
 
 it('words when they changed and when they were listed', () => {

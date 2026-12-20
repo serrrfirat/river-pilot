@@ -246,6 +246,7 @@ pub mod oauth;
 pub mod open_files;
 #[cfg(test)]
 mod open_files_tests;
+pub mod page_browser;
 pub mod page_storage;
 #[cfg(test)]
 mod peer_answer_tests;

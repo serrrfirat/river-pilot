@@ -1,6 +1,7 @@
 import { listen } from '@tauri-apps/api/event';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { backend } from './api';
+import { forgetClaudeArtifacts } from './claudeArtifacts';
 import { ErrorDetails } from './ErrorDetails';
 import { openWebUrl, safeWebUrl } from './openLink';
 
@@ -74,6 +75,7 @@ export function useClaudeAccount(enabled = true) {
     setError('');
     try {
       await backend(`claude_account_${operation}`, operation === 'code' ? { code } : {});
+      if (operation === 'sign_out') forgetClaudeArtifacts();
       await refresh();
       return true;
     } catch (failure) {
