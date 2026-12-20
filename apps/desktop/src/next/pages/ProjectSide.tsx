@@ -7,7 +7,6 @@ import {
   chiefOf,
   isWorking,
   projectThreads,
-  shapeOf,
   titleOf,
   workspaceOf,
   type Project,
@@ -16,9 +15,9 @@ import { startCaptain } from '../data/newThread';
 import { prState } from '../data/prs';
 import { go } from '../data/route';
 import { useApp } from '../data/store';
+import { LiveCaptain } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
-import { Shape } from '../ui/Shape';
 import { nameOf, useMemoryNotes } from './MemoryPage';
 import { LookSheet } from './ProjectMenu';
 
@@ -77,7 +76,12 @@ function Captain({ project, captain }: { project: Project; captain: Thread | und
         {shown ? (
           <>
             <div className="pj-who">
-              <Shape {...shapeOf(shown, alerts[shown.id] ?? 0)} />
+              <LiveCaptain
+                thread={shown}
+                hue={project.hue}
+                asks={alerts[shown.id] ?? 0}
+                size={22}
+              />
               <b>{titleOf(shown)}</b>
               <small>
                 {shown === starting
