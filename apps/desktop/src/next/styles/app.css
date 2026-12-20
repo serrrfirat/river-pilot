@@ -923,8 +923,7 @@
   margin-top: 5px;
 }
 /* off the dark rail, the working arc takes the page's ink */
-.rp .pj-row .shp,
-.rp .pj-who .shp {
+.rp .pj-row .shp {
   color: var(--mid);
 }
 .rp .pj-t {
@@ -1121,6 +1120,9 @@
   gap: 9px;
   min-width: 0;
   margin-bottom: 6px;
+}
+.rp .pj-who > .lav {
+  flex: none;
 }
 .rp .pj-who > b {
   min-width: 0;
