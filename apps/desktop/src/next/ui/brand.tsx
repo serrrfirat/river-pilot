@@ -1,5 +1,5 @@
 /* The app's own marks: its name in the sidebar, and the avatars its leads wear. */
-import { ChiefMark, OrbitMark, useChiefMoodNow } from './chief';
+import { ChiefMark, ParticleMark, useChiefMoodNow } from './chief';
 import { Icon } from './icons';
 
 /**
@@ -12,7 +12,7 @@ export function Wordmark() {
     <span className="wordmark" role="img" aria-label="Pilot">
       <span aria-hidden="true">Pil</span>
       <span className="wm-o" aria-hidden="true">
-        <OrbitMark mood={mood} size={21} />
+        <ParticleMark mood={mood} size={21} />
       </span>
       <span aria-hidden="true">t</span>
     </span>

@@ -1,7 +1,8 @@
-/* The Chief of Staff's mark: a face with its crew in orbit, which shows what the Chief is doing. */
+/* The Chief of Staff's mark: a cloud of fine points whose shape shows what the Chief is doing. */
 import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Thread } from '../../types';
 import type { HumanNeed } from '../../NeedsYou';
+import { drawChief, type Drawn } from './particles';
 // The accent is set on the root before the first mark draws.
 import './accent';
 
@@ -82,31 +83,12 @@ export function useChiefMoodNow(): Mood {
   return useSyncExternalStore(subscribe, current, current);
 }
 
-const CREW = [1, 2, 3] as const;
-const PLANE = 'rotate(-14 32 32) translate(32 32) scale(1 .4)';
-
-function Crew({ front }: { front?: boolean }) {
-  return (
-    <g className="ob-pl">
-      <g transform={PLANE}>
-        {CREW.map((n) => (
-          <g key={n} className={`ob-spin ob-s${n}${front ? ' ob-fr' : ''}`}>
-            <g className="ob-dot">
-              <circle className="ob-bead" cx="0" cy="-25" r="4.3" />
-            </g>
-          </g>
-        ))}
-      </g>
-    </g>
-  );
-}
-
 /**
- * The mark itself. Its crew flies a tilted orbit, behind the face and in
- * front of it, and the eyes follow the lead. `still` draws the resting pose
- * without motion, for marks that repeat down a page.
+ * The mark itself: a canvas the particle engine draws on (ui/particles.ts).
+ * The points fly to a new shape when the mood changes. `still` draws the
+ * resting pose without motion, for marks that repeat down a page.
  */
-export const OrbitMark = memo(function OrbitMark({
+export const ParticleMark = memo(function ParticleMark({
   mood,
   size,
   still,
@@ -115,29 +97,29 @@ export const OrbitMark = memo(function OrbitMark({
   size: number;
   still?: boolean;
 }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawn = useRef<Drawn | undefined>(undefined);
+  const latest = useRef(mood);
+  useEffect(() => {
+    if (!canvas.current) return;
+    const mark = drawChief(canvas.current, size, latest.current, still);
+    drawn.current = mark;
+    return () => {
+      mark?.stop();
+      drawn.current = undefined;
+    };
+  }, [size, still]);
+  useEffect(() => {
+    latest.current = mood;
+    drawn.current?.set(mood);
+  }, [mood]);
   return (
-    <svg
-      className={`orbit is-${mood}${still ? ' is-still' : ''}`}
-      width={size}
-      height={size}
-      viewBox="0 0 64 64"
+    <canvas
+      ref={canvas}
+      className={`chief-mark is-${mood}${still ? ' is-still' : ''}`}
+      style={{ width: size, height: size }}
       aria-hidden="true"
-      focusable="false"
-    >
-      <circle className="ob-call" cx="32" cy="32" r="19" />
-      <Crew />
-      <g className="ob-core">
-        <circle className="ob-face" cx="32" cy="32" r="15" />
-        <g className="ob-look">
-          <g className="ob-eyes">
-            <ellipse cx="27.2" cy="30.6" rx="2.4" ry="3.5" />
-            <ellipse cx="36.8" cy="30.6" rx="2.4" ry="3.5" />
-          </g>
-        </g>
-        <path className="ob-tick" d="M25.5 32.5 30 37 38.8 27.6" />
-      </g>
-      <Crew front />
-    </svg>
+    />
   );
 });
 
@@ -160,7 +142,7 @@ export function ChiefMark({
       role={label ? 'img' : undefined}
       aria-label={label ? `Chief of Staff: ${MOOD_WORDS[pose]}` : undefined}
     >
-      <OrbitMark mood={pose} size={size} still={still} />
+      <ParticleMark mood={pose} size={size} still={still} />
     </span>
   );
 }

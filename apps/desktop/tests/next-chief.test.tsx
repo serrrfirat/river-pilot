@@ -7,6 +7,7 @@ import type { HumanNeed } from '../src/NeedsYou';
 import type { Thread } from '../src/types';
 import { ChiefMark, DONE_MS, moodOf, useChiefMood, type Mood } from '../src/next/ui/chief';
 import { chooseAccent } from '../src/next/ui/accent';
+import { drawChief } from '../src/next/ui/particles';
 
 const chief = (status: Thread['status'], sleep?: Thread['sleep']) =>
   ({ id: 'chief', status, sleep }) as Thread;
@@ -63,10 +64,22 @@ it('names the Chief and what it is doing for assistive technology', () => {
   box.innerHTML = html;
   const mark = box.querySelector('.cav');
   expect(mark?.getAttribute('aria-label')).toBe('Chief of Staff: Ready');
-  expect(mark?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+  expect(mark?.querySelector('canvas')?.getAttribute('aria-hidden')).toBe('true');
   // A still mark in a list of messages does not move.
   box.innerHTML = renderToStaticMarkup(<ChiefMark size={26} still />);
-  expect(box.querySelector('svg')?.classList.contains('is-still')).toBe(true);
+  expect(box.querySelector('canvas')?.classList.contains('is-still')).toBe(true);
+});
+
+it('leaves the canvas empty, without failing, where it cannot be drawn on', () => {
+  const canvas = document.createElement('canvas');
+  vi.spyOn(canvas, 'getContext').mockReturnValue(null);
+  expect(drawChief(canvas, 22, 'think')).toBeUndefined();
+  // A mounted mark follows the mood without a context to draw on.
+  const box = document.createElement('div');
+  const root = createRoot(box);
+  act(() => root.render(<ChiefMark size={22} />));
+  expect(box.querySelector('canvas.chief-mark')).not.toBeNull();
+  act(() => root.unmount());
 });
 
 it('keeps the chosen accent on the root, and green as no choice at all', () => {
