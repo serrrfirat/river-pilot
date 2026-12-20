@@ -2,7 +2,14 @@ import { useSyncExternalStore } from 'react';
 
 /** Where the new app is: one of its screens, and what is open on it. */
 export type Route =
-  | { page: 'chief'; tab?: ChiefTab; artifact?: string; memory?: string }
+  | {
+      page: 'chief';
+      tab?: ChiefTab;
+      artifact?: string;
+      memory?: string;
+      /** The Artifacts tab shows the user's claude.ai artifacts instead of the library. */
+      claude?: true;
+    }
   | { page: 'needs'; id?: string }
   | { page: 'project'; key: string; tab?: ProjectTab; decision?: string }
   | { page: 'thread'; id: string; tab?: ThreadTab }

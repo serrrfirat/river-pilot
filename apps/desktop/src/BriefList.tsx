@@ -18,8 +18,7 @@ import {
 import { ActionMenu, below, belowEnd, type MenuPlace } from './ActionMenu';
 import { FolderMenu, FolderPrompt } from './ArtifactFolders';
 import { ArtifactGallery, ArtifactViewSwitch } from './ArtifactGallery';
-import { ClaudeImportDialog } from './ClaudeImport';
-import { importing, useClaudeImport } from './claudeImport';
+import { ClaudeArtifactsDialog } from './ClaudeArtifacts';
 import {
   artifactFolder,
   artifactFolders,
@@ -93,8 +92,7 @@ export function BriefList({
   const [lastActiveFilter, setLastActiveFilter] = useState<'all' | 'unread'>('all');
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [searchQuery, setSearchQuery] = useState('');
-  const [importOpen, setImportOpen] = useState(false);
-  const { run: importRun } = useClaudeImport();
+  const [claudeOpen, setClaudeOpen] = useState(false);
   const listRef = useRef<HTMLElement>(null);
   const restoreFocus = () => {
     const root = listRef.current;
@@ -410,15 +408,14 @@ export function BriefList({
         <div className="brief-heading-tools">
           <button
             type="button"
-            className="claude-import-open"
+            className="claude-artifacts-open"
             aria-haspopup="dialog"
-            aria-busy={importing(importRun)}
-            onClick={() => setImportOpen(true)}
+            onClick={() => setClaudeOpen(true)}
           >
             <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-              <path d="M8 2.5v7.5M4.8 7 8 10.2 11.2 7M3 12.5h10" />
+              <path d="M6.5 3.5H3.5v9h9v-3M9 3.5h3.5V7M12.5 3.5 7.5 8.5" />
             </svg>
-            {importing(importRun) ? 'Importing from claude.ai…' : 'Import from claude.ai'}
+            On claude.ai
           </button>
           {index && <ArtifactViewSwitch />}
         </div>
@@ -786,10 +783,10 @@ export function BriefList({
                 No artifacts yet.{' '}
                 <button
                   type="button"
-                  className="claude-import-link"
-                  onClick={() => setImportOpen(true)}
+                  className="claude-artifacts-link"
+                  onClick={() => setClaudeOpen(true)}
                 >
-                  Import yours from claude.ai
+                  See the ones you made on claude.ai
                 </button>
               </>
             ) : (
@@ -824,7 +821,7 @@ export function BriefList({
           }}
         />
       )}
-      {importOpen && <ClaudeImportDialog threadId={threadId} close={() => setImportOpen(false)} />}
+      {claudeOpen && <ClaudeArtifactsDialog close={() => setClaudeOpen(false)} />}
       {tileMenu && (
         <ActionMenu
           at={tileMenu.at}

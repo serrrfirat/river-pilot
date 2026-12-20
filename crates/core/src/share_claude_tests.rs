@@ -271,6 +271,41 @@ async fn a_revoke_deletes_the_page_and_fails_when_claude_code_did_not() -> Resul
     Ok(())
 }
 
+/// A page an earlier River Pilot brought over from claude.ai, linked as a
+/// share then: it is only looked at now, so an edit of that copy is never
+/// published over it, and unlinking never deletes it.
+#[tokio::test]
+async fn a_page_brought_over_from_claude_ai_is_never_written_to_or_deleted() -> Result<()> {
+    let root = tempfile::TempDir::new()?;
+    let core = make_core(root.path())?;
+    let fake = Fake::new();
+    crate::artifact_shares::mutate_provider_state(&core, PROVIDER_ID, |state| {
+        *state = Some(json!({ "adopted": [URL] }).to_string());
+        Ok(())
+    })?;
+    let updated = fake
+        .provider()
+        .update(&core, upload(PAGE, Some(&format!("{URL}#top"))))
+        .await?;
+    assert_eq!(updated.url, format!("{URL}#top"));
+    assert_eq!(fake.read("args"), "", "Claude Code was run");
+
+    fake.provider()
+        .revoke(
+            &core,
+            ShareRevoke {
+                share_id: "share-1".to_owned(),
+                remote_id: Some(URL.to_owned()),
+                source_key: "brief:b1".to_owned(),
+                revoked_at_ms: 0,
+                workspace_path: None,
+            },
+        )
+        .await?;
+    assert_eq!(fake.read("args"), "", "Claude Code was run");
+    Ok(())
+}
+
 #[tokio::test]
 async fn its_status_follows_claude_code_s_own_sign_in() -> Result<()> {
     let root = tempfile::TempDir::new()?;

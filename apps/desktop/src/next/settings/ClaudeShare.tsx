@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { claudeSignedInAs, useClaudeAccount } from '../../ClaudeAccount';
 import { openWebUrl, safeWebUrl } from '../../openLink';
 import { reportUnscoped } from '../../report';
-import { openClaudeImport } from '../artifacts/ClaudeImportSheet';
+import { showClaudeArtifacts } from '../artifacts/ClaudeShelf';
 import { setConfig } from '../data/actions';
 import { useApp } from '../data/store';
 import { Icon } from '../ui/icons';
@@ -141,12 +141,12 @@ export function ClaudeShare() {
       )}
       {status?.signedIn && !pending && (
         <Row
-          id="claudeImport"
+          id="claudeArtifacts"
           title="Artifacts on claude.ai"
-          about="Bring the ones you made there into Artifacts. Bringing one over again updates it."
+          about="See the ones you made there in Artifacts. Each opens on claude.ai."
         >
-          <button className="btn sm ring" type="button" onClick={openClaudeImport}>
-            Bring over…
+          <button className="btn sm ring" type="button" onClick={showClaudeArtifacts}>
+            Show them
           </button>
         </Row>
       )}

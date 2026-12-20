@@ -4,7 +4,8 @@ import { FOLDER_ICON } from '../../ArtifactFolders';
 import { artifactFolders, useArtifactPlaces } from '../../artifactPlaces';
 import { artifactView } from '../../artifactView';
 import { useBriefState } from '../../briefState';
-import { importing, useClaudeImport } from '../../claudeImport';
+import { useClaudeAccount } from '../../ClaudeAccount';
+import { useClaudeArtifacts } from '../../claudeArtifacts';
 import { useBriefSummaries } from '../../planStore';
 import type { PlanSummary, Thread } from '../../types';
 import { askChief } from '../data/actions';
@@ -15,7 +16,7 @@ import { Icon, type IconName } from '../ui/icons';
 import { whenOf } from '../ui/time';
 import { ArtifactMenu } from './ArtifactMenu';
 import { ArtifactPane } from './ArtifactPane';
-import { openClaudeImport } from './ClaudeImportSheet';
+import { ClaudeCopies, ClaudeShelf, claudeSignedIn, showClaudeArtifacts } from './ClaudeShelf';
 import { openOwnWindow } from './ownWindow';
 import { Likeness } from './ArtifactCard';
 import {
@@ -42,17 +43,21 @@ const FILTERS: readonly LibraryFilter[] = ['unread', 'all', 'archived'];
 /**
  * The Chief's Artifacts tab: every page a thread made, kept in one place. Unread ones first
  * catch the eye, pinned ones stay on top, folders file them, and Archive keeps the list short.
- * One opens here as a page; the same artifact opens beside the chat that wrote it.
+ * One opens here as a page; the same artifact opens beside the chat that wrote it. Signed in
+ * with Claude, "On claude.ai" lists the ones made there, each opening on claude.ai.
  */
 export function ArtifactsPage({
   chief,
   projects,
   artifact,
+  claude = false,
 }: {
   chief: Thread | undefined;
   projects: readonly Project[];
   /** The artifact open as a page, if one is. */
   artifact?: string;
+  /** Show the user's claude.ai artifacts instead of the library. */
+  claude?: boolean;
 }) {
   if (artifact)
     return (
@@ -62,7 +67,7 @@ export function ArtifactsPage({
         onClose={() => go({ page: 'chief', tab: 'artifacts' })}
       />
     );
-  return <Library chief={chief} projects={projects} />;
+  return <Library chief={chief} projects={projects} claude={claude} />;
 }
 
 /** How many artifacts no one has opened yet, for the tab that lists them. */
@@ -78,7 +83,15 @@ export function useUnreadArtifacts(): number {
   );
 }
 
-function Library({ chief, projects }: { chief: Thread | undefined; projects: readonly Project[] }) {
+function Library({
+  chief,
+  projects,
+  claude,
+}: {
+  chief: Thread | undefined;
+  projects: readonly Project[];
+  claude: boolean;
+}) {
   const summaries = useBriefSummaries(true);
   const state = useBriefState();
   const places = useArtifactPlaces();
@@ -104,7 +117,13 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
   const folderButton = useRef<HTMLButtonElement>(null);
   const loaded = useApp((app) => app.ready);
   const threads = useApp((app) => app.threads);
-  const { run: importRun } = useClaudeImport();
+  const { status: account } = useClaudeAccount();
+  const signedIn = claudeSignedIn(account);
+  const shelf = useClaudeArtifacts();
+  // While claude.ai is shown, the library's own filters wait.
+  const library = () => {
+    if (claude) go({ page: 'chief', tab: 'artifacts' }, { replace: true });
+  };
 
   const where = (brief: PlanSummary) => {
     const project = projectOfThread(projects, brief.threadId);
@@ -145,11 +164,11 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
       'Nothing archived. Archive one to keep this list short.'
     ) : filter === 'unread' ? (
       'All read. New ones land here as threads write them.'
-    ) : chief ? (
+    ) : signedIn ? (
       <>
         No artifacts yet. When a thread makes a page worth keeping, it lands here.{' '}
-        <button className="link" type="button" onClick={openClaudeImport}>
-          Bring yours over from claude.ai
+        <button className="link" type="button" onClick={showClaudeArtifacts}>
+          See the ones you made on claude.ai
         </button>
       </>
     ) : (
@@ -163,8 +182,9 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
           <div>
             <h2>Artifacts</h2>
             <p>
-              Pages worth keeping: research, decisions, decks and every morning brief. A new one
-              opens beside the chat that wrote it.
+              {claude
+                ? 'The ones you made on claude.ai stay there. Each opens on claude.ai, in your browser.'
+                : 'Pages worth keeping: research, decisions, decks and every morning brief. A new one opens beside the chat that wrote it.'}
             </p>
           </div>
           <div className="page-tools">
@@ -172,140 +192,135 @@ function Library({ chief, projects }: { chief: Thread | undefined; projects: rea
               {FILTERS.map((each) => (
                 <button
                   key={each}
-                  className={filter === each ? 'is-on' : ''}
+                  className={!claude && filter === each ? 'is-on' : ''}
                   type="button"
-                  aria-pressed={filter === each}
-                  onClick={() => setChosen(each)}
+                  aria-pressed={!claude && filter === each}
+                  onClick={() => {
+                    library();
+                    setChosen(each);
+                  }}
                 >
                   {label[each]}
                 </button>
               ))}
-            </div>
-            <div className="seg icons" role="group" aria-label="Artifacts view">
-              {(
-                [
-                  ['gallery', 'grid', 'Gallery'],
-                  ['list', 'rows', 'List'],
-                ] as const
-              ).map(([key, icon, name]) => (
+              {(signedIn || claude) && (
                 <button
-                  key={key}
-                  className={view === key ? 'is-on' : ''}
+                  className={claude ? 'is-on' : ''}
                   type="button"
-                  aria-pressed={view === key}
-                  aria-label={name}
-                  title={name}
-                  onClick={() => artifactView.set(key)}
+                  aria-pressed={claude}
+                  onClick={() =>
+                    go({ page: 'chief', tab: 'artifacts', claude: true }, { replace: true })
+                  }
                 >
-                  <Icon name={icon} size={15} />
+                  {shelf.artifacts ? `On claude.ai · ${shelf.artifacts.length}` : 'On claude.ai'}
                 </button>
-              ))}
+              )}
             </div>
-          </div>
-        </header>
-        {(chief || folders.length > 0) && (
-          <div className="tpls">
-            {chief && (
-              <>
-                <span>Start one</span>
-                {STARTERS.map(([icon, name, words]) => (
+            {!claude && (
+              <div className="seg icons" role="group" aria-label="Artifacts view">
+                {(
+                  [
+                    ['gallery', 'grid', 'Gallery'],
+                    ['list', 'rows', 'List'],
+                  ] as const
+                ).map(([key, icon, name]) => (
                   <button
-                    key={name}
-                    className="tpl"
+                    key={key}
+                    className={view === key ? 'is-on' : ''}
                     type="button"
-                    title={`Write “${words.trim()} …” to your Chief of Staff`}
-                    onClick={() => start(words)}
+                    aria-pressed={view === key}
+                    aria-label={name}
+                    title={name}
+                    onClick={() => artifactView.set(key)}
                   >
-                    <Icon name={icon} size={16} />
-                    <span>{name}</span>
+                    <Icon name={icon} size={15} />
                   </button>
                 ))}
-              </>
+              </div>
             )}
-            <span className="grow" />
-            {chief && (
-              <button
-                className="selbtn sm"
-                type="button"
-                aria-haspopup="dialog"
-                aria-busy={importing(importRun)}
-                aria-label={
-                  importing(importRun)
-                    ? `Importing from claude.ai, ${importRun.done} of ${importRun.total} done`
-                    : 'Import from claude.ai'
-                }
-                title="Import from claude.ai"
-                onClick={openClaudeImport}
-              >
-                {importing(importRun) ? (
+          </div>
+        </header>
+        <ClaudeCopies summaries={summaries} />
+        {claude ? (
+          <ClaudeShelf status={account} />
+        ) : (
+          <>
+            {(chief || folders.length > 0) && (
+              <div className="tpls">
+                {chief && (
                   <>
-                    <span className="spin" aria-hidden="true" />
-                    <span>
-                      {Math.min(importRun.done + 1, importRun.total)} of {importRun.total}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Icon name="download" size={14} />
-                    <span>Import</span>
+                    <span>Start one</span>
+                    {STARTERS.map(([icon, name, words]) => (
+                      <button
+                        key={name}
+                        className="tpl"
+                        type="button"
+                        title={`Write “${words.trim()} …” to your Chief of Staff`}
+                        onClick={() => start(words)}
+                      >
+                        <Icon name={icon} size={16} />
+                        <span>{name}</span>
+                      </button>
+                    ))}
                   </>
                 )}
-              </button>
+                <span className="grow" />
+                {folders.length > 0 && (
+                  <button
+                    ref={folderButton}
+                    className={`selbtn sm${inFolder !== null ? ' is-on' : ''}`}
+                    type="button"
+                    aria-haspopup="menu"
+                    aria-expanded={folderMenu !== null}
+                    onClick={(event) => {
+                      const at = belowEnd(event.currentTarget);
+                      setFolderMenu((current) => (current ? null : at));
+                    }}
+                  >
+                    <Icon name="folder" size={14} />
+                    <span>{inFolder ?? 'All folders'}</span>
+                    <Icon name="down" size={13} stroke={2} />
+                  </button>
+                )}
+              </div>
             )}
-            {folders.length > 0 && (
-              <button
-                ref={folderButton}
-                className={`selbtn sm${inFolder !== null ? ' is-on' : ''}`}
-                type="button"
-                aria-haspopup="menu"
-                aria-expanded={folderMenu !== null}
-                onClick={(event) => {
-                  const at = belowEnd(event.currentTarget);
-                  setFolderMenu((current) => (current ? null : at));
-                }}
-              >
-                <Icon name="folder" size={14} />
-                <span>{inFolder ?? 'All folders'}</span>
-                <Icon name="down" size={13} stroke={2} />
-              </button>
+            {!rows.length ? (
+              <div className="box">
+                <div className="bx">
+                  <p className="empty">{loaded || summaries.length ? empty : 'Opening…'}</p>
+                </div>
+              </div>
+            ) : view === 'gallery' ? (
+              <div className="gals">
+                {rows.map((item) => (
+                  <Tile
+                    key={item.brief.id}
+                    item={item}
+                    where={where(item.brief)}
+                    menuOpen={menu?.brief.id === item.brief.id}
+                    onOpen={open}
+                    onMore={more}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="box">
+                <div className="bx brs">
+                  {rows.map((item) => (
+                    <Row
+                      key={item.brief.id}
+                      item={item}
+                      where={where(item.brief)}
+                      by={by(item.brief)}
+                      menuOpen={menu?.brief.id === item.brief.id}
+                      onOpen={open}
+                      onMore={more}
+                    />
+                  ))}
+                </div>
+              </div>
             )}
-          </div>
-        )}
-        {!rows.length ? (
-          <div className="box">
-            <div className="bx">
-              <p className="empty">{loaded || summaries.length ? empty : 'Opening…'}</p>
-            </div>
-          </div>
-        ) : view === 'gallery' ? (
-          <div className="gals">
-            {rows.map((item) => (
-              <Tile
-                key={item.brief.id}
-                item={item}
-                where={where(item.brief)}
-                menuOpen={menu?.brief.id === item.brief.id}
-                onOpen={open}
-                onMore={more}
-              />
-            ))}
-          </div>
-        ) : (
-          <div className="box">
-            <div className="bx brs">
-              {rows.map((item) => (
-                <Row
-                  key={item.brief.id}
-                  item={item}
-                  where={where(item.brief)}
-                  by={by(item.brief)}
-                  menuOpen={menu?.brief.id === item.brief.id}
-                  onOpen={open}
-                  onMore={more}
-                />
-              ))}
-            </div>
-          </div>
+          </>
         )}
       </div>
       {menu && (

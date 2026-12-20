@@ -12,7 +12,6 @@
 //! claude.ai, where sharing is decided.
 
 use std::{
-    collections::HashMap,
     path::{Path, PathBuf},
     process::Stdio,
     sync::LazyLock,
@@ -63,13 +62,6 @@ const FILE: &str = "artifact.html";
 
 static STATUS: LazyLock<Mutex<Option<(Instant, ShareProviderStatus)>>> =
     LazyLock::new(|| Mutex::new(None));
-
-/// Pages just brought over from claude.ai (`claude_import`), by the SHA-256
-/// of the content River Pilot now holds, with their claude.ai address:
-/// linking one as a share records that address instead of publishing the
-/// same content again.
-static IMPORTED: LazyLock<Mutex<HashMap<String, String>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// A claude.ai page's address, as Claude Code reports it.
 pub(crate) static ARTIFACT_URL: LazyLock<Regex> = LazyLock::new(|| {
@@ -317,19 +309,10 @@ fn text_of(content: &Value) -> String {
     }
 }
 
-/// Notes that River Pilot now holds the claude.ai page `url` as content whose
-/// SHA-256 is `sha256`, so that linking it publishes nothing.
-pub(crate) fn imported(sha256: &str, url: &str) {
-    IMPORTED.lock().insert(sha256.to_owned(), url.to_owned());
-}
-
-fn take_imported(sha256: &str) -> Option<String> {
-    IMPORTED.lock().remove(sha256)
-}
-
-/// The pages linked as shares that were brought over from claude.ai, kept in
-/// the provider's local state: River Pilot didn't make them there, so letting
-/// go of the link never deletes them.
+/// The pages linked as shares that an earlier River Pilot brought over from
+/// claude.ai, kept in the provider's local state. River Pilot didn't make
+/// them, and claude.ai artifacts are only looked at now: nothing here is
+/// published over them, and letting go of the link never deletes them.
 fn adopted(state: Option<&str>) -> Vec<String> {
     state
         .and_then(|body| serde_json::from_str::<Value>(body).ok())
@@ -343,14 +326,12 @@ fn adopted(state: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn adopt(core: &Core, url: &str) -> Result<()> {
+/// Whether `url` was brought over from claude.ai.
+fn is_adopted(core: &Core, url: &str) -> Result<bool> {
     crate::artifact_shares::mutate_provider_state(core, PROVIDER_ID, |state| {
-        let mut urls = adopted(state.as_deref());
-        if !urls.iter().any(|seen| same_page(seen, url)) {
-            urls.push(url.to_owned());
-        }
-        *state = Some(json!({ "adopted": urls }).to_string());
-        Ok(())
+        Ok(adopted(state.as_deref())
+            .iter()
+            .any(|seen| same_page(seen, url)))
     })
 }
 
@@ -495,16 +476,6 @@ impl ShareProvider for ClaudeAiShareProvider {
         req: ShareUpload,
     ) -> BoxFuture<'a, Result<ShareRemoteResult>> {
         Box::pin(async move {
-            // A page brought over from claude.ai is there already, as it is.
-            if let Some(url) = take_imported(&req.sha256) {
-                adopt(core, &url)?;
-                return Ok(ShareRemoteResult {
-                    remote_id: url.clone(),
-                    url,
-                    revision: Some(req.revision),
-                    audience_label: Some(AUDIENCE_LABEL.to_owned()),
-                });
-            }
             let url = self.publish_page(&req, None).await.inspect_err(|error| {
                 signed_out(core, error);
             })?;
@@ -528,8 +499,8 @@ impl ShareProvider for ClaudeAiShareProvider {
                 .clone()
                 .filter(|url| ARTIFACT_URL.is_match(url))
                 .context("The claude.ai page to update is not known")?;
-            // What was just brought over from that page is what it holds.
-            if take_imported(&req.sha256).is_some_and(|url| same_page(&url, &existing)) {
+            // A page brought over from claude.ai is never written to.
+            if is_adopted(core, &existing)? {
                 return Ok(ShareRemoteResult {
                     remote_id: existing.clone(),
                     url: existing,
@@ -585,7 +556,7 @@ impl ShareProvider for ClaudeAiShareProvider {
 
 /// Asks the user to sign in with Claude again when `error` says Claude Code
 /// is signed out: only their hands fix it.
-fn signed_out(core: &Core, error: &anyhow::Error) {
+pub(crate) fn signed_out(core: &Core, error: &anyhow::Error) {
     if error.to_string() == NOT_SIGNED_IN {
         *STATUS.lock() = None;
         crate::errors::needs_you(core, SIGN_IN_TITLE, SIGN_IN_TEXT);

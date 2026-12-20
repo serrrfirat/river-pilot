@@ -1147,161 +1147,66 @@
   background: var(--wash);
 }
 
-/* Bringing claude.ai artifacts over: the board's "Bring your sessions" sheet, one flat list. */
-.rp .sheet.cimp {
-  gap: 14px;
+/* The user's claude.ai artifacts, listed to open there, and the copies an earlier import left. */
+.rp .cai-tools {
+  margin-top: -4px;
 }
-.rp .sheet.cimp:focus {
-  outline: none;
+.rp .cai-tools > span:first-child {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
-.rp .cimp-list .imp-g {
-  padding: 4px 0 6px;
+.rp .cai-tools .selbtn:disabled {
+  opacity: 0.6;
 }
-.rp .cimp-list .imp-r {
-  padding-left: 8px;
+.rp .cai-list {
+  margin: 0;
+  list-style: none;
 }
-.rp .cimp-list .imp-r .badge {
-  flex: none;
-  font-style: normal;
+.rp .cai-list > li {
+  border-bottom: 1px solid var(--line);
 }
-.rp .cimp-list .imp-h:disabled,
-.rp .cimp-list .imp-r:disabled {
-  cursor: default;
-  opacity: 0.55;
+.rp .cai-list > li:last-child {
+  border-bottom: 0;
 }
-.rp .cimp-list .imp-h:disabled:hover,
-.rp .cimp-list .imp-r:disabled:hover {
-  background: none;
+.rp .br.cai-r {
+  grid-template-columns: minmax(0, 1fr) auto 16px;
+  border-bottom: 0;
+  text-align: left;
 }
-.rp .cimp-again {
+.rp .br.cai-r > .i {
+  color: var(--mute);
+  transition: color 0.12s;
+}
+.rp .br.cai-r:hover > .i,
+.rp .br.cai-r:focus-visible > .i {
+  color: var(--ink);
+}
+.rp .cai-wait {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--mute);
+  gap: 10px;
 }
-.rp .cimp-again .spin {
-  width: 10px;
-  height: 10px;
-  border-width: 1.5px;
-}
-.rp .cimp-wait {
+.rp .cai-copies {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
-  padding: 34px 8px;
-  border-block: 1px solid var(--line);
-  margin: 0 -20px;
-  font-size: 13.5px;
-  color: var(--mute);
-}
-.rp .cimp-err {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--badbg);
-  color: var(--bad);
-  font-size: 13px;
-  line-height: 1.45;
-}
-.rp .cimp .sh-f > .cimp-run {
-  flex: 1;
-  min-width: 0;
-  margin-right: auto;
-  display: grid;
-  gap: 4px;
-}
-.rp .cimp-run > span:not(.cimp-bar) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ink);
-}
-.rp .cimp-run small {
-  font-size: 12px;
-  color: var(--mute);
-}
-.rp .cimp-bar {
-  display: block;
-  height: 4px;
-  border-radius: 2px;
-  overflow: hidden;
-  background: var(--wash2);
-}
-.rp .cimp-bar i {
-  display: block;
-  height: 100%;
-  min-width: 6%;
-  border-radius: inherit;
-  background: var(--ink);
-  transition: width 0.4s cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.rp .cimp-sum {
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--ink);
-}
-.rp .cimp .box {
-  max-height: 340px;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-.rp .cimp .ord {
-  justify-content: flex-start;
-}
-.rp .cimp .ord.is-miss .ord-i {
-  background: var(--warnbg);
-  color: var(--warn);
-}
-.rp .cimp-in {
-  display: grid;
-  gap: 12px;
-}
-.rp .cimp-in > .ord {
-  padding: 12px;
-  border: 0;
+  gap: 14px;
+  margin: -4px 0 18px;
+  padding: 10px 10px 10px 16px;
   border-radius: 12px;
   background: var(--frame);
   box-shadow: inset 0 0 0 1px var(--line);
-}
-.rp .cimp-in > .ord > .btn {
-  flex: none;
-}
-.rp .cimp-code {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
+  font-size: 13.5px;
+  line-height: 1.45;
   color: var(--mid);
 }
-.rp .cimp-code > div {
-  display: flex;
-  gap: 8px;
-}
-.rp .cimp-code input {
+.rp .cai-copies > span {
   flex: 1;
   min-width: 0;
-  height: 32px;
-  padding: 0 10px;
-  border: 1px solid var(--field);
-  border-radius: 8px;
-  background: var(--card);
-  outline: 0;
-  font-family: var(--mono);
-  font-size: 13px;
+}
+.rp .cai-copies b {
+  font-weight: 600;
   color: var(--ink);
 }
-.rp .cimp-code input:focus {
-  border-color: var(--ink);
-}
-.rp .cimp-code .link {
-  justify-self: start;
-  font-size: 12.5px;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rp .cimp-bar i {
-    transition: none;
-  }
+.rp .cai-copies > .btn {
+  flex: none;
 }

@@ -9,7 +9,7 @@ import { leadOf, projectThreads, threadsIn, titleOf, type Project } from '../dat
 import { isFolded, setFolded } from '../data/panels';
 import { chooseWorkView, workView } from '../data/workView';
 import { go, openSettings, type SettingsPage } from '../data/route';
-import { openClaudeImport } from '../artifacts/ClaudeImportSheet';
+import { showClaudeArtifacts } from '../artifacts/ClaudeShelf';
 import { openImport } from '../pages/ImportSheet';
 import { openSurface } from '../surface';
 import { Icon, type IconName } from '../ui/icons';
@@ -145,20 +145,13 @@ export function Palette({
         side: 'Claude Code, Codex',
         run: openImport,
       },
-      ...(chief
-        ? [
-            {
-              group: 'Do',
-              title: 'Import artifacts from claude.ai',
-              icon: 'download',
-              side: 'Into Artifacts',
-              run: () => {
-                go({ page: 'chief', tab: 'artifacts' });
-                openClaudeImport();
-              },
-            } satisfies Entry,
-          ]
-        : []),
+      {
+        group: 'Do',
+        title: 'See my claude.ai artifacts',
+        icon: 'external',
+        side: 'In Artifacts',
+        run: showClaudeArtifacts,
+      },
       {
         group: 'Do',
         title: 'Search every thread',
@@ -202,7 +195,7 @@ export function Palette({
       run: () => openSettings(page as SettingsPage),
     }));
     return [...places, ...actions, ...settings];
-  }, [projects, crew, closed, artifacts, onNewThread, chief]);
+  }, [projects, crew, closed, artifacts, onNewThread]);
 
   const text = query.trim();
   const shown = useMemo(() => {

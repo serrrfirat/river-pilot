@@ -77,9 +77,9 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     [
       'models',
       'Claude account',
-      'claudeImport',
+      'claudeArtifacts',
       'Artifacts on claude.ai',
-      'import bring over claude.ai artifacts library',
+      'see show list view claude.ai artifacts import',
     ],
     ['models', 'New threads', 'model', 'Model for new threads', 'default model'],
     ['models', 'New threads', 'effort', 'Effort', 'reasoning thinking'],

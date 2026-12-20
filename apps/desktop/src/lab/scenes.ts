@@ -43,7 +43,7 @@ import {
   labArtifacts,
 } from './fixtures/artifacts';
 import { claudeAccountLab } from './fixtures/claudeAccount';
-import { claudeImportLab } from './fixtures/claudeImport';
+import { claudeArtifactsLab } from './fixtures/claudeArtifacts';
 import { dailyLab } from './fixtures/daily';
 import { memoryLab } from './fixtures/memory';
 import { decisionsLab } from './fixtures/decisions';
@@ -197,7 +197,7 @@ function scene(
       provider_limits: { accounts: [], limits: [] },
       provider_wallets: { accounts: [], wallets: [] },
       ...claudeAccountLab(state.snapshot.config),
-      ...claudeImportLab(),
+      ...claudeArtifactsLab(),
       provider_sharing: { accounts: [], offers: [] },
       provider_billing: { accounts: [], billing: [] },
       web_search: { configured: false, today: 0, dailyLimit: 100, threadDailyLimit: 10 },

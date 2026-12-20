@@ -1989,31 +1989,14 @@ impl Store {
         Ok((self.restore_brief_html(saved)?, edit_image_refs))
     }
 
-    /// Notes the claude.ai page brief `id` of `owner` was brought over from,
-    /// in place, without a new revision.
-    pub(crate) fn set_brief_claude_url(&mut self, owner: &str, id: &str, url: &str) -> Result<()> {
-        self.writable(owner)?;
-        let mut brief = rows(
-            &self.conn,
-            "SELECT body FROM artifacts WHERE id=?1 AND thread_id=?2",
-            params![id, owner],
-        )?
-        .pop()
-        .context("Brief not found in this thread")?;
-        brief["claudeUrl"] = json!(url);
-        self.conn.execute(
-            "UPDATE artifacts SET body=?2 WHERE id=?1",
-            params![id, brief.to_string()],
-        )?;
-        Ok(())
-    }
-
-    /// The briefs brought over from claude.ai that are still here: each one's
-    /// claude.ai address, id and owning thread.
-    pub(crate) fn claude_imports(&self) -> Result<Vec<(String, String, String)>> {
+    /// The briefs an earlier River Pilot copied from claude.ai that are still
+    /// here and not archived: each one's id, owning thread and claude.ai
+    /// address.
+    pub(crate) fn claude_copies(&self) -> Result<Vec<(String, String, String)>> {
         let mut statement = self.conn.prepare(&format!(
-            "SELECT json_extract(body, '$.claudeUrl'), id, thread_id FROM artifacts \
-             WHERE json_extract(body, '$.claudeUrl') IS NOT NULL AND {}",
+            "SELECT id, thread_id, json_extract(body, '$.claudeUrl') FROM artifacts \
+             WHERE json_extract(body, '$.claudeUrl') IS NOT NULL \
+             AND coalesce(json_extract(body, '$.archived'), 0) = 0 AND {}",
             crate::records::LIVE_ARTIFACT_PREDICATE
         ))?;
         let found = statement

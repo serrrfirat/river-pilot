@@ -95,16 +95,14 @@ Claude Code get its Artifact tool. Unsharing asks Claude Code to delete the
 page, and says so when it could not. Artifacts on
 claude.ai need a Pro, Max, Team or Enterprise plan.
 
-Signed in, you can also bring the artifacts you made on claude.ai into River
-Pilot: **Import from claude.ai** in the Artifacts library, or **Artifacts on
-claude.ai → Bring over…** under Settings → Models → Claude account in the new
-app. A background `claude` run lists them with its Artifact tool, and one run
-per artifact you pick reads it; River Pilot reads a page only from a file that
-tool said it saved, or from the tool's own answer. While publishing is on, each
-imported artifact is linked to its page without publishing it again, so later
-versions made here go to that page; unsharing one only lets go of the link and
-never deletes a page River Pilot didn't make. See [Bringing artifacts over from
-claude.ai](using-river-pilot.md#bringing-artifacts-over-from-claudeai).
+Signed in, you can also see the artifacts you made on claude.ai: **On
+claude.ai** in the Artifacts tab, or **Artifacts on claude.ai → Show them**
+under Settings → Models → Claude account in the new app. A background `claude`
+run lists them with its Artifact tool. Each opens on claude.ai in your browser;
+nothing is copied into River Pilot. An artifact an earlier version brought over
+from claude.ai stays a copy here: nothing is published over its claude.ai page,
+and deleting the copy leaves that page alone. See [Your artifacts on
+claude.ai](using-river-pilot.md#your-artifacts-on-claudeai).
 
 **Publish artifacts to claude.ai** turns publishing off and on again without
 signing out. **Sign out of Claude** stops publishing and signs Claude Code

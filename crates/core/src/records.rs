@@ -1926,7 +1926,8 @@ impl Store {
             {
                 artifact["folder"] = json!(folder);
             }
-            // Where it was brought over from on claude.ai stays with it.
+            // A copy an earlier River Pilot brought over from claude.ai stays
+            // known as one.
             if let Some(url) = existing
                 .as_ref()
                 .and_then(|v| v.get("claudeUrl"))

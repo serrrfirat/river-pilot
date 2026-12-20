@@ -72,9 +72,9 @@ pub mod chatgpt;
 pub mod claude_code;
 #[cfg(all(test, unix))]
 mod claude_code_tests;
-pub mod claude_import;
+pub mod claude_gallery;
 #[cfg(all(test, unix))]
-mod claude_import_tests;
+mod claude_gallery_tests;
 pub mod client_view;
 pub mod codex_app;
 pub mod compose;

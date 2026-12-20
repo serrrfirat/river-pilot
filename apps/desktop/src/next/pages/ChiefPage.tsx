@@ -29,6 +29,7 @@ export function ChiefPage({
   chief,
   tab,
   artifact,
+  claude = false,
   memory,
   projects,
   needs,
@@ -37,6 +38,8 @@ export function ChiefPage({
   tab: ChiefTab;
   /** The artifact the Artifacts tab has open as a page. */
   artifact?: string;
+  /** The Artifacts tab shows the user's claude.ai artifacts. */
+  claude?: boolean;
   /** The memory the Memory tab opens. */
   memory?: string;
   projects: readonly Project[];
@@ -106,7 +109,7 @@ export function ChiefPage({
     return (
       <>
         {head}
-        <ArtifactsPage chief={chief} projects={projects} artifact={artifact} />
+        <ArtifactsPage chief={chief} projects={projects} artifact={artifact} claude={claude} />
       </>
     );
   if (!chief)
