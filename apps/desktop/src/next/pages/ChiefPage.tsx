@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { act } from '../../api';
 import type { HumanNeed } from '../../NeedsYou';
 import { report, reportUnscoped } from '../../report';
@@ -19,6 +19,8 @@ import { DailyPage, useDailyUnread } from './DailyPage';
 import { declineImportOffer, openImport, useImportOffer, type ImportOffer } from './ImportSheet';
 import { MemoryPage, useMemoryWaiting } from './MemoryPage';
 import { modelLabel } from '../ui/models';
+import { useCall } from '../voice/call';
+import { CallBar, TalkButton } from '../voice/CallBar';
 
 /**
  * The Chief of Staff: the one thread that runs the user's projects through
@@ -51,6 +53,11 @@ export function ChiefPage({
   const config = useApp((state) => state.config);
   const ready = useApp((state) => state.ready);
   const model = modelLabel(chief?.model || config.defaultModel, config);
+  const call = useCall();
+  const onCall = !!chief && call?.threadId === chief.id;
+  // One element per Chief, so the message box's memo holds across renders.
+  const chiefId = chief?.id;
+  const talk = useMemo(() => (chiefId ? <TalkButton threadId={chiefId} /> : null), [chiefId]);
   const waiting = needs.filter((need) => !need.dismissed).length;
   const working = projects.reduce(
     (total, project) => total + projectThreads(project).filter(isWorking).length,
@@ -125,7 +132,11 @@ export function ChiefPage({
         {head}
         <Conversation thread={chief} speaker="chief" />
         <ImportStrip />
-        <Composer thread={chief} placeholder="Message your Chief of Staff" />
+        {onCall ? (
+          <CallBar chief={chief} />
+        ) : (
+          <Composer thread={chief} placeholder="Message your Chief of Staff" beforeSend={talk} />
+        )}
       </div>
       <Beside thread={chief} />
     </div>

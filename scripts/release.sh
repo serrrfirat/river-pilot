@@ -848,6 +848,7 @@ sign_archive() {
   # --deep skips Mach-O files under Contents/Resources; sign the helpers first.
   retry_apple "codesign River Pilot.app" \
     codesign --force --deep --options runtime --timestamp \
+    --entitlements apps/desktop/src-tauri/macos.entitlements \
     --sign "$identity" --keychain "$keychain" \
     "$app/Contents/MacOS/river-pilot-installer" "$app"
   codesign --verify --deep --strict "$app"

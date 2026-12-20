@@ -138,6 +138,7 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("read_artifact_file", Replay::Safe),
     ("ask_artifact_model", Replay::Unsafe),
     ("artifact_tool", Replay::Unsafe),
+    ("start_voice_call", Replay::Unsafe),
     ("export", Replay::Unsafe),
     ("analytics", Replay::Safe),
     ("status_activity", Replay::Safe),
@@ -2831,6 +2832,8 @@ async fn execute_inner(
         "ask_artifact_model" => crate::artifact_model::ask_artifact_model(core, id, &input).await?,
         "artifact_tool" if agent => bail!("Agents read connectors with their own tools"),
         "artifact_tool" => crate::artifact_tools::artifact_tool(core, id, &input).await?,
+        "start_voice_call" if agent => bail!("Only the user starts a voice call"),
+        "start_voice_call" => crate::voice_call::start_voice_call(core, id, &input).await?,
         "artifact_comments" => json!(state.store.lock().artifact_comments(
             id,
             required(&input, "id")?,
@@ -3786,6 +3789,8 @@ async fn execute_inner(
         // A page's question to the model, or its read, changes nothing.
         "ask_artifact_model",
         "artifact_tool",
+        // Opening a voice call changes nothing: what the user says arrives as their messages.
+        "start_voice_call",
         "export",
         "activity",
         "analytics",

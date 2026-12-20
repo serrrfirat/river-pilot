@@ -13,6 +13,7 @@ import { scenes, type Scene, type SceneName } from './scenes';
  * opens one in a mode and a theme, and `&app=next` in the new app (`src/next`).
  * `&artifact=<id>` shows one of the scene's artifacts in its own window instead.
  * `&accent=violet` wears another accent in the new app (green, sky, violet, pink, ink).
+ * `&call=listening` shows a voice call with the Chief in the new app (`LAB_CALLS`).
  * `&width=900` lays it out as a window that wide would, whatever the browser's
  * width: 900 has the workspace pane as a sheet, 480 the thread list too.
  */
@@ -98,6 +99,12 @@ async function open(scene: SceneName) {
   ]);
   await loadCompose();
   mount();
+  const call = params.get('call');
+  if (next && call) {
+    const { LAB_CALLS, showLabCall } = await import('./voiceCall');
+    const state = LAB_CALLS.find((known) => known === call);
+    if (state) showLabCall(state);
+  }
   // A scene that simulates changes by itself from here on; `__riverPilotLab.flight`
   // stops it, starts it again, and makes several things happen at once.
   if (simulates) startFlight(scenes[scene], lab);

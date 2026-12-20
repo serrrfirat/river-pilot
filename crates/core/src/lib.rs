@@ -456,6 +456,7 @@ pub mod user_context;
 mod user_context_tests;
 #[cfg(test)]
 mod video_tests;
+pub mod voice_call;
 pub mod warps;
 #[cfg(test)]
 mod warps_tests;

@@ -7,6 +7,7 @@ import {
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
+  type ReactNode,
 } from 'react';
 import { backend as call } from '../../api';
 import { isPicture } from '../../attachmentPreviews';
@@ -63,14 +64,17 @@ export const Composer = memo(function Composer({
   thread,
   placeholder,
   focus = true,
+  beforeSend,
 }: {
   thread: Thread;
   placeholder: string;
   focus?: boolean;
+  /** A control by Send, such as the Chief's call button. */
+  beforeSend?: ReactNode;
 }) {
   return (
     <FileHost value={fileHost(thread) ?? null}>
-      <Box thread={thread} placeholder={placeholder} focus={focus} />
+      <Box thread={thread} placeholder={placeholder} focus={focus} beforeSend={beforeSend} />
     </FileHost>
   );
 });
@@ -107,10 +111,12 @@ function Box({
   thread,
   placeholder,
   focus,
+  beforeSend,
 }: {
   thread: Thread;
   placeholder: string;
   focus: boolean;
+  beforeSend?: ReactNode;
 }) {
   const fail = useCallback((error: unknown) => reportUnscoped(error), []);
   const config = useApp((state) => state.config);
@@ -541,6 +547,7 @@ function Box({
             open={menu === 'context'}
             onClick={() => toggle('context')}
           />
+          {beforeSend}
           {working && empty ? (
             <button
               className="stop"

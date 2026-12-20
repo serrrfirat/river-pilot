@@ -1,0 +1,220 @@
+/* A call with the Chief (voice/CallBar.tsx), as the design board draws it: the message box turns
+   into the call. The sound bars are the one moving part: they rest while it listens, move with
+   your voice in ink and with the Chief's in its colour (`--lvl`, 0 to 1, written each frame from
+   the audio), and lie flat when muted. */
+
+.rp .cbb.talk {
+  color: var(--ink);
+}
+.rp .cbb.talk:hover {
+  background: var(--wash2);
+}
+
+.rp .call7 {
+  --lvl: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 18px;
+  background: var(--card);
+  box-shadow:
+    inset 0 0 0 1px var(--field),
+    0 8px 22px -14px rgb(0 0 0 / 0.3);
+}
+.rp .call7.is-connecting {
+  animation: call-in 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.rp .call7 .cw {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: var(--wash);
+  color: var(--mid);
+  transition:
+    background 180ms ease-out,
+    color 180ms ease-out;
+}
+.rp .call7 .cw i {
+  --k: 1;
+  width: 3px;
+  height: 18px;
+  border-radius: 2px;
+  background: currentColor;
+  transform: scaleY(calc(0.22 + var(--lvl) * 0.78 * var(--k)));
+  transition: transform 70ms linear;
+}
+.rp .call7 .cw i:nth-child(1) {
+  --k: 0.55;
+}
+.rp .call7 .cw i:nth-child(2) {
+  --k: 0.85;
+}
+.rp .call7 .cw i:nth-child(4) {
+  --k: 0.7;
+}
+.rp .call7 .cw i:nth-child(5) {
+  --k: 0.45;
+}
+.rp .call7.is-live:not([data-who='you']):not([data-who='chief']) .cw i {
+  animation: call-rest 2.4s ease-in-out infinite;
+}
+.rp .call7.is-live .cw i:nth-child(2) {
+  animation-delay: -0.4s;
+}
+.rp .call7.is-live .cw i:nth-child(3) {
+  animation-delay: -0.8s;
+}
+.rp .call7.is-live .cw i:nth-child(4) {
+  animation-delay: -1.2s;
+}
+.rp .call7.is-live .cw i:nth-child(5) {
+  animation-delay: -1.6s;
+}
+.rp .call7.is-connecting .cw i {
+  animation: call-dial 1.1s ease-in-out infinite;
+}
+.rp .call7.is-connecting .cw i:nth-child(2) {
+  animation-delay: 0.12s;
+}
+.rp .call7.is-connecting .cw i:nth-child(3) {
+  animation-delay: 0.24s;
+}
+.rp .call7.is-connecting .cw i:nth-child(4) {
+  animation-delay: 0.36s;
+}
+.rp .call7.is-connecting .cw i:nth-child(5) {
+  animation-delay: 0.48s;
+}
+.rp .call7[data-who='you'] .cw {
+  color: var(--ink);
+  background: var(--wash2);
+}
+.rp .call7[data-who='chief'] .cw,
+.rp .call7.by-chief .cw {
+  color: var(--brand-ink);
+  background: var(--brand);
+}
+.rp .call7.is-muted .cw i {
+  animation: none;
+  transform: scaleY(0.12);
+}
+
+.rp .call7 .cw-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rp .call7 .cw-t b {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.rp .call7 .cw-l {
+  font-size: 13px;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .call7 .cw-l.is-you {
+  color: var(--mid);
+}
+.rp .call7 .cw-c {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+  padding: 0 2px;
+}
+.rp .call7 .cw-mute {
+  box-shadow: inset 0 0 0 1px var(--field);
+}
+.rp .call7 .cw-mute.is-on {
+  background: var(--warnbg);
+  color: var(--warn);
+  box-shadow: none;
+}
+.rp .call7 .cw-end {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 18px;
+  background: var(--bad);
+  color: var(--btnink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.rp .call7 .cw-end:hover {
+  background: color-mix(in srgb, var(--bad) 86%, #000);
+}
+.rp .call7 button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.rp .call7.is-failed {
+  gap: 10px;
+}
+.rp .call7 .cw-alert {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--badbg);
+  color: var(--bad);
+}
+.rp .call7 .cw-fail {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--mid);
+}
+
+@keyframes call-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+}
+@keyframes call-rest {
+  0%,
+  100% {
+    transform: scaleY(0.22);
+  }
+  50% {
+    transform: scaleY(0.42);
+  }
+}
+@keyframes call-dial {
+  0%,
+  100% {
+    transform: scaleY(0.22);
+  }
+  40% {
+    transform: scaleY(0.8);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rp .call7,
+  .rp .call7 .cw i {
+    animation: none !important;
+  }
+}
