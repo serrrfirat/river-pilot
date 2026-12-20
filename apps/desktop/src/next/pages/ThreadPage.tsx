@@ -13,15 +13,10 @@ import { captainOf, projectOfThread, titleOf, type Project } from '../data/model
 import { go, type ThreadTab } from '../data/route';
 import { useApp } from '../data/store';
 import { useSending } from '../data/sending';
-import { Head, StatePill, Tabs } from '../ui/Head';
+import { Head, StatePill } from '../ui/Head';
+import { Icon } from '../ui/icons';
 import { modelLabel } from '../ui/models';
 import { ThreadMenu } from './ThreadMenu';
-
-const TABS = [
-  ['conversation', 'Conversation'],
-  ['instructions', 'Instructions'],
-  ['scratchpad', 'Scratchpad'],
-] as const;
 
 /** Where a thread stands, in the words its header's pill uses. */
 export function threadState(
@@ -121,14 +116,6 @@ export function ThreadPage({
               {model.provider && <span>· {model.provider}</span>}
             </>
           }
-          tabs={
-            <Tabs
-              label="Thread"
-              tabs={TABS}
-              value={tab}
-              onChange={(next) => go({ page: 'thread', id, tab: next }, { replace: true })}
-            />
-          }
           side={
             <>
               <StatePill {...state} />
@@ -159,7 +146,11 @@ export function ThreadPage({
   );
 }
 
-/** Instructions are the user's standing requests; the scratchpad is the thread's own notes. */
+/**
+ * Instructions are the user's standing requests; the scratchpad is the thread's own notes. A
+ * thread is its conversation, as in the Claude app: these open from its "More" menu, and the
+ * way back is at their top.
+ */
 function ThreadDocument({ thread, kind }: { thread: Thread; kind: 'instructions' | 'scratchpad' }) {
   const instructions = kind === 'instructions';
   const saved = (instructions ? thread.instructions : thread.scratchpad) ?? '';
@@ -187,6 +178,14 @@ function ThreadDocument({ thread, kind }: { thread: Thread; kind: 'instructions'
   return (
     <div className="th-body">
       <div className="th-col page-col">
+        <button
+          className="link doc-back"
+          type="button"
+          onClick={() => go({ page: 'thread', id: thread.id }, { replace: true })}
+        >
+          <Icon name="left" size={14} stroke={2} />
+          Back to the conversation
+        </button>
         <div className="doc-head">
           <div>
             <b>{instructions ? 'Thread instructions' : 'Scratchpad'}</b>

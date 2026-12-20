@@ -565,3 +565,16 @@
 .rp .sp .sp-also .link {
   color: var(--ink);
 }
+
+/* Instructions and the scratchpad open from the thread's menu; the way back is at their top */
+.rp .doc-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  color: var(--mid);
+}
+.rp .doc-back:hover {
+  color: var(--ink);
+}

@@ -102,6 +102,34 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
               Open the thread it came from
             </Item>
           )}
+          <Item
+            icon="book"
+            note={
+              thread.instructions?.trim()
+                ? 'What you asked it to always do'
+                : 'Tell it what to always do in this thread'
+            }
+            onClick={() =>
+              run(() =>
+                go({ page: 'thread', id: thread.id, tab: 'instructions' }, { replace: true }),
+              )
+            }
+          >
+            Instructions
+          </Item>
+          <Item
+            icon="sticky"
+            note={
+              thread.scratchpad?.trim()
+                ? 'Its own notes: what’s open, what it waits on'
+                : 'Empty for now: it writes here as it works'
+            }
+            onClick={() =>
+              run(() => go({ page: 'thread', id: thread.id, tab: 'scratchpad' }, { replace: true }))
+            }
+          >
+            Scratchpad
+          </Item>
           <hr />
           {(!thread.published || thread.delegate) && !closed && (
             <Toggle

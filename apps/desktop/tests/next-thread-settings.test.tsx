@@ -275,3 +275,13 @@ it('offers Persistent at the far end where the backend lists it, as Codex does',
   expect(document.querySelector('.eff-note')?.textContent).toContain('much more of your plan');
   await settle();
 });
+
+it('keeps instructions and the scratchpad in the menu, not in tabs over the conversation', () => {
+  render(<Menu />);
+  openMenu();
+  const items = [...document.querySelectorAll('[role="menuitem"]')].map((each) => each.textContent);
+  expect(items.some((text) => text?.startsWith('Instructions'))).toBe(true);
+  expect(items.some((text) => text?.startsWith('Scratchpad'))).toBe(true);
+  click(byText('[role="menuitem"]', 'Scratchpad'));
+  expect(currentPlace().route).toEqual({ page: 'thread', id: 'review', tab: 'scratchpad' });
+});
