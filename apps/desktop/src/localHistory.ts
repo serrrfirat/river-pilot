@@ -119,6 +119,8 @@ export const HISTORY_STORAGE = [
   'river-pilot-next-crew-open',
   'river-pilot-next-place',
   'river-pilot-next-beside',
+  // Which threads the new app closed together as one project, to reopen together.
+  'river-pilot-next-closed-projects',
   EPHEMERAL_BROWSER_SESSION_KEY,
 ];
 

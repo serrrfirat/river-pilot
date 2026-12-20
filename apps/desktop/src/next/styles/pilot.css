@@ -5427,6 +5427,27 @@
   color: #fff;
   background: rgb(255 255 255 / 0.08);
 }
+/* Close on the header you point at or tab into, as on a thread's row; + stays where it was */
+.rp .tg-x {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: 24px;
+  height: 26px;
+  border-radius: 7px;
+  color: #bdbdbd;
+}
+.rp .tg-h:hover .tg-x,
+.rp .tg-h:focus-within .tg-x {
+  display: grid;
+}
+.rp .tg-x:hover {
+  color: #fff;
+  background: rgb(255 255 255 / 0.12);
+}
+.rp .tg-ask {
+  margin: 2px 0 3px;
+}
 .rp .tg-rows {
   display: flex;
   flex-direction: column;
@@ -5680,6 +5701,21 @@
 .rp .cl-t small {
   font-size: 11.5px;
   color: #8a8a8a;
+}
+/* a project closed as one: its hue, its name, and how many threads come back with Reopen */
+.rp .cl.is-project {
+  padding-left: 10px;
+}
+.rp .cl-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: rgb(var(--tg) / 0.75);
+}
+.rp .cl.is-project .cl-t > span {
+  color: #e5e5e5;
+  font-weight: 600;
 }
 .rp .cl-r {
   flex: none;

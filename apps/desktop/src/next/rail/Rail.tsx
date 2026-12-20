@@ -11,7 +11,7 @@ import {
 import type { HumanNeed } from '../../NeedsYou';
 import type { ThreadBranch } from '../../threadTree';
 import type { Thread } from '../../types';
-import { closeThread, createThread, reopen, undoClose, type Closing } from '../data/actions';
+import { closeThread, createThread, reopen } from '../data/actions';
 import {
   isWorking,
   leadOf,
@@ -22,6 +22,15 @@ import {
   type Project,
 } from '../data/model';
 import { isFolded as isPanelFolded, setFolded as setPanelFolded } from '../data/panels';
+import {
+  closeProject,
+  offerUndo,
+  projectCloseCost,
+  reopenProject,
+  undo,
+  useUndoable,
+  type ClosedProject,
+} from '../data/projectClose';
 import { moveProject } from '../data/projectOrder';
 import { useSending } from '../data/sending';
 import { go, openSettings, usePlace } from '../data/route';
@@ -68,22 +77,27 @@ function readFolded(): Set<string> {
  * The sidebar, kept from the classic app: a card per project in its pale
  * hue, threads nested under the thread that started them, one shape per
  * state, a needs-you count per row, a card folds and keeps its counts, and
- * any thread closes from its row. Close asks in place only when it would
- * stop work or take a card out of Needs you; Undo follows for five minutes,
- * and Closed keeps the rest with Reopen.
+ * any thread closes from its row, and any project from its header. Close asks
+ * in place only when it would stop work or take a card out of Needs you; Undo
+ * follows for five minutes, and Closed keeps the rest with Reopen: a project
+ * closed as one reopens as one.
  */
 export const Rail = memo(function Rail({
   projects,
   crew,
   needs,
   closed,
+  closedProjects = [],
   away,
 }: {
   projects: readonly Project[];
   /** The Chief's own threads (the memory agent, its folder's), nested under it, not a project. */
   crew: readonly ThreadBranch[];
   needs: readonly HumanNeed[];
+  /** Every closed thread, those of projects closed as one too. */
   closed: readonly Thread[];
+  /** Projects closed as one, whose threads are all still closed. */
+  closedProjects?: readonly ClosedProject[];
   /** Folded away (⌘B): kept, so it comes back as it was, but out of reach of focus. */
   away: boolean;
 }) {
@@ -93,7 +107,8 @@ export const Rail = memo(function Rail({
   const [search, setSearch] = useState('');
   const [folded, setFolded] = useState(readFolded);
   const [asking, setAsking] = useState<string | null>(null);
-  const [undo, setUndo] = useState<(Closing & { title: string }) | null>(null);
+  const undoable = useUndoable();
+  const threads = useApp((state) => state.threads);
   const [closedOpen, setClosedOpen] = useState(false);
   const [crewOpen, setCrewOpen] = useState(() => localStorage.getItem(CREW_KEY) === '1');
   const searchBox = useRef<HTMLInputElement>(null);
@@ -132,10 +147,10 @@ export const Rail = memo(function Rail({
 
   // Undo stays while the host keeps the way back, five minutes.
   useEffect(() => {
-    if (!undo) return;
-    const timer = setTimeout(() => setUndo(null), 5 * 60_000);
+    if (!undoable) return;
+    const timer = setTimeout(() => offerUndo(null), 5 * 60_000);
     return () => clearTimeout(timer);
-  }, [undo]);
+  }, [undoable]);
 
   const toggleFold = (key: string) =>
     setFolded((current) => {
@@ -157,7 +172,7 @@ export const Rail = memo(function Rail({
       else if (crew.includes(branch)) go({ page: 'chief' }, { replace: true });
     }
     closeThread(thread).then(
-      (closing) => setUndo({ ...closing, title: titleOf(thread) }),
+      (closing) => offerUndo({ title: titleOf(thread), closings: [closing] }),
       reportUnscoped,
     );
   };
@@ -166,6 +181,27 @@ export const Rail = memo(function Rail({
     if (closeCost(branch, counts).text) setAsking(branch.thread.id);
     else close(branch);
   };
+
+  const shutProject = (project: Project) => {
+    setAsking(null);
+    leaveIfInside(project, current, route);
+    void closeProject(project);
+  };
+  const askOrShut = (project: Project) => {
+    if (projectCloseCost(project, counts, isWorking).text) setAsking(`project:${project.key}`);
+    else shutProject(project);
+  };
+
+  // Closed: projects closed as one, then the threads closed on their own.
+  const asOne = useMemo(
+    () => new Set(closedProjects.flatMap((project) => project.threads.map(({ id }) => id))),
+    [closedProjects],
+  );
+  const closedAlone = useMemo(
+    () => closed.filter((thread) => !asOne.has(thread.id)),
+    [closed, asOne],
+  );
+  const closedCount = closedProjects.length + closedAlone.length;
 
   const newThread = startThread;
 
@@ -371,6 +407,8 @@ export const Rail = memo(function Rail({
               onClose={close}
               onKeep={() => setAsking(null)}
               onNew={() => newThread(project)}
+              onAskShut={() => askOrShut(project)}
+              onShut={() => shutProject(project)}
             />
           ))}
           {!projects.length && <p className="rail-empty">No projects yet</p>}
@@ -383,7 +421,7 @@ export const Rail = memo(function Rail({
             <Icon name="plus" size={14} stroke={2} />
             <span>Start a project</span>
           </button>
-          {closed.length > 0 && (
+          {closedCount > 0 && (
             <div className="tg-cl">
               <button
                 className="tg-clh"
@@ -393,11 +431,37 @@ export const Rail = memo(function Rail({
               >
                 <Icon name="down" size={13} stroke={2.2} />
                 <span>Closed</span>
-                <small>{closed.length}</small>
+                <small>{closedCount}</small>
               </button>
               {closedOpen && (
                 <div className="cl-rows">
-                  {closed.slice(0, 60).map((thread) => (
+                  {closedProjects.map((project) => (
+                    <div
+                      className="cl is-project"
+                      key={project.key}
+                      style={{ '--tg': HUES[project.hue % HUES.length] } as CSSProperties}
+                    >
+                      <span className="cl-dot" aria-hidden="true" />
+                      <span className="cl-t">
+                        <span>{project.name}</span>
+                        <small>
+                          {project.threads.length === 1
+                            ? '1 thread'
+                            : `${project.threads.length} threads`}{' '}
+                          · {whenWords(project.at)}
+                        </small>
+                      </span>
+                      <button
+                        className="cl-r"
+                        type="button"
+                        aria-label={`Reopen ${project.name}`}
+                        onClick={() => reopenProject(project, threads)}
+                      >
+                        Reopen
+                      </button>
+                    </div>
+                  ))}
+                  {closedAlone.slice(0, 60).map((thread) => (
                     <div className="cl" key={thread.id}>
                       <span className="cl-t">
                         <span>{titleOf(thread)}</span>
@@ -422,19 +486,12 @@ export const Rail = memo(function Rail({
       <span className="rail-said" role="status">
         {sort.said}
       </span>
-      {undo && (
+      {undoable && (
         <div className="rail-undo" role="status">
           <span>
-            Closed <b>{undo.title}</b>
+            Closed <b>{undoable.title}</b>
           </span>
-          <button
-            type="button"
-            autoFocus
-            onClick={() => {
-              void undoClose(undo);
-              setUndo(null);
-            }}
-          >
+          <button type="button" autoFocus onClick={() => undo(undoable)}>
             Undo
           </button>
         </div>
@@ -547,7 +604,11 @@ function projectOfRoute(
 }
 
 function closedWhen(thread: Thread): string {
-  const at = thread.lastUsedAt ? new Date(thread.lastUsedAt) : undefined;
+  return whenWords(thread.lastUsedAt);
+}
+
+function whenWords(when: string | undefined): string {
+  const at = when ? new Date(when) : undefined;
   if (!at || Number.isNaN(at.getTime())) return 'Closed';
   const days = Math.floor((Date.now() - at.getTime()) / 86_400_000);
   if (days < 1) return 'Today';
@@ -589,6 +650,10 @@ interface CardProps {
   onClose(branch: ThreadBranch): void;
   onKeep(): void;
   onNew(): void;
+  /** Close on the header: asks first when the project has work under way or cards in Needs you. */
+  onAskShut(): void;
+  /** Closes the project, once asked. */
+  onShut(): void;
   /** A press on the header that may become a drag to a new place. */
   onGrab(event: ReactPointerEvent<HTMLElement>, key: string): void;
   /** ⌥↑ or ⌥↓ on the name moves the card a place. */
@@ -601,10 +666,19 @@ function ProjectCard({
   open,
   onFold,
   onNew,
+  onAskShut,
+  onShut,
   onGrab,
   onMoveKey,
   ...row
 }: CardProps) {
+  const asking = row.asking === `project:${project.key}`;
+  const keep = useRef<HTMLButtonElement>(null);
+  const shut = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (asking) keep.current?.focus();
+  }, [asking]);
+  const cost = asking ? projectCloseCost(project, row.counts, isWorking) : undefined;
   const threads = project.roots.flatMap(threadsIn);
   // The project's lead, marked on its row once it runs other threads: the captain.
   const lead = leadOf(project);
@@ -659,6 +733,16 @@ function ProjectCard({
           </span>
         )}
         <button
+          ref={shut}
+          className="tg-x"
+          type="button"
+          aria-label={`Close ${project.name}`}
+          title="Close the project"
+          onClick={onAskShut}
+        >
+          <Icon name="x" size={12} stroke={2.2} />
+        </button>
+        <button
           className="tg-add"
           type="button"
           aria-label={`New thread in ${project.name}`}
@@ -668,6 +752,34 @@ function ProjectCard({
           <Icon name="plus" size={14} stroke={2} />
         </button>
       </div>
+      {cost && (
+        <div
+          className="tr-ask tg-ask"
+          role="group"
+          aria-label={`Close ${project.name}?`}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.stopPropagation();
+              row.onKeep();
+              requestAnimationFrame(() => shut.current?.focus());
+            }
+          }}
+        >
+          <div>
+            <p>
+              <b>Close {project.name}?</b> {cost.text} Every thread in it goes to Closed.
+            </p>
+            <div className="tr-ask-b">
+              <button className="tr-yes" type="button" onClick={onShut}>
+                {cost.stops ? 'Stop and close' : 'Close'}
+              </button>
+              <button ref={keep} className="tr-no" type="button" onClick={row.onKeep}>
+                Keep
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {hasRows && !isFolded && (
         <div className="tg-rows">
           {project.roots.map((branch) => (
@@ -794,4 +906,16 @@ function TreeRow({ branch, parentTitle, captain, closable = true, ...row }: RowP
       )}
     </div>
   );
+}
+
+/** The page on screen gives way to the Chief when the project it is in closes. */
+export function leaveIfInside(
+  project: Project,
+  current: string | undefined,
+  route: ReturnType<typeof usePlace>['route'],
+) {
+  const inside =
+    (route.page === 'project' && route.key === project.key) ||
+    (!!current && project.roots.flatMap(threadsIn).some((thread) => thread.id === current));
+  if (inside) go({ page: 'chief' }, { replace: true });
 }

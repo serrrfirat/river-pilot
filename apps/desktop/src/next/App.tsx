@@ -20,6 +20,7 @@ import {
   titleOf,
 } from './data/model';
 import { ordered, useProjectOrder } from './data/projectOrder';
+import { settleClosing, stillClosed, useClosedProjects, useClosing } from './data/projectClose';
 import { useSending } from './data/sending';
 import { useShowChiefMood } from './ui/chief';
 import {
@@ -81,10 +82,17 @@ export function App() {
   const chief = useMemo(() => chiefOf(threads), [threads]);
   // In the order the user dragged them into, on this computer.
   const projectOrder = useProjectOrder();
-  const projects = useMemo(
+  const listed = useMemo(
     () => ordered(projectsOf({ threads, warps, repoUrls }, chief), projectOrder),
     [threads, warps, repoUrls, chief, projectOrder],
   );
+  // A project being closed leaves in the frame it was closed, before its host has moved it.
+  const closing = useClosing();
+  const projects = useMemo(
+    () => (closing.size ? listed.filter((project) => !closing.has(project.key)) : listed),
+    [listed, closing],
+  );
+  useEffect(() => settleClosing(new Set(listed.map((project) => project.key))), [listed]);
   const crew = useMemo(
     () => crewOf({ threads, warps, repoUrls }, chief),
     [threads, warps, repoUrls, chief],
@@ -100,6 +108,9 @@ export function App() {
     [chief, chiefSending],
   );
   useShowChiefMood(chiefNow, needs);
+  // Projects closed as one wait under Closed as one; the rest of Closed is single threads.
+  const closedAsOne = useClosedProjects();
+  const closedProjects = useMemo(() => stillClosed(closedAsOne, threads), [closedAsOne, threads]);
   const closed = useMemo(
     () =>
       threads
@@ -249,6 +260,7 @@ export function App() {
                     crew={crew}
                     needs={needs}
                     closed={closed}
+                    closedProjects={closedProjects}
                     away={railFolded}
                   />
                   <main className="panel" key={settings ? 'settings' : routeKey(route)}>

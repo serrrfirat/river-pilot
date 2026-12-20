@@ -122,16 +122,20 @@ export function projectsOf(state: Sources, chief: Thread | undefined): Project[]
   const warps = state.warps.filter(
     (warp) => !(chief && chief.warp === warp.id) && !STAFF.test(warp.name),
   );
-  const projects: Project[] = warps.map((warp) => {
+  // A warp with every thread closed is a closed project: it waits under Closed, not here.
+  const projects: Project[] = warps.flatMap((warp) => {
     const list = placed(byWarp.get(warp.id) ?? []);
-    return {
-      key: `warp:${warp.id}`,
-      name: warp.name,
-      warp,
-      cwd: list[0] ? workspaceOf(list[0].thread.cwd) : '',
-      roots: list,
-      hue: warp.color,
-    };
+    if (!list.length) return [];
+    return [
+      {
+        key: `warp:${warp.id}`,
+        name: warp.name,
+        warp,
+        cwd: workspaceOf(list[0].thread.cwd),
+        roots: list,
+        hue: warp.color,
+      },
+    ];
   });
   // Threads whose warp this window does not know (a linked host's) join a folder.
   for (const [id, list] of byWarp)

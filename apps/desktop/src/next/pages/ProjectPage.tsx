@@ -12,6 +12,7 @@ import { shortPath } from '../ui/path';
 import { Shape } from '../ui/Shape';
 import { timeOf } from '../ui/time';
 import { DecisionsTab } from './Decisions';
+import { ProjectMenu } from './ProjectMenu';
 import { ProjectUpdates } from './ProjectUpdates';
 
 function waitsOn(project: Project, needs: readonly HumanNeed[]): number {
@@ -110,6 +111,7 @@ export function ProjectPage({
                 Message the {captain ? 'captain' : 'worker'}
               </button>
             )}
+            <ProjectMenu project={project} needs={needs} />
           </>
         }
       />

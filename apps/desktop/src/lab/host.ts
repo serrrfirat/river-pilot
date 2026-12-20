@@ -95,6 +95,42 @@ export function moveRows(rows: Batch, action: Extract<Action, { action: 'move_th
   return { ...rows, entries, through: rows.through + entries.length };
 }
 
+/**
+ * Moves threads to another placement as the host does, so a thread or a project closed in the
+ * lab goes to Closed and comes back: `family` takes the threads under the first one too, as
+ * `place_with_undo` does. Returns the rows that changed.
+ */
+export function placeRows(
+  rows: Batch,
+  ids: readonly string[],
+  placement: Thread['placement'],
+  family = false,
+): Batch {
+  const threads = rows.entries
+    .filter((entry) => entry.tbl === 'threads' && entry.row)
+    .map((entry) => entry.row!.body as Thread);
+  const moving = new Set(ids);
+  for (let grew = family; grew;) {
+    grew = false;
+    for (const thread of threads)
+      if (thread.parent && moving.has(thread.parent) && !moving.has(thread.id)) {
+        moving.add(thread.id);
+        grew = true;
+      }
+  }
+  const changed = threads.filter(
+    (thread) => moving.has(thread.id) && thread.placement !== placement,
+  );
+  const entries = changed.map((thread, index) => ({
+    seq: rows.through + index + 1,
+    tbl: 'threads',
+    key: thread.id,
+    thread: thread.id,
+    row: { id: thread.id, body: { ...thread, placement } },
+  }));
+  return { ...rows, entries, through: rows.through + entries.length };
+}
+
 /** A recorded failure: the host threw this, and the lab throws it again. */
 function replay(answer: unknown, asked?: Record<string, unknown>): unknown {
   // A scene may work an answer out from what was asked, as for a window of time.
@@ -163,6 +199,8 @@ export function installHost(scene: Scene): LabReport {
   };
   // The thread rows as the lab's host holds them, moved by the window's drags.
   let held = scene.commands.rows as Batch | undefined;
+  /** What each Undo the lab handed out takes back. */
+  const undos = new Map<string, { ids: string[]; from: Thread['placement'] }>();
   let previews = 0;
   let saved = 0;
   mockWindows('main');
@@ -213,6 +251,37 @@ export function installHost(scene: Scene): LabReport {
         return scene.transcripts[threadId] ?? { threadId, items: [], related: [], before: null };
       }
       const action = command === 'act' ? (args.action as Action | undefined) : undefined;
+      // Closing, Undo and Reopen move rows as the host's would.
+      if (
+        held &&
+        (action?.action === 'place_with_undo' ||
+          action?.action === 'undo_placement' ||
+          action?.action === 'set_placement')
+      ) {
+        let moved: Batch;
+        if (action.action === 'place_with_undo') {
+          moved = placeRows(held, [action.id], action.placement, true);
+          undos.set(action.token, {
+            ids: moved.entries.map((entry) => entry.key),
+            from: action.from,
+          });
+        } else if (action.action === 'undo_placement') {
+          const taken = undos.get(action.token);
+          undos.delete(action.token);
+          if (!taken) return null;
+          moved = placeRows(held, taken.ids, taken.from);
+        } else moved = placeRows(held, [action.id], action.placement);
+        const latest = new Map(moved.entries.map((entry) => [entry.key, entry]));
+        held = {
+          ...held,
+          through: moved.through,
+          entries: held.entries.map((entry) =>
+            entry.tbl === 'threads' ? (latest.get(entry.key) ?? entry) : entry,
+          ),
+        };
+        void emit('river-pilot-rows', moved);
+        return null;
+      }
       if (held && action?.action === 'move_thread') {
         const moved = moveRows(held, action);
         const latest = new Map(moved.entries.map((entry) => [entry.key, entry]));

@@ -246,7 +246,7 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
   );
 }
 
-function Item({
+export function Item({
   icon,
   note,
   danger,
