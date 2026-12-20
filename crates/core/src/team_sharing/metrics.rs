@@ -49,6 +49,7 @@ pub enum ConnRefuseReason {
     BadHello,
     UnsupportedVersion,
     Revoked,
+    Busy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +93,7 @@ team_counters!(
     connections_refused_bad_hello,
     connections_refused_unsupported_version,
     connections_refused_revoked,
+    connections_refused_busy,
     revocation_recheck_before_welcome,
     revocation_recheck_after_insert,
     revocation_recheck_on_rpc,
@@ -107,6 +109,10 @@ team_counters!(
     outbound_dials_ok,
     outbound_dials_failed,
     outbound_pool_evictions,
+    directory_sync_ok,
+    directory_sync_err,
+    attestation_verified,
+    attestation_rejected,
 );
 
 pub(crate) fn inc(c: &AtomicU64) {
@@ -114,6 +120,14 @@ pub(crate) fn inc(c: &AtomicU64) {
 }
 
 impl TeamMetrics {
+    pub fn record_directory_sync(&self, ok: bool) {
+        inc(if ok {
+            &self.directory_sync_ok
+        } else {
+            &self.directory_sync_err
+        });
+    }
+
     pub fn record_pairing_error(&self, err: &PairAttemptError) {
         use PairAttemptError::*;
         inc(match err {
@@ -133,6 +147,7 @@ impl TeamMetrics {
             BadHello => &self.connections_refused_bad_hello,
             UnsupportedVersion => &self.connections_refused_unsupported_version,
             Revoked => &self.connections_refused_revoked,
+            Busy => &self.connections_refused_busy,
         });
     }
 

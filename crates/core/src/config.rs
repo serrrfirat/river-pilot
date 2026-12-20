@@ -993,9 +993,8 @@ impl ProviderOverflow {
 pub struct Updates {
     /// On unless the user turns it off.
     pub automatic: bool,
-    /// Whether the first-launch card has asked about it, whatever else the
-    /// card asks, so it asks once even in a build with nothing else to
-    /// offer.
+    /// Whether an older build's first-launch card asked about it. Nothing
+    /// asks now; kept so an `updates.toml` that holds it still reads.
     pub asked: bool,
 }
 
@@ -1719,6 +1718,7 @@ impl Default for Config {
                 ("gemini-3.8-flash", 1_000_000),
                 ("gemini-4-*", 1_000_000),
                 ("gemini-4-argon", 1_048_576),
+                ("gemini-helium", 1_000_000),
                 ("gpt-*", 272_000),
                 ("gpt-5.5", 400_000),
                 ("moonshotai/Kimi-K3.1-Pro", 200_000),
@@ -1733,7 +1733,7 @@ impl Default for Config {
                 {
                     context_windows.push(1_000_000);
                 }
-                if matches!(model, "gemini-3.8-flash" | "gemini-4-*") {
+                if matches!(model, "gemini-3.8-flash" | "gemini-4-*" | "gemini-helium") {
                     context_windows.push(200_000);
                 }
                 let windows = if model.starts_with("claude-") && window < 1_000_000 {

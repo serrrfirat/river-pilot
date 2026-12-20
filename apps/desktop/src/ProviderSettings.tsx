@@ -7,10 +7,16 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { backend } from './api';
+import { ProviderGlyph, ProviderGuide } from './ProviderSheet';
+import { SavedResets } from './SavedResets';
 import { AddProvider } from './AddProvider';
 import {
   AccountControls,
+  ChatgptUsageLink,
+  planName,
+  readyChatgpt,
   type ChatgptAccount,
   type ChatgptStatus,
   useChatgptOffered,
@@ -25,8 +31,14 @@ import { modelCount, problemLabel, problemText } from './providerCheck';
 import { groupLead, providerGroups } from './providerGroups';
 import { ProviderBillingCard } from './ProviderBillingCard';
 import { refreshProviderBilling, useAccountBilling } from './providerBilling';
-import { ProviderLimitsCard, ProviderLimitsInline } from './UsageLimits';
-import { refreshProviderLimits, useAccountLimits } from './providerLimits';
+import {
+  CreditBalance,
+  LastChecked,
+  ProviderLimitsInline,
+  ProviderLimitPools,
+  RefreshButton,
+} from './UsageLimits';
+import { refreshProviderLimits, useProviderLimits } from './providerLimits';
 import { ProviderWalletCard, ProviderWalletInline } from './ProviderWallet';
 import { refreshProviderWallets, useAccountWallet } from './providerWallets';
 import { markPreset, ProviderIcon } from './ProviderIcon';
@@ -35,6 +47,7 @@ import type {
   ModelList,
   ProviderApi,
   ProviderConfig,
+  ProviderLimits,
   ProviderPreset,
   SignInConfig,
   Thread,
@@ -331,7 +344,9 @@ export function rowStatus(
     if (!status.ready) return { text: 'Account not ready', tone: 'warn' };
   }
   const error = catalog.list?.errors.find((entry) => ids.has(entry.endpoint))?.error;
-  const who = account?.status?.email ? `${account.status.email} · ` : account ? 'Signed in · ' : '';
+  const who = account
+    ? `${planName(account.status?.plan) || account.status?.email || 'Signed in'} · `
+    : '';
   if (error) return { text: `${who}${problemLabel(error, local)}`, tone: 'error', error };
   const unavailable = catalog.list?.unavailable?.find((entry) => ids.has(entry.provider));
   if (unavailable && !account)
@@ -391,6 +406,7 @@ export interface ProviderCatalog {
  * on blur, as Settings' other fields do.
  */
 export function ProviderSettings({
+  toolbar,
   initialProvider,
   providers,
   saved,
@@ -407,6 +423,7 @@ export function ProviderSettings({
   saving,
   fail,
 }: {
+  toolbar?: HTMLElement | null;
   initialProvider?: string;
   providers: ProviderConfig[];
   saved: ProviderConfig[];
@@ -459,6 +476,7 @@ export function ProviderSettings({
     return signIn && (() => void saveSignIn(account, signIn));
   };
   const groups = providerGroups(providers);
+  const readings = useProviderLimits();
   // A group moves past the next whole group, its providers together.
   const move = (at: number, by: number) => {
     const next = [...groups];
@@ -466,7 +484,7 @@ export function ProviderSettings({
     next.splice(at + by, 0, moved);
     void save(next.flat());
   };
-  /** Opens the row of the provider `id` leads, and brings it into view. */
+  // Open the group the status bar or Add provider sheet linked to.
   const show = (id: string) => {
     setOpen(id);
     requestAnimationFrame(() => {
@@ -487,16 +505,31 @@ export function ProviderSettings({
       disabled={saving || !addable}
       onClick={() => setAdding(true)}
     >
+      <ProviderGlyph name="add" />
       Add provider
     </button>
   );
+  const tools = groups.length > 0 && (
+    <div className="provider-intro">
+      <RefreshButton
+        label="Refresh providers"
+        disabled={saving}
+        refresh={() =>
+          Promise.allSettled([
+            catalog.refetch(),
+            refreshProviderLimits(true),
+            refreshProviderBilling(),
+            refreshProviderWallets(true),
+          ])
+        }
+      />
+      {add}
+    </div>
+  );
   return (
     <>
-      <SettingsGroup title="Providers">
-        <div className="settings-row provider-intro">
-          <p className="muted">Where your models come from. Each provider adds its own.</p>
-          {groups.length > 0 && add}
-        </div>
+      <SettingsGroup>
+        {toolbar ? createPortal(tools, toolbar) : tools}
         {groups.length === 0 ? (
           <div className="provider-empty">
             <p role="status">No providers yet. Add one to choose models for your threads.</p>
@@ -531,36 +564,37 @@ export function ProviderSettings({
                   void save(providers.filter((other) => !group.includes(other)));
                 },
                 fail,
-                details: (
-                  <>
-                    <label data-search={`providers.${provider.id}.name`}>
-                      <span>Name</span>
-                      <Field
-                        label={`${provider.id} name`}
-                        saved={savedOf(provider.id)?.name}
-                        value={provider.name ?? ''}
-                        placeholder={provider.id}
-                        allowEmpty
-                        disabled={saving}
-                        edit={(name) => stage(changed(index, { name }))}
-                        commit={(name) => update(index, { name })}
-                      />
-                    </label>
-                    {(!account || keyBacked(account)) && (
-                      <label data-search={`providers.${provider.id}.credential`}>
-                        <span>Key</span>
-                        <CredentialField
-                          provider={provider}
-                          saved={savedOf(provider.id)?.credential}
-                          disabled={saving}
-                          edit={(credential) =>
-                            stage(changed(index, { credential, tokenId: undefined }))
-                          }
-                          commit={(credential) => update(index, { credential, tokenId: undefined })}
-                        />
-                      </label>
-                    )}
-                  </>
+                nameField: (
+                  <label
+                    className="provider-name-field"
+                    data-search={`providers.${provider.id}.name`}
+                  >
+                    <span>Name</span>
+                    <Field
+                      label={`${provider.id} name`}
+                      saved={savedOf(provider.id)?.name}
+                      value={provider.name ?? ''}
+                      placeholder={provider.id}
+                      allowEmpty
+                      disabled={saving}
+                      edit={(name) => stage(changed(index, { name }))}
+                      commit={(name) => update(index, { name })}
+                    />
+                  </label>
+                ),
+                credential: (!account || keyBacked(account)) && (
+                  <label data-search={`providers.${provider.id}.credential`}>
+                    <span>Key</span>
+                    <CredentialField
+                      provider={provider}
+                      saved={savedOf(provider.id)?.credential}
+                      disabled={saving}
+                      edit={(credential) =>
+                        stage(changed(index, { credential, tokenId: undefined }))
+                      }
+                      commit={(credential) => update(index, { credential, tokenId: undefined })}
+                    />
+                  </label>
                 ),
                 advanced: group.length === 1 && (
                   // A group's providers each have their own base URL, set by its
@@ -641,6 +675,7 @@ export function ProviderSettings({
                   key={provider.id}
                   {...row}
                   account={chatgpt}
+                  limits={readings?.find((entry) => entry.account === account)}
                   accountId="chatgpt"
                   label={label}
                   connectLabel="Sign in with ChatGPT"
@@ -651,6 +686,7 @@ export function ProviderSettings({
                   key={provider.id}
                   {...row}
                   account={account}
+                  limits={readings?.find((entry) => entry.account === account)}
                   label={label}
                   unavailable={unavailable}
                   autoOverflowToWallet={autoOverflowToWallet}
@@ -661,17 +697,7 @@ export function ProviderSettings({
           </div>
         )}
         {catalog.error && <p role="alert">{catalog.error}</p>}
-        <details className="settings-more">
-          <summary>How providers work</summary>
-          <p className="muted">
-            A model is a provider and a model it serves, shown as <code>provider/model</code>. A
-            model named without its provider runs on the first provider in this list that lists it,
-            so order matters: move a provider up in its settings. You can add more than one of a
-            kind, each under its own name. A key can be stored here, read from an environment
-            variable (<code>env:VAR</code>) or from a file (<code>file:PATH</code>); a stored key is
-            never shown again.
-          </p>
-        </details>
+        <ProviderGuide />
       </SettingsGroup>
       {adding && addable && (
         <AddProvider
@@ -715,8 +741,8 @@ interface RowProps {
   move(by: number): void;
   remove(): void;
   fail(error: unknown): void;
-  /** Its own settings: the name and the key. */
-  details: ReactNode;
+  nameField: ReactNode;
+  credential: ReactNode;
   /** Settings few need, under Advanced. */
   advanced: ReactNode;
 }
@@ -725,6 +751,7 @@ interface RowProps {
 function AccountRow({
   account,
   accountId,
+  limits,
   label,
   connectLabel,
   unavailable,
@@ -734,6 +761,7 @@ function AccountRow({
 }: RowProps & {
   account: ChatgptAccount;
   accountId: string;
+  limits?: ProviderLimits;
   label: string;
   connectLabel?: string;
   /** Shown in place of account controls while its sign-in is missing or still being checked. */
@@ -741,10 +769,11 @@ function AccountRow({
   autoOverflowToWallet?: boolean;
   saveAutoOverflowToWallet?(enabled: boolean): Promise<boolean>;
 }) {
+  const searching = useSettingsSearching();
   const { status, act } = account;
   const signedIn = !unavailable && !!status?.signedIn && status.ready;
   const billing = useAccountBilling(signedIn ? accountId : undefined);
-  const limits = useAccountLimits(signedIn ? accountId : undefined);
+  const identity = !unavailable && readyChatgpt(account);
   const wallet = useAccountWallet(signedIn ? accountId : undefined);
   const supportsWallet = !!row.preset?.wallet;
   if (unavailable)
@@ -753,13 +782,12 @@ function AccountRow({
     <ProviderRow
       {...row}
       status={rowStatus(row.group, row.catalog, account)}
+      footer={identity && limits && !limits.credits && <LastChecked limits={limits} />}
       summaryExtra={
-        !row.open && signedIn ? (
-          wallet ? (
-            <ProviderWalletInline wallet={wallet} />
-          ) : limits ? (
-            <ProviderLimitsInline limits={limits} />
-          ) : undefined
+        identity && limits ? (
+          <ProviderLimitsInline limits={limits} />
+        ) : !row.open && signedIn && wallet ? (
+          <ProviderWalletInline wallet={wallet} />
         ) : undefined
       }
       action={
@@ -794,6 +822,31 @@ function AccountRow({
             connectLabel={connectLabel}
             heading={false}
           />
+          {identity && !!limits?.pools?.length && <ProviderLimitPools limits={limits} />}
+          {identity && limits && <CreditBalance limits={limits} />}
+          {identity && accountId === 'chatgpt' && !limits && (
+            <div className="usage-missing">
+              <span>No usage reading yet</span>
+              <ChatgptUsageLink />
+            </div>
+          )}
+          {accountId === 'chatgpt' && identity && <SavedResets />}
+          {accountId === 'chatgpt' && identity && (
+            <details className="settings-more usage-history" open={searching || undefined}>
+              <summary>Credits and history</summary>
+              {limits && <ChatgptUsageLink />}
+              <p className="muted">
+                Use the same account and workspace in your browser. River Pilot shows the last
+                reading from ChatGPT for up to 15 minutes. For history, open Codex in ChatGPT
+                Desktop and go to Settings → Usage &amp; billing.
+              </p>
+              <p className="muted">
+                For credit usage, choose Analytics → Credits history. Under Usage limit resets,
+                choose Available to see limit resets and expiration dates, or History for resets
+                received or used in the past 30 days. Paid and global resets aren’t listed there.
+              </p>
+            </details>
+          )}
           {signedIn && wallet && (
             <ProviderWalletCard
               wallet={wallet}
@@ -811,7 +864,6 @@ function AccountRow({
           {signedIn && billing && (
             <ProviderBillingCard key={`${billing.account}:${billing.signIn}`} billing={billing} />
           )}
-          {signedIn && limits && <ProviderLimitsCard limits={limits} />}
         </>
       }
     />
@@ -827,6 +879,7 @@ function OAuthRow({
   ...row
 }: RowProps & {
   account: string;
+  limits?: ProviderLimits;
   label: string;
   unavailable?: { status?: RowStatus; notice?: ReactNode };
   autoOverflowToWallet?: boolean;
@@ -862,16 +915,19 @@ function ProviderRow({
   move,
   remove,
   fail,
-  details,
+  nameField,
+  credential,
   advanced,
   status: given,
   summaryExtra,
   action,
   account,
   notice,
+  footer,
 }: RowProps & {
   status?: RowStatus;
-  /** Compact metadata shown beside the chevron while collapsed (e.g. usage limits summary). */
+  footer?: ReactNode;
+  /** Usage meters or wallet summary beside the provider name. */
   summaryExtra?: ReactNode;
   /** What to do about its state, beside it: Sign in. */
   action?: ReactNode;
@@ -885,7 +941,6 @@ function ProviderRow({
   const searching = useSettingsSearching();
   const shown = open || searching;
   const [confirming, setConfirming] = useState(false);
-  const [checking, setChecking] = useState(false);
   const local = preset?.connect === 'local';
   const status = given ?? rowStatus(group, catalog, undefined, local);
   const detailsId = `provider-details-${provider.id}`;
@@ -899,6 +954,7 @@ function ProviderRow({
       untitled
       className="provider-row"
       data-provider={provider.id}
+      data-search-also={summaryExtra ? 'Usage limits' : undefined}
       data-open={shown || undefined}
     >
       {/* The row's own heading: search shows it with any of its settings that match. */}
@@ -936,10 +992,43 @@ function ProviderRow({
       </div>
       {shown && (
         <SettingsGroup title={name} untitled className="provider-details" id={detailsId}>
+          <div className="provider-edit-row">
+            {nameField}
+            <div className="provider-actions" data-search="Move up Move down Remove">
+              <button
+                type="button"
+                disabled={saving || first}
+                title="Move up"
+                aria-label={`Move ${provider.id} up`}
+                onClick={() => move(-1)}
+              >
+                <ProviderGlyph name="up" />
+              </button>
+              <button
+                type="button"
+                disabled={saving || last}
+                title="Move down"
+                aria-label={`Move ${provider.id} down`}
+                onClick={() => move(1)}
+              >
+                <ProviderGlyph name="down" />
+              </button>
+              <button
+                type="button"
+                className="danger"
+                title="Remove"
+                disabled={saving || confirming}
+                aria-label={`Remove ${provider.id}`}
+                onClick={() => (using > 0 ? setConfirming(true) : remove())}
+              >
+                <ProviderGlyph name="remove" />
+              </button>
+            </div>
+          </div>
           {notice}
           {preset && <PresetNotice preset={preset} fail={fail} />}
           {account}
-          {details}
+          {credential}
           {status.error && (
             <ErrorDetails
               message={problemText(status.error, {
@@ -952,7 +1041,12 @@ function ProviderRow({
           )}
           {advanced || group.length > 1 ? (
             <details className="settings-more" open={searching || undefined}>
-              <summary>Advanced</summary>
+              <summary>
+                Advanced
+                <span className="muted">
+                  {group.length > 1 ? `${group.length} APIs` : 'Base URL'}
+                </span>
+              </summary>
               <div className="provider-advanced">
                 {advanced}
                 <p className="muted">
@@ -962,7 +1056,7 @@ function ProviderRow({
               </div>
             </details>
           ) : null}
-          {confirming ? (
+          {confirming && (
             <div className="provider-confirm" role="group" aria-label={`Remove ${name}`}>
               <p>
                 {using === 1 ? '1 thread uses' : `${using} threads use`} {name}. It will need
@@ -983,45 +1077,8 @@ function ProviderRow({
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="row provider-actions">
-              <button
-                type="button"
-                disabled={saving || checking}
-                onClick={() => {
-                  setChecking(true);
-                  void catalog.refetch().finally(() => setChecking(false));
-                }}
-              >
-                {checking ? 'Checking…' : 'Check again'}
-              </button>
-              <button
-                type="button"
-                disabled={saving || first}
-                aria-label={`Move ${provider.id} up`}
-                onClick={() => move(-1)}
-              >
-                Move up
-              </button>
-              <button
-                type="button"
-                disabled={saving || last}
-                aria-label={`Move ${provider.id} down`}
-                onClick={() => move(1)}
-              >
-                Move down
-              </button>
-              <button
-                type="button"
-                className="danger"
-                disabled={saving}
-                aria-label={`Remove ${provider.id}`}
-                onClick={() => (using > 0 ? setConfirming(true) : remove())}
-              >
-                Remove
-              </button>
-            </div>
           )}
+          {footer}
         </SettingsGroup>
       )}
     </SettingsGroup>

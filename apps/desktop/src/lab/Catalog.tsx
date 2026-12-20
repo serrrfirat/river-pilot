@@ -66,6 +66,7 @@ export const groups: Record<string, SceneName[]> = {
     'chief-decisions',
     'thread-decisions',
     'decisions',
+    'thread-decision',
   ],
   'Settings & models': [
     'settings',
