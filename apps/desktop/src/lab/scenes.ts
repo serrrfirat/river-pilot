@@ -47,6 +47,7 @@ import { claudeArtifactsLab } from './fixtures/claudeArtifacts';
 import { dailyLab } from './fixtures/daily';
 import { memoryLab } from './fixtures/memory';
 import { decisionsLab } from './fixtures/decisions';
+import { usageAnalytics, usageProviders } from './fixtures/usage';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
 import palette from './fixtures/palette.json';
@@ -573,6 +574,37 @@ function populated(): Scene {
   return { ...base, threads: { ...base.threads, ...threadReads } };
 }
 
+/** Settings › Usage in the new app: two subscriptions' windows, a month of models across four projects. */
+function usageScene(): Scene {
+  const { threadReads, ...state } = crowdedScene(
+    rows,
+    snapshot,
+    transcripts,
+    recorded.threads as Record<string, Record<string, unknown>>,
+  );
+  const base = scene(
+    'Settings › Usage in the new app (open Settings, then Usage): ChatGPT runs out before its week resets, Claude Code lasts, and a month of six models across four projects.',
+    {
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        config: {
+          ...state.snapshot.config,
+          providers: [...usageProviders, ...state.snapshot.config.providers],
+        },
+      },
+    },
+  );
+  return {
+    ...base,
+    threads: {
+      ...base.threads,
+      ...threadReads,
+      '': { ...base.threads[''], ...threadReads[''], analytics: usageAnalytics },
+    },
+  };
+}
+
 /** About eighty threads in four projects, run by a Chief of Staff. */
 function crowded(): Scene {
   const { threadReads, ...state } = crowdedScene(
@@ -970,6 +1002,7 @@ export const scenes = {
   memory: memoryScene(),
   decisions: decisionsScene(),
   crowded: crowded(),
+  usage: usageScene(),
   flight: flight(),
   'chief-hint': { ...opened, about: 'The first invitation to set up a Chief of Staff.' },
   chief: chiefHome(),

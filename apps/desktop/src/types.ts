@@ -2202,6 +2202,8 @@ export interface LatencyCell {
   total?: LatencyHistogram;
   /** Decode speed in tenths of output tokens/sec (`DECODE_TPS_SCALE = 10`). */
   decodeTps?: LatencyHistogram;
+  /** The cell's calls' tokens; missing from older daemons. */
+  tokens?: { input: number; cachedInput: number; cacheWrite: number; output: number };
 }
 
 /** Sparse non-empty per-bucket latency entry referencing `AnalyticsLatency.summary[cell]`. */
@@ -2212,6 +2214,31 @@ export interface LatencyBucket {
   firstVisible?: LatencyHistogram;
   total?: LatencyHistogram;
   decodeTps?: LatencyHistogram;
+  /** The cell's tokens in this bucket; missing from older daemons. */
+  tokens?: number;
+}
+
+/** One latency cell's calls and tokens made by one warp's threads (`analytics::LatencyUse`). */
+export interface LatencyUse {
+  cell: number;
+  warp: string | null;
+  n: number;
+  tokens: number;
+}
+
+/**
+ * One provider's subscription limit window through an analytics window
+ * (`analytics::LimitTrack`): each reading where it changed, as
+ * `[at ms, percent used, resets at ms or 0]`, oldest first.
+ */
+export interface LimitTrack {
+  host: string;
+  provider: string;
+  providerName: string;
+  /** Such as `codex/primary`, `codex/secondary` or `anthropic/5h`. */
+  limit: string;
+  windowMinutes?: number;
+  points: [number, number, number][];
 }
 
 /** Model latency histograms for one analytics window (`analytics::Latency`). */
@@ -2226,6 +2253,10 @@ export interface AnalyticsLatency {
   legacyMissingEffort?: number;
   /** Eligible window calls lacking a recorded `firstVisibleAt` (legacy rows). */
   legacyMissingVisible?: number;
+  /** Each cell's calls and tokens by warp; missing from older daemons. */
+  uses?: LatencyUse[];
+  /** Subscription limit readings, when asked with `limits: true`. */
+  limits?: LimitTrack[];
 }
 
 /** The daemon's `analytics` answer: bucketed series for one window. */

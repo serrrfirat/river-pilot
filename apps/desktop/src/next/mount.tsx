@@ -14,6 +14,7 @@ import './styles/connectors.css';
 import './styles/decisions.css';
 import './styles/threads.css';
 import './styles/settings.css';
+import './styles/usage.css';
 import './styles/chief.css';
 import './styles/daily.css';
 import './styles/memory.css';

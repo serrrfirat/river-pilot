@@ -1662,7 +1662,12 @@ impl Agent {
             && provider.api == crate::provider::Api::ClaudeCode
         {
             let (program, id) = (provider.base_url.trim().to_owned(), id.to_owned());
-            return self.start_claude_code(core, thread, epoch, config, shape, stored, program, id);
+            let leads = crate::provider::group_leads(&config.providers);
+            let lead = leads.get(provider.id.as_str()).copied().unwrap_or(provider);
+            let identity = (lead.id.clone(), lead.display_name().to_owned());
+            return self.start_claude_code(
+                core, thread, epoch, config, shape, stored, program, id, identity,
+            );
         }
         config.validate_context_window(&model, thread.context_window)?;
         let window = shape.window;
@@ -1881,6 +1886,7 @@ impl Agent {
         stored: Stored,
         program: String,
         model: String,
+        provider: (String, String),
     ) -> Result<Handle> {
         anyhow::ensure!(
             !shape.external_team,
@@ -1907,6 +1913,7 @@ impl Agent {
                 instructions: thread.instructions.clone(),
                 read_only,
                 history: stored.history.active,
+                provider: Some(provider),
             },
             events_tx,
         );

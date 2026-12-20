@@ -120,7 +120,16 @@ pub struct Query {
     /// Opt-in so older callers receive zero extra payload bytes.
     #[serde(default)]
     pub latency: bool,
+    /// With `latency`: each provider's subscription limit readings in the
+    /// window ([`Latency::limits`]), from the rate-limit headers its calls'
+    /// answers carried. Opt-in, like `latency`.
+    #[serde(default)]
+    pub limits: bool,
 }
+
+/// The most readings one [`LimitTrack`] holds: a long window keeps every
+/// change at its start and end and thins the ones between.
+pub const MAX_LIMIT_POINTS: usize = 1_500;
 
 /// One completed model call, as much as the series need.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -133,6 +142,91 @@ pub struct Call {
     pub end: i64,
     pub tokens: Tokens,
     pub(crate) latency: Option<CallLatency>,
+    /// The subscription limits the call's answer reported, if any.
+    pub(crate) limits: Option<Box<[LimitSample]>>,
+}
+
+/// One subscription limit window as a call's answer reported it: Codex's
+/// `x-codex-primary-used-percent` family, or Anthropic's
+/// `anthropic-ratelimit-unified-5h-utilization` family.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LimitSample {
+    /// Interned limit id, such as `codex/primary` or `anthropic/7d`.
+    pub id: u32,
+    /// Percent of the window's allowance used, 0 to 100.
+    pub used: f32,
+    /// The window's length in minutes; 0 when the answer did not say.
+    pub minutes: u32,
+    /// When the window resets, in epoch milliseconds; 0 when unknown.
+    pub resets: i64,
+}
+
+/// A [`LimitSample`] before its id is interned.
+#[derive(Clone, Debug, PartialEq)]
+struct RawLimit {
+    id: String,
+    used: f32,
+    minutes: u32,
+    resets: i64,
+}
+
+/// The subscription limits in a call's response headers (a JSON object of
+/// strings), read at `at` (epoch milliseconds) for a relative reset.
+fn limit_readings(headers: &str, at: i64) -> Vec<RawLimit> {
+    let Ok(map) = serde_json::from_str::<BTreeMap<String, Value>>(headers) else {
+        return Vec::new();
+    };
+    let number = |key: &str| {
+        map.get(key)
+            .and_then(|value| match value {
+                Value::String(text) => text.trim().parse::<f64>().ok(),
+                other => other.as_f64(),
+            })
+            .filter(|value| value.is_finite())
+    };
+    let mut found = Vec::new();
+    for key in map.keys() {
+        if let Some(family) = key
+            .strip_prefix("x-")
+            .and_then(|key| key.strip_suffix("-used-percent"))
+            && let Some((limit, lane)) = family.rsplit_once('-')
+            && matches!(lane, "primary" | "secondary")
+            && let Some(used) = number(key)
+        {
+            let resets = number(&format!("x-{family}-reset-at"))
+                .map(|seconds| (seconds * 1_000.0) as i64)
+                .or_else(|| {
+                    number(&format!("x-{family}-reset-after-seconds"))
+                        .map(|after| at + (after * 1_000.0) as i64)
+                });
+            found.push(RawLimit {
+                id: format!("{limit}/{lane}"),
+                used: used.clamp(0.0, 100.0) as f32,
+                minutes: number(&format!("x-{family}-window-minutes"))
+                    .map_or(0, |minutes| minutes.clamp(0.0, f64::from(u32::MAX)) as u32),
+                resets: resets.unwrap_or(0).max(0),
+            });
+        } else if let Some(claim) = key
+            .strip_prefix("anthropic-ratelimit-unified-")
+            .and_then(|key| key.strip_suffix("-utilization"))
+            && let Some(utilization) = number(key)
+        {
+            let minutes = match claim {
+                "5h" => 300,
+                claim if claim.starts_with("7d") => 10_080,
+                _ => 0,
+            };
+            found.push(RawLimit {
+                id: format!("anthropic/{claim}"),
+                used: (utilization * 100.0).clamp(0.0, 100.0) as f32,
+                minutes,
+                resets: number(&format!("anthropic-ratelimit-unified-{claim}-reset"))
+                    .map_or(0, |seconds| (seconds * 1_000.0) as i64)
+                    .max(0),
+            });
+        }
+    }
+    found
 }
 
 /// Compact per-call latency measurements retained in memory (zero heap
@@ -554,6 +648,66 @@ pub struct Latency {
     /// Eligible window calls that lacked a recorded `firstVisibleAt` (legacy rows).
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub legacy_missing_visible: u64,
+    /// Each cell's calls and tokens by the warp of the thread that made
+    /// them: what each model was used for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<LatencyUse>,
+    /// With [`Query::limits`]: each provider's subscription limits as its
+    /// calls' answers reported them through the window.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limits: Vec<LimitTrack>,
+}
+
+/// One cell's calls and tokens made by one warp's threads.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LatencyUse {
+    /// Index into [`Latency::summary`].
+    pub cell: usize,
+    pub warp: Option<String>,
+    pub n: u64,
+    pub tokens: u64,
+}
+
+/// One provider's subscription limit window through a window of time:
+/// each reading where it changed, as `[at, used, resets]` (epoch
+/// milliseconds, percent used, epoch milliseconds or 0), oldest first,
+/// and always the newest.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LimitTrack {
+    pub host: String,
+    pub provider: String,
+    pub provider_name: String,
+    /// Such as `codex/primary`, `codex/secondary` or `anthropic/5h`.
+    pub limit: String,
+    /// The window's length as last reported; missing when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
+    pub points: Vec<(i64, f32, i64)>,
+}
+
+/// A call's tokens summed over a cell's calls.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CellTokens {
+    pub input: u64,
+    pub cached_input: u64,
+    pub cache_write: u64,
+    pub output: u64,
+}
+
+impl CellTokens {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn add(&mut self, tokens: &Tokens) {
+        self.input += tokens.input;
+        self.cached_input += tokens.cached_input;
+        self.cache_write += tokens.cache_write;
+        self.output += tokens.output;
+    }
 }
 
 impl Default for Latency {
@@ -566,6 +720,8 @@ impl Default for Latency {
             missing: Vec::new(),
             legacy_missing_effort: 0,
             legacy_missing_visible: 0,
+            uses: Vec::new(),
+            limits: Vec::new(),
         }
     }
 }
@@ -593,6 +749,9 @@ pub struct LatencyCell {
     /// Decode throughput in tenths of output tokens/sec (`DECODE_TPS_SCALE`).
     #[serde(default, skip_serializing_if = "LogHistogram::is_empty")]
     pub decode_tps: LogHistogram,
+    /// The cell's calls' tokens; missing from older daemons.
+    #[serde(default, skip_serializing_if = "CellTokens::is_empty")]
+    pub tokens: CellTokens,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -609,6 +768,9 @@ pub struct LatencyBucket {
     pub total: LogHistogram,
     #[serde(default, skip_serializing_if = "LogHistogram::is_empty")]
     pub decode_tps: LogHistogram,
+    /// The cell's tokens in this bucket; missing from older daemons.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub tokens: u64,
 }
 
 /// Snapshot of a host's configured providers used to resolve legacy `call`
@@ -1142,7 +1304,17 @@ struct LatencyTally {
     buckets: HashMap<(usize, usize), BucketSketches>,
     legacy_missing_effort: u64,
     legacy_missing_visible: u64,
+    /// Calls and tokens per (cell, warp).
+    uses: HashMap<(usize, Option<String>), (u64, u64)>,
+    /// Tally subscription limit readings ([`Query::limits`]).
+    with_limits: bool,
+    /// Readings per (provider, provider name, limit id): `(at, used,
+    /// minutes, resets)`.
+    limits: HashMap<(String, String, String), Vec<Reading>>,
 }
+
+/// One limit reading as a call reported it: `(at, used, minutes, resets)`.
+type Reading = (i64, f32, u32, i64);
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct LatencyKey {
@@ -1160,9 +1332,17 @@ struct BucketSketches {
     first_visible: LogHistogram,
     total: LogHistogram,
     decode_tps: LogHistogram,
+    tokens: u64,
 }
 
 impl LatencyTally {
+    fn new(with_limits: bool) -> Self {
+        Self {
+            with_limits,
+            ..Self::default()
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
@@ -1209,7 +1389,21 @@ impl LatencyTally {
                     let route = lat.route.unwrap_or(fallback_route);
                     (provider, provider_name, route)
                 };
-            let subagent = threads.get(&call.thread).unwrap_or(&unknown).subagent;
+            let info = threads.get(&call.thread).unwrap_or(&unknown);
+            let subagent = info.subagent;
+            if self.with_limits
+                && let Some(limits) = &call.limits
+            {
+                for sample in limits.iter() {
+                    let Some(id) = strings.get(sample.id) else {
+                        continue;
+                    };
+                    self.limits
+                        .entry((provider.clone(), provider_name.clone(), id.to_owned()))
+                        .or_default()
+                        .push((call.end, sample.used, sample.minutes, sample.resets));
+                }
+            }
             let key = LatencyKey {
                 provider: provider.clone(),
                 provider_name: provider_name.clone(),
@@ -1237,12 +1431,20 @@ impl LatencyTally {
                         first_visible: LogHistogram::default(),
                         total: LogHistogram::default(),
                         decode_tps: LogHistogram::default(),
+                        tokens: CellTokens::default(),
                     });
                     idx
                 }
             };
+            let used = self
+                .uses
+                .entry((cell_index, info.warp.clone()))
+                .or_default();
+            used.0 += 1;
+            used.1 += call.tokens.total();
             let cell = &mut self.summary[cell_index];
             cell.n += 1;
+            cell.tokens.add(&call.tokens);
             if lat.retried {
                 cell.retried += 1;
             }
@@ -1267,6 +1469,7 @@ impl LatencyTally {
                 .buckets
                 .entry((offset + index, cell_index))
                 .or_default();
+            bucket_entry.tokens += call.tokens.total();
             bucket_entry.total.add(lat.total_ms, LATENCY_BUCKET_GAMMA);
             if let Some(ttft) = lat.ttft_ms {
                 bucket_entry.ttft.add(ttft, LATENCY_BUCKET_GAMMA);
@@ -1326,9 +1529,29 @@ impl LatencyTally {
                 first_visible: sketches.first_visible,
                 total: sketches.total,
                 decode_tps: sketches.decode_tps,
+                tokens: sketches.tokens,
             })
             .collect();
         buckets.sort_unstable_by_key(|entry| (entry.bucket, entry.cell));
+        let mut uses: Vec<LatencyUse> = self
+            .uses
+            .into_iter()
+            .map(|((cell, warp), (n, tokens))| LatencyUse {
+                cell: remap[cell],
+                warp,
+                n,
+                tokens,
+            })
+            .collect();
+        uses.sort_unstable_by(|a, b| (a.cell, &a.warp).cmp(&(b.cell, &b.warp)));
+        let mut limits: Vec<LimitTrack> = self
+            .limits
+            .into_iter()
+            .map(|((provider, provider_name, limit), readings)| {
+                limit_track(provider, provider_name, limit, readings)
+            })
+            .collect();
+        limits.sort_by(|a, b| (&a.provider, &a.limit).cmp(&(&b.provider, &b.limit)));
         Latency {
             summary_gamma: LATENCY_SUMMARY_GAMMA,
             bucket_gamma: LATENCY_BUCKET_GAMMA,
@@ -1337,7 +1560,52 @@ impl LatencyTally {
             missing: Vec::new(),
             legacy_missing_effort: self.legacy_missing_effort,
             legacy_missing_visible: self.legacy_missing_visible,
+            uses,
+            limits,
         }
+    }
+}
+
+/// A limit's readings, oldest first, kept where they change: the used
+/// percent by a tenth or more, or the reset by over a minute (a new
+/// window). The newest stays, so the track reaches the last reading.
+fn limit_track(
+    provider: String,
+    provider_name: String,
+    limit: String,
+    mut readings: Vec<Reading>,
+) -> LimitTrack {
+    readings.sort_by_key(|reading| reading.0);
+    let window_minutes = readings
+        .iter()
+        .rev()
+        .map(|reading| reading.2)
+        .find(|minutes| *minutes > 0);
+    let mut points: Vec<(i64, f32, i64)> = Vec::new();
+    let last = readings.len().saturating_sub(1);
+    for (index, (at, used, _, resets)) in readings.into_iter().enumerate() {
+        let changed = points.last().is_none_or(|&(_, kept, kept_resets)| {
+            (used - kept).abs() >= 0.1 || (resets - kept_resets).abs() > 60_000
+        });
+        if changed || index == last {
+            points.push((at, (used * 10.0).round() / 10.0, resets));
+        }
+    }
+    if points.len() > MAX_LIMIT_POINTS {
+        let step = points.len() as f64 / MAX_LIMIT_POINTS as f64;
+        let newest = points[points.len() - 1];
+        points = (0..MAX_LIMIT_POINTS - 1)
+            .map(|index| points[(index as f64 * step) as usize])
+            .chain(std::iter::once(newest))
+            .collect();
+    }
+    LimitTrack {
+        host: String::new(),
+        provider,
+        provider_name,
+        limit,
+        window_minutes,
+        points,
     }
 }
 
@@ -1633,7 +1901,10 @@ const COLUMNS: &str = "seq, thread_id, json_extract(body,'$.kind'), at,
     CASE WHEN json_extract(body,'$.routing.route') IS NULL
          THEN json_extract(body,'$.routing.headers') END,
     json_extract(body,'$.retry') IS NOT NULL
-        OR (CASE WHEN json_type(body,'$.discarded')='array' THEN json_array_length(body,'$.discarded') ELSE 0 END) > 0";
+        OR (CASE WHEN json_type(body,'$.discarded')='array' THEN json_array_length(body,'$.discarded') ELSE 0 END) > 0,
+    CASE WHEN json_extract(body,'$.kind')='call'
+              AND json_extract(body,'$.routing.headers') IS NOT NULL
+         THEN json_extract(body,'$.routing.headers') END";
 
 /// One request event, as [`Replay`] plays it.
 struct Event {
@@ -1672,6 +1943,8 @@ struct Event {
     /// On a `retry` event, whether a retry/discard actually happened (rather
     /// than a retry-cleared marker).
     retry_active: bool,
+    /// The subscription limits a call's response headers reported.
+    limits: Vec<RawLimit>,
 }
 
 impl Event {
@@ -1721,6 +1994,10 @@ impl Event {
             legacy_auth: text(26),
             has_gateway_header: headers_json.as_deref().is_some_and(has_gateway_header_json),
             retry_active: row.get::<_, i64>(28).unwrap_or(0) != 0,
+            limits: match (text(29), text(6).map(|end| millis(&end))) {
+                (Some(headers), Some(Ok(end))) => limit_readings(&headers, end),
+                _ => Vec::new(),
+            },
         }))
     }
 
@@ -1798,6 +2075,20 @@ impl Replay {
                 }
                 let [input, cached, write, output] = event.usage;
                 let latency = self.extract_latency(&event, end, output, legacy_retry);
+                let limits = (!event.limits.is_empty()).then(|| {
+                    event
+                        .limits
+                        .iter()
+                        .filter_map(|limit| {
+                            Some(LimitSample {
+                                id: self.strings.intern(&limit.id)?,
+                                used: limit.used,
+                                minutes: limit.minutes,
+                                resets: limit.resets,
+                            })
+                        })
+                        .collect::<Box<[_]>>()
+                });
                 self.calls.push(Call {
                     seq,
                     thread: event.thread,
@@ -1805,6 +2096,7 @@ impl Replay {
                     end,
                     tokens: Tokens::from_usage(input, cached, write, output),
                     latency,
+                    limits,
                 });
                 true
             }
@@ -1951,9 +2243,10 @@ impl Replay {
             return;
         }
         let mut next = Strings::default();
+        let old = &self.strings;
         let mut remap = |slot: &mut Option<u32>| {
-            if let Some(old) = *slot {
-                *slot = self.strings.get(old).and_then(|value| next.intern(value));
+            if let Some(id) = *slot {
+                *slot = old.get(id).and_then(|value| next.intern(value));
             }
         };
         for call in &mut self.calls {
@@ -1964,6 +2257,17 @@ impl Replay {
                 remap(&mut lat.provider_name);
                 remap(&mut lat.legacy_base_url);
                 remap(&mut lat.legacy_auth);
+            }
+            if let Some(limits) = &mut call.limits {
+                let kept: Box<[LimitSample]> = limits
+                    .iter()
+                    .filter_map(|sample| {
+                        let mut id = Some(sample.id);
+                        remap(&mut id);
+                        Some(LimitSample { id: id?, ..*sample })
+                    })
+                    .collect();
+                call.limits = (!kept.is_empty()).then_some(kept);
             }
         }
         self.strings = next;
@@ -1983,6 +2287,7 @@ impl Replay {
                 end,
                 tokens: Tokens::default(),
                 latency: None,
+                limits: None,
             });
         }
     }
@@ -2399,7 +2704,7 @@ fn read_with(
                 quota,
             )?;
             if query.latency {
-                let mut latency = LatencyTally::default();
+                let mut latency = LatencyTally::new(query.limits);
                 latency.add(
                     host,
                     0,
@@ -2521,7 +2826,7 @@ fn history(
         subagent: vec![0; count],
     };
     let mut searches = SearchTally::default();
-    let mut latency = query.latency.then(LatencyTally::default);
+    let mut latency = query.latency.then(|| LatencyTally::new(query.limits));
     for (range, bounds) in recent.chunks {
         let chunk = buckets.slice(range.clone());
         let mut replay = Replay {
@@ -2690,6 +2995,9 @@ pub fn combine(mut own: Series, me: HostPart, answers: Vec<Answer>) -> Series {
         for cell in &mut mine.summary {
             cell.host = me.host.clone();
         }
+        for track in &mut mine.limits {
+            track.host = me.host.clone();
+        }
     }
     own.hosts.push(me);
     let count = own.count;
@@ -2752,6 +3060,21 @@ pub fn combine(mut own: Series, me: HostPart, answers: Vec<Answer>) -> Series {
                             mine.buckets.push(bucket);
                         }
                     }
+                    mine.uses.extend(
+                        theirs
+                            .uses
+                            .into_iter()
+                            .filter(|used| used.cell < theirs_len)
+                            .map(|used| LatencyUse {
+                                cell: used.cell + base,
+                                ..used
+                            }),
+                    );
+                    mine.limits
+                        .extend(theirs.limits.into_iter().map(|track| LimitTrack {
+                            host: host.clone(),
+                            ..track
+                        }));
                     mine.missing.extend(theirs.missing);
                     mine.legacy_missing_effort += theirs.legacy_missing_effort;
                     mine.legacy_missing_visible += theirs.legacy_missing_visible;

@@ -39,6 +39,7 @@ fn query(from: &str, to: &str, bucket: i64) -> Query {
         hosts: false,
         starts: None,
         latency: false,
+        limits: false,
     }
 }
 
@@ -271,6 +272,7 @@ fn day_buckets_follow_the_local_days_the_window_names_across_a_clock_change() ->
             "2026-11-02T08:00:00Z".into(),
         ]),
         latency: false,
+        limits: false,
     };
     let mut late = Call {
         thread: "a".into(),
@@ -990,6 +992,7 @@ fn a_window_older_than_the_cache_reads_its_calls_from_the_store() -> Result<()> 
         hosts: false,
         starts: None,
         latency: false,
+        limits: false,
     };
     let series = analytics::read(root.path(), &store.host, &query, now, QUOTA)?;
     let lead_group = group(&series, Some("w"), false);
@@ -1221,6 +1224,7 @@ fn the_store_reads_any_window_as_the_cache_does_across_its_chunks() -> Result<()
             hosts: false,
             starts: None,
             latency: false,
+            limits: false,
         };
         let cached = analytics::read(root.path(), &store.host, &query, now, QUOTA)?;
         assert!(
@@ -1304,6 +1308,7 @@ fn window(from: &str, minutes: i64) -> Query {
         hosts: false,
         starts: None,
         latency: false,
+        limits: false,
     }
 }
 
@@ -1839,6 +1844,7 @@ fn combine_merges_multi_host_latency_and_marks_older_peers_missing() -> Result<(
         let mut total = LogHistogram::default();
         total.add(total_ms, LATENCY_SUMMARY_GAMMA);
         LatencyCell {
+            tokens: Default::default(),
             host: host.into(),
             provider: "acme".into(),
             provider_name: "Acme".into(),
@@ -1861,6 +1867,7 @@ fn combine_merges_multi_host_latency_and_marks_older_peers_missing() -> Result<(
     mine.latency = Some(Latency {
         summary: vec![make_cell("local-placeholder", "m1", 800, 2_000)],
         buckets: vec![LatencyBucket {
+            tokens: Default::default(),
             bucket: 0,
             cell: 0,
             ttft: b0,
@@ -1879,6 +1886,7 @@ fn combine_merges_multi_host_latency_and_marks_older_peers_missing() -> Result<(
     peer_new.latency = Some(Latency {
         summary: vec![make_cell("vm-internal-id", "m1", 1_500, 4_000)],
         buckets: vec![LatencyBucket {
+            tokens: Default::default(),
             bucket: 1,
             cell: 0,
             ttft: b1,
@@ -1985,6 +1993,7 @@ fn latency_cache_reclaims_expired_strings_tracks_resolver_in_history_token_and_o
         hosts: false,
         starts: None,
         latency: true,
+        limits: false,
     };
     let _ = analytics::read(
         root.path(),
@@ -2039,6 +2048,7 @@ fn latency_cache_reclaims_expired_strings_tracks_resolver_in_history_token_and_o
             hosts: false,
             starts: None,
             latency: true,
+            limits: false,
         };
         let _ = analytics::read(
             root.path(),
@@ -2098,6 +2108,7 @@ fn latency_cache_reclaims_expired_strings_tracks_resolver_in_history_token_and_o
         hosts: false,
         starts: None,
         latency: true,
+        limits: false,
     };
     let final_now = final_day + ChronoDuration::hours(1);
     let cached = analytics::read(root.path(), &store.host, &final_q, final_now, QUOTA)?;
@@ -2379,6 +2390,7 @@ fn legacy_loopback_gateway_matches_modern_route_and_boundary_retries_survive_cac
         hosts: false,
         starts: None,
         latency: true,
+        limits: false,
     };
 
     // Warm cache (built when cutoff-spanning events were well inside retention),
@@ -2419,5 +2431,162 @@ fn legacy_loopback_gateway_matches_modern_route_and_boundary_retries_survive_cac
             ("relay-model", RouteKind::Gateway),
         ]
     );
+    Ok(())
+}
+
+/// A call made by a thread in warp `warp`: tokens, model, provider, and its
+/// answer's rate-limit headers.
+fn usage_call(
+    store: &Store,
+    thread: &str,
+    end: &str,
+    model: &str,
+    tokens: (u64, u64, u64),
+    headers: serde_json::Value,
+) -> Result<()> {
+    let (input, cached, output) = tokens;
+    record(
+        store,
+        thread,
+        end,
+        json!({
+            "kind": "call",
+            "requestedAt": end,
+            "attemptRequestedAt": end,
+            "startedAt": end,
+            "completedAt": end,
+            "usage": {"input_tokens": input, "cached_input_tokens": cached, "cache_creation_input_tokens": 0, "output_tokens": output},
+            "routing": {
+                "baseUrl": "https://chatgpt.example/backend-api/codex",
+                "model": model,
+                "provider": "chatgpt",
+                "providerName": "ChatGPT",
+                "route": "direct",
+                "auth": "session",
+                "headers": headers
+            }
+        }),
+    )
+}
+
+#[test]
+fn usage_counts_tokens_per_model_and_warp_and_tracks_subscription_limits() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let site = create(&mut store, Some("site"), None)?;
+    let docs = create(&mut store, Some("docs"), None)?;
+    // A Codex reading: used percent, window minutes, reset at (seconds).
+    let codex = |primary: &str, weekly: &str| {
+        json!({
+            "x-codex-primary-used-percent": primary,
+            "x-codex-primary-window-minutes": "300",
+            "x-codex-primary-reset-at": "1793930400",
+            "x-codex-secondary-used-percent": weekly,
+            "x-codex-secondary-window-minutes": "10080",
+            "x-codex-secondary-reset-at": "1794268800",
+            "x-request-id": "req",
+        })
+    };
+    usage_call(
+        &store,
+        &site,
+        "2026-11-05T00:01:00.000Z",
+        "gpt-5.5",
+        (1_000, 400, 100),
+        codex("10", "40"),
+    )?;
+    // Unchanged: kept only as the newest reading when it is the last.
+    usage_call(
+        &store,
+        &site,
+        "2026-11-05T00:02:00.000Z",
+        "gpt-5.5",
+        (500, 0, 50),
+        codex("10", "40"),
+    )?;
+    usage_call(
+        &store,
+        &docs,
+        "2026-11-05T00:03:00.000Z",
+        "gpt-5.5",
+        (300, 0, 30),
+        codex("12", "41"),
+    )?;
+    usage_call(
+        &store,
+        &docs,
+        "2026-11-05T00:04:00.000Z",
+        "claude-sonnet",
+        (2_000, 0, 200),
+        json!({
+            "anthropic-ratelimit-unified-5h-utilization": "0.25",
+            "anthropic-ratelimit-unified-5h-reset": "1793930400",
+            "anthropic-ratelimit-unified-7d-utilization": "0.5",
+        }),
+    )?;
+
+    let now = chrono::DateTime::parse_from_rfc3339("2026-11-05T00:10:00Z")?.to_utc();
+    let mut query = query("00:00", "00:10", 300);
+    query.latency = true;
+    let without = analytics::read(root.path(), &store.host, &query, now, QUOTA)?;
+    assert!(without.latency.as_ref().unwrap().limits.is_empty());
+
+    query.limits = true;
+    let series = analytics::read(root.path(), &store.host, &query, now, QUOTA)?;
+    let chunked = analytics::read_history(root.path(), &store.host, &query, now, QUOTA, 300_000)?;
+    assert_eq!(chunked.latency, series.latency);
+    let latency = series.latency.unwrap();
+
+    let gpt = latency
+        .summary
+        .iter()
+        .position(|cell| cell.model == "gpt-5.5")
+        .unwrap();
+    let tokens = latency.summary[gpt].tokens;
+    assert_eq!(tokens.input, 600 + 500 + 300);
+    assert_eq!(tokens.cached_input, 400);
+    assert_eq!(tokens.output, 180);
+    let uses: Vec<_> = latency
+        .uses
+        .iter()
+        .filter(|used| used.cell == gpt)
+        .map(|used| (used.warp.as_deref(), used.n, used.tokens))
+        .collect();
+    assert_eq!(uses, vec![(Some("docs"), 1, 330), (Some("site"), 2, 1_650)]);
+    assert_eq!(
+        latency
+            .buckets
+            .iter()
+            .filter(|bucket| bucket.cell == gpt)
+            .map(|bucket| bucket.tokens)
+            .sum::<u64>(),
+        1_980
+    );
+
+    let track = |limit: &str| {
+        latency
+            .limits
+            .iter()
+            .find(|track| track.limit == limit)
+            .unwrap_or_else(|| panic!("{limit} tracked"))
+    };
+    let five = track("codex/primary");
+    assert_eq!(five.provider, "chatgpt");
+    assert_eq!(five.window_minutes, Some(300));
+    assert_eq!(
+        five.points,
+        vec![
+            (ms("2026-11-05T00:01:00Z"), 10.0, 1_793_930_400_000),
+            (ms("2026-11-05T00:03:00Z"), 12.0, 1_793_930_400_000),
+        ]
+    );
+    assert_eq!(track("codex/secondary").window_minutes, Some(10_080));
+    let claude = track("anthropic/5h");
+    assert_eq!(
+        claude.points,
+        vec![(ms("2026-11-05T00:04:00Z"), 25.0, 1_793_930_400_000)]
+    );
+    assert_eq!(track("anthropic/7d").points[0].2, 0);
+    assert_eq!(track("anthropic/7d").window_minutes, Some(10_080));
     Ok(())
 }

@@ -78,6 +78,9 @@ pub struct Settings {
     pub artifacts: bool,
     /// MCP servers River Pilot serves the thread, such as its connectors.
     pub mcp: Option<McpSource>,
+    /// The provider the thread's model belongs to, its id and display name:
+    /// stamped on each call's routing, so Analytics and Usage count it.
+    pub provider: Option<(String, String)>,
 }
 
 /// MCP servers River Pilot serves a Claude Code process, beside the user's
@@ -319,6 +322,9 @@ pub fn spawn(
             turn: None,
             blocks: HashMap::new(),
             message_id: None,
+            streaming: None,
+            streamed: Vec::new(),
+            limits: std::collections::BTreeMap::new(),
             transcript: None,
         };
         if let Err(error) = session.run().await {
@@ -374,6 +380,17 @@ struct Session {
     blocks: HashMap<String, usize>,
     /// The Claude message streaming now.
     message_id: Option<String>,
+    /// The streaming message's usage so far: `message_start` names its
+    /// input, `message_delta` its output as it grows.
+    streaming: Option<Value>,
+    /// Messages whose usage came from their stream this turn, so the
+    /// whole message recorded after it does not count it again.
+    streamed: Vec<String>,
+    /// The newest subscription limits Claude Code reported
+    /// (`rate_limit_event`), as the `anthropic-ratelimit-unified-*`
+    /// headers the API sends: carried on each call's routing, so Usage
+    /// reads them the same way it reads a direct call's.
+    limits: std::collections::BTreeMap<String, String>,
     /// The session's transcript and its size when the running process last
     /// finished a turn. Grown since, someone else, such as the thread's
     /// Claude Code terminal, went on with the session: the process, which
@@ -728,6 +745,8 @@ impl Session {
 
     async fn end_turn(&mut self, status: Status) {
         let turn = self.turn.take();
+        self.streamed.clear();
+        self.streaming = None;
         if let Some(Turn {
             input_id,
             reply: Some(item_id),
@@ -771,17 +790,84 @@ impl Session {
             Some("assistant") => self.assistant(&record).await?,
             Some("user") => self.tool_results(&record["message"]).await?,
             Some("result") => self.result(&record).await?,
+            Some("rate_limit_event") => self.rate_limit(&record["rate_limit_info"]),
             _ => {}
         }
         Ok(())
+    }
+
+    /// Notes a subscription limit Claude Code reported. Only a reading with
+    /// its utilization says how much is used; one without leaves the last.
+    fn rate_limit(&mut self, info: &Value) {
+        let Some(kind) = info["rateLimitType"].as_str() else {
+            return;
+        };
+        let claim = match kind {
+            "five_hour" => "5h".to_owned(),
+            "seven_day" => "7d".to_owned(),
+            other => match other.strip_prefix("seven_day_") {
+                Some(model) => format!("7d_{model}"),
+                // Overage and other kinds are not windows of the plan.
+                None => return,
+            },
+        };
+        let Some(utilization) = info["utilization"].as_f64().filter(|u| u.is_finite()) else {
+            return;
+        };
+        let prefix = format!("anthropic-ratelimit-unified-{claim}");
+        self.limits
+            .insert(format!("{prefix}-utilization"), utilization.to_string());
+        if let Some(resets) = info["resetsAt"].as_f64().filter(|at| *at > 0.0) {
+            // Seconds since the epoch, as the header has it; some builds
+            // write milliseconds.
+            let seconds = if resets > 1e11 {
+                resets / 1_000.0
+            } else {
+                resets
+            };
+            self.limits.insert(
+                format!("{prefix}-reset"),
+                (seconds.round() as i64).to_string(),
+            );
+        }
     }
 
     async fn stream_event(&mut self, event: &Value) {
         match event["type"].as_str() {
             Some("message_start") => {
                 self.deliver().await;
+                self.flush_usage().await;
                 self.message_id = event["message"]["id"].as_str().map(str::to_owned);
+                self.streaming = Some(match &event["message"]["usage"] {
+                    usage @ Value::Object(_) => usage.clone(),
+                    _ => json!({}),
+                });
+                // A model call starts: Analytics and Usage time and count it
+                // as they do a call River Pilot makes itself.
+                self.emit(Event::Raw(json!({
+                    "type": "message_start",
+                    "message": {"id": self.message_id.clone().unwrap_or_default()},
+                })))
+                .await;
+                let (provider, provider_name) = self.settings.provider.clone().unzip();
+                self.emit(Event::Answered(crate::responses::Routing {
+                    base_url: self.settings.program.clone(),
+                    model: event["message"]["model"]
+                        .as_str()
+                        .filter(|model| !model.is_empty())
+                        .map(str::to_owned),
+                    provider,
+                    provider_name,
+                    route: Some(crate::responses::RouteKind::Direct),
+                    auth: "claude-code".to_owned(),
+                    headers: self.limits.clone(),
+                    sent_at: Some(std::time::SystemTime::now()),
+                    ..Default::default()
+                }))
+                .await;
             }
+            Some("message_delta") => self.note_usage(&event["usage"]),
+            Some("message_stop") => self.flush_usage().await,
             Some("content_block_start") => {
                 let (Some(message), Some(index)) =
                     (self.message_id.as_deref(), event["index"].as_u64())
@@ -904,10 +990,48 @@ impl Session {
                 _ => {}
             }
         }
-        if let Some(usage) = usage_of(&message["usage"]) {
+        // A streaming message's usage counts once, when its stream ends.
+        if self.streaming.is_some() && self.message_id.as_deref() == Some(&message_id) {
+            self.note_usage(&message["usage"]);
+        } else if !self.streamed.contains(&message_id)
+            && let Some(usage) = usage_of(&message["usage"])
+        {
             self.emit(Event::Usage(usage)).await;
         }
         Ok(())
+    }
+
+    /// Takes the streaming message's newer counts: each grows as it
+    /// streams, so the larger is the newer.
+    fn note_usage(&mut self, usage: &Value) {
+        if let Some(streaming) = self.streaming.as_mut().and_then(Value::as_object_mut)
+            && let Some(counts) = usage.as_object()
+        {
+            for (key, value) in counts {
+                if let Some(count) = value.as_u64()
+                    && streaming
+                        .get(key)
+                        .and_then(Value::as_u64)
+                        .is_none_or(|seen| count >= seen)
+                {
+                    streaming.insert(key.clone(), value.clone());
+                }
+            }
+        }
+    }
+
+    /// Reports the streaming message's usage once: when its stream stops,
+    /// or when the next message or the turn's result comes first.
+    async fn flush_usage(&mut self) {
+        let Some(streaming) = self.streaming.take() else {
+            return;
+        };
+        if let Some(message) = self.message_id.clone() {
+            self.streamed.push(message);
+        }
+        if let Some(usage) = usage_of(&streaming) {
+            self.emit(Event::Usage(usage)).await;
+        }
     }
 
     async fn tool_results(&mut self, message: &Value) -> Result<()> {
@@ -947,6 +1071,10 @@ impl Session {
     }
 
     async fn result(&mut self, record: &Value) -> Result<()> {
+        if self.turn.is_none() {
+            return Ok(());
+        }
+        self.flush_usage().await;
         let Some(turn) = &self.turn else {
             return Ok(());
         };
