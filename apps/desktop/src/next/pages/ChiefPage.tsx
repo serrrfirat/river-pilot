@@ -3,7 +3,9 @@ import type { HumanNeed } from '../../NeedsYou';
 import type { Thread } from '../../types';
 import { ArtifactPane } from '../artifacts/ArtifactPane';
 import { ArtifactsPage, useUnreadArtifacts } from '../artifacts/ArtifactsPage';
-import { closeBeside, useBeside } from '../artifacts/beside';
+import { BROWSER, closeBeside, useBeside } from '../artifacts/beside';
+import { BrowserPane } from '../browser/BrowserPane';
+import { LocalPages } from '../browser/LocalPages';
 import { Composer } from '../conversation/Composer';
 import { Conversation } from '../conversation/Conversation';
 import { isWorking, projectThreads, type Project } from '../data/model';
@@ -141,7 +143,9 @@ export function ChiefPage({
     <div className="tv">
       <div className="tv-main">
         {head}
-        <Conversation thread={chief} speaker="chief" />
+        <LocalPages thread={chief}>
+          <Conversation thread={chief} speaker="chief" />
+        </LocalPages>
         <ImportStrip />
         {onCall ? (
           <CallBar chief={chief} />
@@ -154,10 +158,11 @@ export function ChiefPage({
   );
 }
 
-/** The artifact open beside `thread`'s conversation, if one is. */
+/** The artifact or browser open beside `thread`'s conversation, if one is. */
 export function Beside({ thread }: { thread: Thread }) {
   const open = useBeside(thread.id);
   if (!open) return null;
+  if (open === BROWSER) return <BrowserPane thread={thread} />;
   return (
     <ArtifactPane
       key={open}

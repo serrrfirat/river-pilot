@@ -1,5 +1,6 @@
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { classifyLink } from './linkClassifier';
+import { loopbackUrl } from './loopback';
 import { supportsInternalBrowser } from './workspace';
 
 /** How a surface opens what its links name; a link it has no opener for does not open. */
@@ -14,7 +15,9 @@ export interface LinkOpeners {
    * in the default browser where Settings says so; a failure to open it rejects.
    */
   openBrowserTab?(url: string): Promise<void> | void;
-  /** Forces `http(s)://` URLs to open in the OS default browser even if `openBrowserTab` is set. */
+  /** Opens a page of this machine's own (`localhost`) in the app where supported (macOS). */
+  openLocalPage?(url: string): void;
+  /** Forces `http(s)://` URLs to open in the OS default browser even if `openBrowserTab` or `openLocalPage` is set. */
   externalBrowser?: boolean;
 }
 
@@ -84,6 +87,7 @@ function opener(
     openWarp,
     openRiverPilotLink,
     openBrowserTab,
+    openLocalPage,
     externalBrowser,
   }: LinkOpeners,
 ): (() => Promise<void> | void) | undefined {
@@ -103,6 +107,8 @@ function opener(
       if (!externalBrowser && openBrowserTab && supportsInternalBrowser()) {
         return () => openBrowserTab(safe);
       }
+      const local = openLocalPage && loopbackUrl(safe);
+      if (!externalBrowser && local && supportsInternalBrowser()) return () => openLocalPage(local);
       return () => openUrl(safe);
     }
     case 'contact':

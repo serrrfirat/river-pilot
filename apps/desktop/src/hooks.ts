@@ -147,6 +147,11 @@ export const OpenRiverPilotLink = createContext<((url: string) => void) | undefi
 export const OpenBrowserTab = createContext<((url: string) => Promise<void> | void) | undefined>(
   undefined,
 );
+/**
+ * Opens a page of this machine's own, such as a server an agent started at `localhost`, beside the
+ * conversation that links it. The new app's: its other web links go to the default browser.
+ */
+export const OpenLocalPage = createContext<((url: string) => void) | undefined>(undefined);
 /** The open thread's folder and how its transcript opens a file, for the paths tool calls name. */
 export const ToolFiles = createContext<{ cwd: string; open(path: string): void } | undefined>(
   undefined,

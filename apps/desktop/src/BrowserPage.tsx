@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { invoke as hostInvoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { useUiZoom } from './uiZoom';
@@ -15,6 +15,19 @@ const BLANK = 'about:blank';
 // the ones the host heard from it before.
 let turn = Date.now();
 
+/** The tabs whose pages this window last asked to be on screen. */
+const onScreen = new Set<string>();
+
+/**
+ * Takes every page off screen, for a window about to load its other face: a page is a window of
+ * its own, which would stay over one that knows nothing of it.
+ */
+export async function hideBrowserPages(): Promise<void> {
+  await Promise.allSettled([...onScreen].map((id) => browserCall('browser_hide', id)));
+}
+
+export const anyBrowserPage = () => onScreen.size > 0;
+
 /**
  * Asks the host something of tab `id`'s page. Each ask carries its number, so the host
  * settles on the last one made however they arrive: a page it finishes making after its tab
@@ -26,6 +39,8 @@ export function browserCall<T = void>(
   args: Record<string, unknown> = {},
 ): Promise<T> {
   turn += 1;
+  if (command === 'browser_show') onScreen.add(id);
+  else if (command === 'browser_hide' || command === 'browser_close') onScreen.delete(id);
   return hostInvoke<T>(command, { id, turn, ...args });
 }
 
@@ -135,12 +150,18 @@ export function BrowserPage({
   active,
   update,
   fail,
+  actions,
+  children,
 }: {
   tab: BrowserTab;
   active: boolean;
   /** Keeps the tab's saved address and title in step with its page. */
   update(patch: { url?: string; title?: string }): void;
   fail(error: unknown): void;
+  /** What the surface adds to the end of the address bar. */
+  actions?: ReactNode;
+  /** What the frame holds while no page is shown in it. */
+  children?: ReactNode;
 }) {
   const id = tab.id;
   const frame = useRef<HTMLDivElement>(null);
@@ -204,14 +225,14 @@ export function BrowserPage({
       return;
     }
     let queued = 0;
-    let onScreen = false;
+    let visible = false;
     let asked = '';
     // The picture is taken while the page is on screen and the pointer comes back to the
     // window, which is before anything of the window's can open over the page.
     let moved = 0;
     let resized = 0;
     const picture = () => {
-      if (!onScreen) return;
+      if (!visible) return;
       browserCall<string | null>('browser_snapshot', id)
         .then((taken) => {
           if (taken) setPicture(taken);
@@ -223,7 +244,7 @@ export function BrowserPage({
       const box = frame.current?.getBoundingClientRect();
       if (!box) return;
       const hide = covered(box) || box.width < 1 || box.height < 1;
-      onScreen = !hide;
+      visible = !hide;
       // The same ask as the last is not made again: the frame is looked at often.
       const url = latest.current.url;
       const ask = hide ? 'hide' : [url, box.left, box.top, box.width, box.height].join(' ');
@@ -381,12 +402,15 @@ export function BrowserPage({
           onChange={(event) => setTyped(event.target.value)}
           onFocus={(event) => event.target.select()}
         />
+        {actions}
       </form>
       <div
         className="browser-frame"
         ref={frame}
-        style={picture ? { backgroundImage: `url(${picture})` } : undefined}
-      />
+        style={picture && !children ? { backgroundImage: `url(${picture})` } : undefined}
+      >
+        {children}
+      </div>
     </div>
   );
 }

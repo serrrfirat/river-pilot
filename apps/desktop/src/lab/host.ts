@@ -18,6 +18,13 @@ const accepted = new Set([
   'act',
   'attach_badge',
   'attach_resumed',
+  // The browser's page is a native window, which the lab has none of: its frame stays empty.
+  'browser_close',
+  'browser_hide',
+  'browser_navigate',
+  'browser_show',
+  'browser_snapshot',
+  'browser_step',
   'compose_discard_draft',
   'compose_dismiss',
   'compose_dismiss_answer',
@@ -508,6 +515,8 @@ export function installHost(scene: Scene): LabReport {
         return { session: `lab-preview-${++previews}`, url, sha256: '' };
       }
       if (command === 'page_preview_close' && !(command in scene.commands)) return null;
+      // Every local server answers but the one at port 9999.
+      if (command === 'local_page_answers') return !String(args.url).includes(':9999');
       // A clone takes a moment, then lands in ~/Projects as the host's would.
       if (command === 'clone_repository' && !(command in scene.commands)) {
         const name = repositoryName(String(args.repository ?? ''));

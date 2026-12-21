@@ -17,6 +17,21 @@ export const OPENED_KEY = 'river-pilot-delete-history-opened';
 /** Session-only registry of mode-owned ephemeral browser tab IDs awaiting cleanup across reloads. */
 export const EPHEMERAL_BROWSER_SESSION_KEY = 'river-pilot-ephemeral-browser-tabs';
 
+/** The new app's browser: the page open beside each conversation, by thread (`next/browser/tab.ts`). */
+export const NEXT_BROWSER_KEY = 'river-pilot-next-browser';
+
+/** The ids of the pages the new app's browser has open in `session`. */
+function nextBrowserPages(session: Storage): string[] {
+  try {
+    const saved: unknown = JSON.parse(session.getItem(NEXT_BROWSER_KEY) ?? '{}');
+    return Object.values(saved as Record<string, { id?: unknown } | null>).flatMap((page) =>
+      typeof page?.id === 'string' ? [page.id] : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
 /** Reads and removes any mode-owned ephemeral browser tab IDs saved in `session`. */
 export function drainEphemeralBrowserTabs(session: Storage = sessionStorage): string[] {
   try {
@@ -127,6 +142,7 @@ export const HISTORY_STORAGE = [
   'river-pilot-next-crew-open',
   'river-pilot-next-place',
   'river-pilot-next-beside',
+  NEXT_BROWSER_KEY,
   // Which threads the new app closed together as one project, to reopen together.
   'river-pilot-next-closed-projects',
   // A first message written before a model was connected, waiting to go.
@@ -447,9 +463,9 @@ export async function followHistory({
     if (!known.answers) start();
     const { record } = known;
     if (record.serving && record.id !== null && !settled(record, storage)) {
-      // Close any mode-owned native browser pages before clearing session storage erases their IDs.
+      // Close any mode-owned native browser pages, and the new app's, before clearing session storage erases their IDs.
       if (closeBrowser) {
-        const stalePages = drainEphemeralBrowserTabs(session);
+        const stalePages = [...drainEphemeralBrowserTabs(session), ...nextBrowserPages(session)];
         if (stalePages.length > 0) {
           await Promise.allSettled(stalePages.map((id) => closeBrowser(id)));
         }

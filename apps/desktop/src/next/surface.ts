@@ -51,9 +51,16 @@ export function leaveForChosenSurface(page: Surface): boolean {
 export async function openSurface(surface: Surface): Promise<void> {
   const before = localStorage.getItem(SURFACE_KEY);
   localStorage.setItem(SURFACE_KEY, surface);
-  const { reloadAfterSaving } = await import('../reload');
+  const [{ reloadAfterSaving }, { anyBrowserPage, hideBrowserPages }] = await Promise.all([
+    import('../reload'),
+    import('../BrowserPage'),
+  ]);
+  const leave = () => location.replace(surfaceUrl(surface));
   try {
-    await reloadAfterSaving(() => location.replace(surfaceUrl(surface)));
+    await reloadAfterSaving(() => {
+      if (anyBrowserPage()) void hideBrowserPages().then(leave);
+      else leave();
+    });
   } catch (error) {
     if (before === null) localStorage.removeItem(SURFACE_KEY);
     else localStorage.setItem(SURFACE_KEY, before);

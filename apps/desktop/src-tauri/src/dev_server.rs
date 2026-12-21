@@ -60,6 +60,14 @@ pub async fn dev_server_here(url: String, hub: tauri::State<'_, Hub>) -> Result<
     Ok(daemon_here(&hub.0.state()) && answers(&url).await)
 }
 
+/// Whether anything answers at `url`, a loopback address the user opened in
+/// the browser: the web view shows only a blank page for a server that has
+/// stopped, so the window says so itself.
+#[tauri::command]
+pub async fn local_page_answers(url: String) -> bool {
+    answers(&url).await
+}
+
 /// Whether something accepts a connection at a loopback address `url` names.
 async fn answers(url: &str) -> bool {
     for address in loopback(url) {

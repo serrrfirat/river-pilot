@@ -10,6 +10,7 @@ import './styles/fonts.css';
 import './styles/pilot.css';
 import './styles/app.css';
 import './styles/artifacts.css';
+import './styles/browser.css';
 import './styles/connectors.css';
 import './styles/decisions.css';
 import './styles/threads.css';

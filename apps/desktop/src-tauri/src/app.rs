@@ -1026,6 +1026,7 @@ where
             open_external_file,
             open_image_file,
             crate::dev_server::dev_server_here,
+            crate::dev_server::local_page_answers,
             write_document,
             rename_document,
             watch_document,

@@ -127,6 +127,13 @@ links in a browser tab. Browser tabs are on macOS only, so elsewhere every web
 link already opens in the default browser and Settings does not offer the
 setting.
 
+The new app has the same browser, one page beside each conversation, in the
+place an artifact opens. It stays shut until you open it: from the globe in a
+thread's header, with **Open the browser** in ⌘K, or by clicking a `localhost`
+link in a conversation of a thread on this computer. Every other web link you
+click there opens in your default browser, and with `defaultBrowser = true`
+the `localhost` ones do too.
+
 The setting covers what you open:
 
 - a web link you click in a chat message, a plan or brief, a Markdown or HTML

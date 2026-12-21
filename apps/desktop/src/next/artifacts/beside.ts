@@ -7,6 +7,9 @@ import { isFolded, setFolded } from '../data/panels';
  */
 type Beside = Readonly<Record<string, string>>;
 
+/** Stands in an artifact's place for the thread's browser (`browser/tab.ts`): the pane holds one thing. */
+export const BROWSER = 'browser';
+
 const KEY = 'river-pilot-next-beside';
 const WIDTH_KEY = 'river-pilot-next-artifact-width';
 /** The pane's width before the user drags it: room for a page laid out for reading. */
@@ -83,7 +86,12 @@ export function toggleBeside(thread: string, artifact: string) {
   else openBeside(thread, artifact);
 }
 
-/** The artifact open beside the conversation of `thread`, if any. */
+/** What is open beside the conversation of `thread` now. */
+export function besideOf(thread: string): string | undefined {
+  return beside[thread];
+}
+
+/** The artifact, or `BROWSER`, open beside the conversation of `thread`, if any. */
 export function useBeside(thread: string): string | undefined {
   return useSyncExternalStore(subscribe, () => beside[thread]);
 }

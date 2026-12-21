@@ -45,6 +45,9 @@ import {
 } from './data/route';
 import { appStore, followHost, useApp } from './data/store';
 import { openBeside } from './artifacts/beside';
+import { openBrowser } from './browser/tab';
+import { OPEN_WORKSPACE_BROWSER, supportsInternalBrowser } from '../workspace';
+import type { WorkspaceBrowserRequest } from '../workspace';
 import { ChiefPage } from './pages/ChiefPage';
 import { FirstRun } from './pages/FirstRun';
 import { DecisionCard } from './pages/Decisions';
@@ -249,6 +252,37 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [newThread, guiding]);
 
+  // The conversation on screen, which a browser opens beside; the Chief's when none is.
+  const conversation =
+    route.page === 'thread'
+      ? route.id
+      : route.page === 'chief' && (route.tab ?? 'conversation') === 'conversation'
+        ? chief?.id
+        : undefined;
+  const browseFrom = conversation ?? chief?.id;
+  const showBrowser = useCallback(
+    (threadId: string, url?: string) => {
+      openBrowser(threadId, url);
+      go(threadId === chief?.id ? { page: 'chief' } : { page: 'thread', id: threadId });
+    },
+    [chief?.id],
+  );
+  const browse = useCallback(() => {
+    if (browseFrom) showBrowser(browseFrom);
+  }, [browseFrom, showBrowser]);
+  // "Open in River Pilot tab" in a link's own menu.
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const { url, threadId } = (event as CustomEvent<WorkspaceBrowserRequest>).detail;
+      const beside = conversation ?? threadId ?? chief?.id;
+      if (!beside) return;
+      event.preventDefault();
+      showBrowser(beside, url);
+    };
+    window.addEventListener(OPEN_WORKSPACE_BROWSER, onOpen);
+    return () => window.removeEventListener(OPEN_WORKSPACE_BROWSER, onOpen);
+  }, [conversation, chief?.id, showBrowser]);
+
   // A link to a plan or artifact opens its thread with it beside the conversation.
   const openThread = useCallback((id: string, destination?: Partial<Location>) => {
     go({ page: 'thread', id });
@@ -347,6 +381,7 @@ export function App() {
                     chief={chief}
                     closed={closed}
                     onNewThread={newThread}
+                    onBrowser={browseFrom && supportsInternalBrowser() ? browse : undefined}
                     onClose={() => setPalette(false)}
                   />
                 )}

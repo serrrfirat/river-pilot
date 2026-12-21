@@ -1,5 +1,12 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { OpenBrief, OpenBrowserTab, OpenRiverPilotLink, OpenThread, OpenWarp } from './hooks';
+import {
+  OpenBrief,
+  OpenBrowserTab,
+  OpenLocalPage,
+  OpenRiverPilotLink,
+  OpenThread,
+  OpenWarp,
+} from './hooks';
 import { NavigationContext, type Location } from './navigation';
 import type { LinkOpeners } from './openLink';
 import { currentPlanReference, resolvePlanReference } from './planStore';
@@ -27,7 +34,8 @@ function openResolvedPlan(
 
 /**
  * Builds the full in-app `LinkOpeners` from the surface's navigation contexts
- * (`OpenThread`, `OpenBrief`, `OpenWarp`, `OpenRiverPilotLink`, `OpenBrowserTab`)
+ * (`OpenThread`, `OpenBrief`, `OpenWarp`, `OpenRiverPilotLink`, `OpenBrowserTab`,
+ * `OpenLocalPage`)
  * plus an optional `openDocument` handler. `plan:` / `brief:` / `artifact:`
  * references use the shared plan index synchronously when settled and current,
  * refresh it on demand otherwise, and drop stale completions if the surface
@@ -41,6 +49,7 @@ export function useLinkOpeners(openDocument?: (path: string) => void, active = t
   const openWarp = useContext(OpenWarp);
   const openRiverPilotLink = useContext(OpenRiverPilotLink);
   const openBrowserTab = useContext(OpenBrowserTab);
+  const openLocalPage = useContext(OpenLocalPage);
   const navigation = useContext(NavigationContext);
   const latestOpenThread = useRef(openThread);
   const latestOpenBrief = useRef(openBrief);
@@ -125,6 +134,20 @@ export function useLinkOpeners(openDocument?: (path: string) => void, active = t
             return openBrowserTab(url);
           }
         : undefined,
+      openLocalPage: openLocalPage
+        ? (url) => {
+            supersede();
+            openLocalPage(url);
+          }
+        : undefined,
     };
-  }, [openDocument, openThread, openBrief, openWarp, openRiverPilotLink, openBrowserTab]);
+  }, [
+    openDocument,
+    openThread,
+    openBrief,
+    openWarp,
+    openRiverPilotLink,
+    openBrowserTab,
+    openLocalPage,
+  ]);
 }

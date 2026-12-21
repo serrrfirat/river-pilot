@@ -27,7 +27,7 @@ import { slotStatus } from '../../StatusSlot';
 import { groupWork, type WorkRun } from '../../WorkBlock';
 import { isMac } from '../../keys';
 import { ArtifactCard } from '../artifacts/ArtifactCard';
-import { openBeside } from '../artifacts/beside';
+import { besideOf, BROWSER, openBeside } from '../artifacts/beside';
 import { madeDocument } from '../artifacts/library';
 import { askInBranch, forkThread } from '../data/actions';
 import { isWorking, titleOf } from '../data/model';
@@ -734,7 +734,9 @@ function useOpensNewArtifacts(threadId: string, items: readonly Item[]) {
     for (const { id, at } of made) {
       if (seen.current.has(id)) continue;
       seen.current.add(id);
-      if (at && Date.parse(at) >= opened.current - NEW_ENOUGH_MS) openBeside(threadId, id);
+      // A page the user is on keeps the pane: the artifact waits on its card.
+      if (at && Date.parse(at) >= opened.current - NEW_ENOUGH_MS && besideOf(threadId) !== BROWSER)
+        openBeside(threadId, id);
     }
   }, [threadId, items]);
 }

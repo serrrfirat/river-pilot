@@ -46,6 +46,7 @@ export function Palette({
   chief,
   closed,
   onNewThread,
+  onBrowser,
   onClose,
 }: {
   projects: readonly Project[];
@@ -56,6 +57,8 @@ export function Palette({
   chief: Thread | undefined;
   closed: readonly Thread[];
   onNewThread(): void;
+  /** Opens the browser beside the conversation on screen; absent where there is none to open. */
+  onBrowser?(): void;
   onClose(): void;
 }) {
   const [query, setQuery] = useState('');
@@ -189,6 +192,9 @@ export function Palette({
         icon: 'folder',
         run: () => go({ page: 'start' }),
       },
+      ...(onBrowser
+        ? [{ group: 'Do', title: 'Open the browser', icon: 'globe', run: onBrowser } as const]
+        : []),
       {
         group: 'Do',
         title: 'Bring over sessions',
@@ -248,7 +254,7 @@ export function Palette({
     return [...places, ...actions, ...settings];
     // An artifact opened changes the order under the same summaries; `opened` says when.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, crew, loose, closed, artifacts, shelf, opened, onNewThread]);
+  }, [projects, crew, loose, closed, artifacts, shelf, opened, onNewThread, onBrowser]);
 
   // Each entry's words, split once rather than at every key.
   const found = useMemo(

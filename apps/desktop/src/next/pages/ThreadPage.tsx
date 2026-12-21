@@ -6,6 +6,8 @@ import { reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
 import { Composer } from '../conversation/Composer';
 import { Beside } from './ChiefPage';
+import { BrowserButton } from '../browser/BrowserButton';
+import { LocalPages } from '../browser/LocalPages';
 import { Conversation, type Speaker } from '../conversation/Conversation';
 import { timeOf } from '../ui/time';
 import { markRead } from '../data/actions';
@@ -132,7 +134,7 @@ export function ThreadPage({
                   <span>/</span>
                 </>
               )}
-              {title}
+              <b className="crumb-t">{title}</b>
             </>
           }
           meta={
@@ -148,13 +150,16 @@ export function ThreadPage({
           side={
             <>
               <StatePill {...state} />
+              <BrowserButton thread={thread} />
               <ThreadMenu thread={thread} />
             </>
           }
         />
         {tab === 'conversation' ? (
           <>
-            <Conversation thread={thread} speaker={speaker} hue={project?.hue} />
+            <LocalPages thread={thread}>
+              <Conversation thread={thread} speaker={speaker} hue={project?.hue} />
+            </LocalPages>
             <Composer
               thread={thread}
               placeholder={
