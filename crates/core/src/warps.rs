@@ -26,6 +26,10 @@ const WAIT_RECHECK: Duration = Duration::from_secs(5);
 /// that came before it.
 const WAIT_COALESCE: Duration = Duration::from_millis(25);
 pub(crate) const READER_PERMITS: usize = 4;
+/// What every reviewer is asked to end its report with, under its "Role: reviewer" heading. The
+/// desktop app reads that line (`src/next/data/verdict.ts`) and shows the verdict as one word on
+/// the turn and the pull request, so the user need not open the report to learn it.
+pub(crate) const REVIEW_VERDICT: &str = "End your report with one line of its own: `Verdict: approved` when nothing you found blocks the change, or `Verdict: changes asked` when something must change first. Name the head commit you reviewed in the report.";
 
 /// Which row gives a warp its place. An unmarked move must keep the order
 /// older phones and the desktop use, even if a replica's child arrived first.
@@ -161,7 +165,7 @@ pub enum WarpOp {
         relationship: SpawnRelationship,
         /// Keep the thread alive with a heartbeat tick every tick_minutes.
         persistent: Option<SpawnPersistence>,
-        /// reviewer: recorded in the thread's first message as "Role: reviewer".
+        /// reviewer: recorded in the thread's first message as "Role: reviewer", with the verdict line its report ends with.
         role: Option<SpawnRole>,
     },
     Finish {
@@ -2205,7 +2209,9 @@ async fn execute_inner(core: &Core, caller: &str, input: Value, from_peer: bool)
             #[cfg(test)]
             crate::action::action_pause::at(caller, "spawned").await;
             let mut prompt = match role {
-                Some(SpawnRole::Reviewer) => format!("Role: reviewer\n\n{prompt}"),
+                Some(SpawnRole::Reviewer) => {
+                    format!("Role: reviewer\n\n{REVIEW_VERDICT}\n\n{prompt}")
+                }
                 None => prompt,
             };
             crate::hosted_search::strip_markers(&mut prompt);

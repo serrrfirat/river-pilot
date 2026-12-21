@@ -1021,6 +1021,14 @@
   color: var(--bad);
   background: var(--badbg);
 }
+.rp .pj-tag.is-approved {
+  color: var(--ok);
+  background: var(--okbg);
+}
+.rp .pj-tag.is-changes {
+  color: var(--warn);
+  background: var(--warnbg);
+}
 .rp .pj-pr {
   display: inline-flex;
   align-items: center;
@@ -2192,6 +2200,20 @@
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--mid);
+}
+.rp .tk-i.is-approved {
+  background: var(--okbg);
+  color: var(--ok);
+}
+.rp .tk-i.is-changes {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+/* A reviewer's verdict leads the line, in the weight of a word the user reads first. */
+.rp .tk-v {
+  flex: none;
+  font-weight: 600;
+  color: var(--ink);
 }
 .rp .tk .wf-sum {
   flex: none;

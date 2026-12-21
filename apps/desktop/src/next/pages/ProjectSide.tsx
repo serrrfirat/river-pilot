@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
 import { openWebUrl, safeWebUrl } from '../../openLink';
 import { reportUnscoped } from '../../report';
-import type { MemoryNote, PullRequest, Thread, Warp } from '../../types';
+import type { Item, MemoryNote, PullRequest, Thread, Warp } from '../../types';
+import { useTranscript } from '../../useTranscript';
 import { askChief } from '../data/actions';
 import {
   chiefOf,
@@ -14,7 +15,8 @@ import {
 import { startCaptain } from '../data/newThread';
 import { prState } from '../data/prs';
 import { go } from '../data/route';
-import { useApp } from '../data/store';
+import { transcripts, useApp } from '../data/store';
+import { reviewOfPr, verdictWords } from '../data/verdict';
 import { LiveCaptain } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
@@ -159,9 +161,23 @@ function PullRequests({ prs }: { prs: readonly PullRequest[] }) {
   );
 }
 
+const NO_ITEMS: Item[] = [];
+
 function PrRow({ pr }: { pr: PullRequest }) {
   const state = prState(pr);
   const url = safeWebUrl(pr.url);
+  // The reviewer reports to the thread that opened the pull request; its verdict on the commit
+  // the pull request holds now says in one word whether it is fit to merge.
+  const history = useTranscript(transcripts, pr.threadId, NO_ITEMS);
+  const review = useMemo(() => reviewOfPr(history.items, pr), [history.items, pr]);
+  const where =
+    state === 'failing'
+      ? 'Checks fail'
+      : state === 'running'
+        ? 'Checks running'
+        : pr.isDraft
+          ? 'Draft'
+          : 'Ready';
   return (
     <button
       className="ev-row as-btn"
@@ -180,15 +196,7 @@ function PrRow({ pr }: { pr: PullRequest }) {
       <span>
         #{pr.number} {pr.title}
       </span>
-      <small>
-        {state === 'failing'
-          ? 'Checks fail'
-          : state === 'running'
-            ? 'Checks running'
-            : pr.isDraft
-              ? 'Draft'
-              : 'Ready'}
-      </small>
+      <small>{review ? `${verdictWords(review.verdict)} · ${where}` : where}</small>
     </button>
   );
 }

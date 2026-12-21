@@ -10,6 +10,7 @@ import { prState } from '../data/prs';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { firstParagraph, turnsOf } from '../data/turns';
+import { reviewOfPr, verdictWords } from '../data/verdict';
 import { Icon } from '../ui/icons';
 import { Shape } from '../ui/Shape';
 import { ago, whenOf } from '../ui/time';
@@ -235,6 +236,11 @@ const DoneRow = memo(function DoneRow({
 }) {
   const history = useTranscript(transcripts, thread.id, NO_ITEMS);
   const said = useMemo(() => saidOf(history.items), [history.items]);
+  // A merged or closed pull request's review is history: only an open one's still decides.
+  const review = useMemo(
+    () => (pr && isOpenPr(pr) ? reviewOfPr(history.items, pr) : undefined),
+    [history.items, pr],
+  );
   const stopped = thread.status === 'failed' || thread.status === 'killed';
   return (
     <li className="pj-row">
@@ -256,6 +262,14 @@ const DoneRow = memo(function DoneRow({
       <span className="pj-m">
         {stopped && <span className="pj-tag is-bad">Stopped</span>}
         {thread.sleep && !stopped && <span className="pj-tag">Asleep</span>}
+        {review && (
+          <span
+            className={`pj-tag is-${review.verdict}`}
+            title={`The reviewer's verdict on #${pr!.number} as it stands`}
+          >
+            {verdictWords(review.verdict)}
+          </span>
+        )}
         {pr && <PrMark pr={pr} />}
         {thread.lastUsedAt && <time dateTime={thread.lastUsedAt}>{whenOf(thread.lastUsedAt)}</time>}
       </span>
@@ -268,6 +282,11 @@ export function saidOf(items: readonly Item[]): string {
   const reply = turnsOf(items, false).findLast((turn) => turn.reply)?.reply;
   return reply ? firstParagraph(reply.text) : '';
 }
+
+const isOpenPr = (pr: PullRequest) => {
+  const state = prState(pr);
+  return state !== 'merged' && state !== 'closed';
+};
 
 /** A thread's pull request, by number, coloured by where it stands; opens it on its host. */
 function PrMark({ pr }: { pr: PullRequest }) {

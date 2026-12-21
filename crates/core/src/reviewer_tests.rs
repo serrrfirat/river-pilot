@@ -224,3 +224,12 @@ fn a_reviewer_waiting_on_a_decision_stays_until_it_reports() -> Result<()> {
     assert!(!store.has_pending_peers(&author)?);
     Ok(())
 }
+
+#[test]
+fn reviewers_are_asked_for_the_verdict_line_the_desktop_app_reads() {
+    // apps/desktop/src/next/data/verdict.ts reads exactly these two lines.
+    let brief = crate::warps::REVIEW_VERDICT;
+    assert!(brief.contains("`Verdict: approved`"));
+    assert!(brief.contains("`Verdict: changes asked`"));
+    assert!(brief.contains("head commit"));
+}

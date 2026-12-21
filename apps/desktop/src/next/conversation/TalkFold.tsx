@@ -4,6 +4,7 @@ import { peerLabel } from '../../peerRows';
 import type { Item } from '../../types';
 import type { WorkRun } from '../../WorkBlock';
 import { go } from '../data/route';
+import { latestReview, verdictWords } from '../data/verdict';
 import { Icon } from '../ui/icons';
 import { timeOf } from '../ui/time';
 import { talkItems, talkWords, type TalkRun } from './talk';
@@ -24,6 +25,8 @@ export const TalkFold = memo(function TalkFold({
 }) {
   const [open, setOpen] = useState(false);
   const items = talkItems(run);
+  // A reviewer's report says its verdict in one word, so the line can too.
+  const review = latestReview(items);
   const first = items[0]?.at;
   const last = items.at(-1)?.at;
   const span = first ? timeSpan(first, last) : '';
@@ -37,9 +40,16 @@ export const TalkFold = memo(function TalkFold({
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
       >
-        <span className="tk-i">
-          <Icon name="message" size={11} stroke={2.2} />
+        <span className={`tk-i${review ? ` is-${review.verdict}` : ''}`}>
+          <Icon
+            name={!review ? 'message' : review.verdict === 'approved' ? 'check' : 'alert'}
+            size={11}
+            stroke={2.2}
+          />
         </span>
+        {review && (
+          <span className={`tk-v is-${review.verdict}`}>{verdictWords(review.verdict)}</span>
+        )}
         <span className="tk-w">{talkWords(run, names)}</span>
         {sum && <span className="wf-sum">{sum}</span>}
         <span className="wf-c">
