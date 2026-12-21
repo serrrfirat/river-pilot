@@ -133,11 +133,14 @@ export const Conversation = memo(function Conversation({
         })
       : 'none';
   const working = isWorking(thread);
+  // A captain's orders come from the thread it answers to, and its reports go back there.
+  const caller =
+    speaker === 'captain' ? (thread.reportsTo ?? thread.parent ?? undefined) : undefined;
   // Between the user and the Chief, what threads say to each other folds away: one quiet line
   // for each stretch of it, which opens on asking.
   const entries = useMemo(
-    () => asksLast(foldTalk(groupWork(items, working), speaker)),
-    [items, working, speaker],
+    () => asksLast(foldTalk(groupWork(items, working), speaker, caller)),
+    [items, working, speaker, caller],
   );
   // Questions sit at their turn's end; what the turn does now is the entry before them.
   const latestEntry = entries.findLast(
@@ -210,9 +213,10 @@ export const Conversation = memo(function Conversation({
     () =>
       [...items]
         .reverse()
-        .find((item) => item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker))
-        ?.id,
-    [items, speaker],
+        .find(
+          (item) => item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker, caller),
+        )?.id,
+    [items, speaker, caller],
   );
 
   const branches = useMemo(
@@ -574,6 +578,20 @@ function Entry({
           })
       : undefined;
   switch (item.kind) {
+    case 'peer': {
+      // What the thread a captain answers to sent it: a note, not a turn of the user's.
+      const from = (item.from && names[item.from]) || 'another thread';
+      return (
+        <div className="me m-host">
+          <small>
+            <Icon name="flag" size={13} />
+            From {from}
+          </small>
+          <MyWords item={item} cwd={cwd} references={references} />
+          <MeBar text={item.text} at={item.at} />
+        </div>
+      );
+    }
     case 'user': {
       const from = item.from && names[item.from];
       if (editing && branch)
@@ -615,6 +633,7 @@ function Entry({
             <div>
               <div className="say-n">
                 {speaker === 'chief' ? 'Chief of Staff' : 'Captain'}
+                {item.to && names[item.to] && ` to ${names[item.to]}`}
                 {item.at && ` · ${timeOf(item.at)}`}
               </div>
               <div className="say-t md-body">{body}</div>

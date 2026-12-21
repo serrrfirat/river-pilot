@@ -77,6 +77,24 @@ it('tells talk between threads from talk with the user', () => {
   expect(isTalk(report('chief', 'FYI'), 'worker')).toBe(true);
 });
 
+it("keeps a captain's orders and reports with the thread it answers to", () => {
+  // The Chief started the captain: its orders and the captain's reports are the conversation.
+  expect(isTalk(request('chief', 'Run /warp-captain for Evals'), 'captain', 'chief')).toBe(false);
+  expect(isTalk(answer('Evals is verified', { to: 'chief' }), 'captain', 'chief')).toBe(false);
+  expect(isTalk(report('chief', 'Firat approves more agents'), 'captain', 'chief')).toBe(false);
+  // Its workers' reports, what it hears from watching them, and ticks fold away.
+  expect(isTalk(report('w1', 'Review found nothing'), 'captain', 'chief')).toBe(true);
+  const watched = item({ kind: 'peer', from: 'chief', text: 'Settled', peer: { kind: 'watch' } });
+  expect(isTalk(watched, 'captain', 'chief')).toBe(true);
+  expect(isTalk(request('w1', 'May I?'), 'captain', 'chief')).toBe(true);
+  expect(isTalk(answer('Yes', { to: 'w1' }), 'captain', 'chief')).toBe(true);
+  expect(isTalk(item({ kind: 'user', text: 'tick', scheduled: true }), 'captain', 'chief')).toBe(
+    true,
+  );
+  // The Chief's own conversation still folds it all.
+  expect(isTalk(request('chief', 'Run it'), 'chief', 'chief')).toBe(true);
+});
+
 it('folds each stretch of talk, leaving the work before an answer with that answer', () => {
   const asked = mine('How are they doing?');
   const r1 = report('w1', 'Mini slot is free');
@@ -171,4 +189,34 @@ it("keeps workers' reports out of the Chief's conversation until asked for", asy
   expect(host.textContent).toContain('Mini stage matches crates');
   expect(host.textContent).toContain('Replied to');
   expect(host.textContent).toContain('Yes, keep it there.');
+});
+
+it("shows a captain the Chief started its orders and its reports, with its workers' folded", async () => {
+  const captain = {
+    ...worker('cap', 'Product Evals · Captain'),
+    status: 'idle',
+    persistent: { tickSecs: 3600 },
+    reportsTo: 'chief',
+  } as Thread;
+  const items = [
+    request('chief', 'Run /warp-captain for Product Evals.'),
+    report('chief', 'Firat approves more agents for this build.'),
+    report('w1', 'No issues found in the read-only review.'),
+    answer('Product Evals is verified on the mini.', { to: 'chief' }),
+  ].map((each) => ({ ...each, threadId: 'cap' }));
+  vi.mocked(invoke).mockImplementation(async (name: string) =>
+    name === 'transcript_page' ? { threadId: 'cap', items, related: [], before: null } : null,
+  );
+  appStore.set({ threads: [chief, captain, worker('w1', 'CLI review')], items: [] });
+  await act(async () => {
+    root.render(<Conversation thread={captain} speaker="captain" />);
+  });
+  const text = host.textContent ?? '';
+  expect(text).toContain('Run /warp-captain for Product Evals.');
+  expect(text).toContain('Firat approves more agents');
+  expect(text).toContain('From Chief of Staff');
+  expect(text).toContain('Product Evals is verified on the mini.');
+  expect(text).toContain('Captain to Chief of Staff');
+  expect(text).not.toContain('No issues found');
+  expect(host.querySelector('.tk .wf-h')?.textContent).toContain('Heard from CLI review');
 });
