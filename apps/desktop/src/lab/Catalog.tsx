@@ -103,6 +103,8 @@ export const groups: Record<string, SceneName[]> = {
   ],
   'Setup & updates': [
     'first-run',
+    'guide',
+    'guide-bare',
     'connect',
     'connect-choice',
     'setup-warp',

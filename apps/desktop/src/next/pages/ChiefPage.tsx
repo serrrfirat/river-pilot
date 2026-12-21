@@ -1,20 +1,26 @@
-import { useMemo, useState } from 'react';
-import { act } from '../../api';
+import { useEffect, useMemo, useRef } from 'react';
 import type { HumanNeed } from '../../NeedsYou';
-import { report, reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
 import { ArtifactPane } from '../artifacts/ArtifactPane';
 import { ArtifactsPage, useUnreadArtifacts } from '../artifacts/ArtifactsPage';
 import { closeBeside, useBeside } from '../artifacts/beside';
 import { Composer } from '../conversation/Composer';
 import { Conversation } from '../conversation/Conversation';
-import { createThread, send } from '../data/actions';
 import { isWorking, projectThreads, type Project } from '../data/model';
-import { go, openSettings, type ChiefTab } from '../data/route';
+import { go, type ChiefTab } from '../data/route';
 import { useApp } from '../data/store';
 import { ChiefAvatar } from '../ui/brand';
 import { Head, StatePill, Tabs } from '../ui/Head';
 import { Icon } from '../ui/icons';
+import {
+  retryHeld,
+  takeBackHeld,
+  useHasModel,
+  useHeldMessage,
+  useHeldStalled,
+} from '../data/firstRun';
+import { Providers } from '../settings/ProvidersPage';
+import { FirstBox, HelloAlso, keepTyped, Starters, useFirstSend } from './FirstRun';
 import { DailyPage, useDailyUnread } from './DailyPage';
 import { declineImportOffer, openImport, useImportOffer, type ImportOffer } from './ImportSheet';
 import { MemoryPage, useMemoryWaiting } from './MemoryPage';
@@ -53,6 +59,7 @@ export function ChiefPage({
   const config = useApp((state) => state.config);
   const ready = useApp((state) => state.ready);
   const model = modelLabel(chief?.model || config.defaultModel, config);
+  const hasModel = useHasModel();
   const call = useCall();
   const onCall = !!chief && call?.threadId === chief.id;
   // One element per Chief, so the message box's memo holds across renders.
@@ -75,7 +82,11 @@ export function ChiefPage({
     <Head
       lead={<ChiefAvatar size={30} />}
       title="Chief of Staff"
-      meta={`Runs your projects · ${model.name || 'no model yet'}`}
+      meta={
+        chief || hasModel
+          ? `Runs your projects · ${model.name || 'no model yet'}`
+          : 'Not connected to a model yet'
+      }
       tabs={
         <Tabs
           label="Chief of Staff"
@@ -123,7 +134,7 @@ export function ChiefPage({
     return (
       <>
         {head}
-        <div className="th-body">{ready && <Hello hasModel={!!config.defaultModel} />}</div>
+        {ready ? <Hello /> : <div className="th-body" />}
       </>
     );
   return (
@@ -160,102 +171,108 @@ export function Beside({ thread }: { thread: Thread }) {
   );
 }
 
-/** Before there is a Chief: what it does, and the one step that starts it. */
-function Hello({ hasModel }: { hasModel: boolean }) {
-  const [starting, setStarting] = useState(false);
-  const start = () => {
-    setStarting(true);
-    const { id, created } = createThread({ title: 'Chief of Staff' });
-    created.then(
-      async () => {
-        try {
-          await act({ action: 'set_delegate', id, delegate: true });
-          await send({ id }, '/chief-of-staff');
-        } catch (error) {
-          report(error, id);
-        }
-      },
-      (error: unknown) => {
-        setStarting(false);
-        reportUnscoped(error);
-      },
-    );
-  };
+/**
+ * Before there is a Chief: hello, and the message box, which starts it with the first message.
+ * Without a model, a model to think with comes first, and a message written meanwhile waits for
+ * it here.
+ */
+function Hello() {
+  const hasModel = useHasModel();
+  const held = useHeldMessage();
+  const send = useFirstSend();
+  if (held) return <Waiting words={held} />;
   return (
-    <div className="hello">
-      <ChiefAvatar size={44} />
-      <h2>I’m your Chief of Staff.</h2>
-      <p>
-        I run your projects through worker threads and bring you only what needs you. Start me and
-        I’ll propose your standing orders: what I may do on my own, and what I bring to you.
-      </p>
-      <div className="acts">
-        {hasModel ? (
-          <button className="btn pri" type="button" disabled={starting} onClick={start}>
-            {starting ? <span className="spin sm" /> : <Icon name="play" size={15} />}
-            {starting ? 'Starting…' : 'Start your Chief of Staff'}
-          </button>
-        ) : (
-          <button className="btn pri" type="button" onClick={() => openSettings('models')}>
-            <Icon name="cpu" size={15} />
-            Choose a model first
-          </button>
-        )}
-        <button
-          className="btn ring"
-          type="button"
-          onClick={() => {
-            const { id, created } = createThread({});
-            created.catch(() => {});
-            go({ page: 'thread', id });
-          }}
-        >
-          <Icon name="plus" size={15} stroke={2} />
-          Start a thread yourself
-        </button>
+    <>
+      <div className="th-body fr-hello-body">
+        <div className="fr-hello">
+          <div className="fr-mark">
+            <ChiefAvatar size={48} />
+          </div>
+          <h2>Hi, I’m your Chief of Staff.</h2>
+          <p className="fr-lede">
+            Tell me what you’re working on. I’ll put agents on it, keep it moving, and bring you
+            only what needs you.
+          </p>
+          {hasModel === false ? (
+            <section className="fr-conn is-first" aria-label="Connect a model">
+              <h3>First, a model to think with</h3>
+              <Providers firstRun />
+            </section>
+          ) : (
+            <Starters send={send} />
+          )}
+          <HelloAlso />
+        </div>
       </div>
-      <ImportAsk />
-    </div>
+      <FirstBox placeholder="Tell me what you’re working on" send={send} />
+    </>
   );
 }
 
 /**
- * The first time, the Chief asks to bring over the Claude Code and Codex sessions it found here,
- * with how many there are; after "Not now", a quiet line keeps the way.
+ * A first message written before any model was connected: it shows as sent and waiting, with
+ * the Chief's word that it answers once a model is there, and the way to connect one.
  */
-function ImportAsk() {
-  const found = useImportOffer();
-  if (found)
-    return (
-      <section className="box hello-import" aria-label="Bring your sessions over">
-        <div className="bx">
-          <span className="hi-i" aria-hidden="true">
-            <Icon name="history" size={17} />
-          </span>
+function Waiting({ words }: { words: string }) {
+  const hasModel = useHasModel();
+  const stalled = useHeldStalled();
+  // It opens with the message just sent and no box under it: the keyboard starts here.
+  const column = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (document.activeElement === document.body) column.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div className="th-body">
+      <div className="th-col fr-waiting" ref={column} tabIndex={-1}>
+        <div className="me m-host is-pending">
+          <small className="fr-held">
+            <Icon name="clock" size={12} stroke={2.4} />
+            Waits for a model
+          </small>
+          <div className="me-t">
+            <p>{words}</p>
+          </div>
+          <button className="link fr-edit" type="button" onClick={() => editWaiting()}>
+            Edit
+          </button>
+        </div>
+        <div className="say m-host">
+          <ChiefAvatar size={26} />
           <div>
-            <b>Bring your sessions over?</b>
-            <p>{offerWords(found)} Each comes over as a thread, with its whole history.</p>
-            <div className="acts">
-              <button className="btn sm ring" type="button" onClick={openImport}>
-                Choose sessions…
-              </button>
-              <button className="btn sm ghost" type="button" onClick={declineImportOffer}>
-                Not now
-              </button>
-            </div>
+            <div className="say-n">Chief of Staff</div>
+            {hasModel && stalled ? (
+              <div className="say-t">
+                <p>I couldn’t start just now. Your message is still here.</p>
+                <button className="btn sm ring fr-retry" type="button" onClick={retryHeld}>
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="say-t">
+                  <p>Connect a model, and I’ll answer this the moment it’s there.</p>
+                </div>
+                <section className="fr-conn" aria-label="Connect a model">
+                  <Providers firstRun />
+                </section>
+              </>
+            )}
           </div>
         </div>
-      </section>
-    );
-  return (
-    <p className="hello-also">
-      <Icon name="history" size={15} />
-      Worked in Claude Code or Codex on this computer?{' '}
-      <button className="link" type="button" onClick={openImport}>
-        Bring those sessions over
-      </button>
-    </p>
+      </div>
+    </div>
   );
+}
+
+/** Takes the waiting message back into the box, to change before it goes. */
+function editWaiting() {
+  keepTyped(takeBackHeld());
+  requestAnimationFrame(() => {
+    const box = document.querySelector<HTMLTextAreaElement>('.rp .fr-box textarea');
+    if (!box) return;
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  });
 }
 
 /**

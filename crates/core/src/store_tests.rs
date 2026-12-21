@@ -1318,6 +1318,22 @@ fn welcome_waits_for_an_explicit_working_folder() -> Result<()> {
 }
 
 #[test]
+fn a_welcome_dismissed_before_its_folder_makes_no_greeting() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    assert!(store.initialize_welcome(|| Ok(None))?.is_none());
+    store.dismiss_welcome()?;
+    assert!(
+        store
+            .initialize_welcome(|| Ok(Some(root.path().to_path_buf())))?
+            .is_none()
+    );
+    assert!(store.threads()?.is_empty());
+    assert_eq!(store.welcome()?["dismissed"], true);
+    Ok(())
+}
+
+#[test]
 fn welcome_is_durable_and_dismissal_preserves_the_greeting() -> Result<()> {
     let root = tempfile::tempdir()?;
     let mut store = Store::open(root.path())?;

@@ -5678,6 +5678,8 @@ fn account(params: &Value) -> Result<&str> {
 pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("dismiss_welcome", Replay::Unsafe),
     ("welcome_connectivity", Replay::Safe),
+    // Makes the Chief of Staff's own folder where there is none yet.
+    ("chief_home", Replay::Unsafe),
     ("models", Replay::Safe),
     ("list_dir", Replay::Safe),
     ("model_route", Replay::Safe),
@@ -5853,6 +5855,7 @@ fn backend_replay(method: &str) -> Option<Replay> {
 pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("dismiss_welcome", &[]),
     ("welcome_connectivity", &[]),
+    ("chief_home", &[]),
     ("models", &["refresh", "host", "threadId"]),
     ("list_dir", &["path"]),
     ("model_route", &["model", "host"]),
@@ -6676,6 +6679,7 @@ async fn backend_method(
             crate::sharing::set(core, account(&params)?, enabled, shown).await
         }
         "worktree_directory" => crate::config::managed_worktree_directory().map(|path| json!(path)),
+        "chief_home" => crate::config::chief_home().map(|path| json!(path)),
         "process_memory" => {
             if let Some(host) = params["host"].as_str().map(str::to_owned) {
                 ensure!(

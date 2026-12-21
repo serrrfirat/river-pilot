@@ -81,6 +81,7 @@ export const Rail = memo(function Rail({
   closed,
   closedProjects = [],
   away,
+  arriving = false,
 }: {
   projects: readonly Project[];
   /** The Chief's own threads (the memory agent, its folder's), nested under it, not a project. */
@@ -92,6 +93,8 @@ export const Rail = memo(function Rail({
   closedProjects?: readonly ClosedProject[];
   /** Folded away (⌘B): kept, so it comes back as it was, but out of reach of focus. */
   away: boolean;
+  /** Sliding in after the first run, whose page keeps the focus it gives. */
+  arriving?: boolean;
 }) {
   const { route, settings } = usePlace();
   const alerts = useApp((state) => state.alerts);
@@ -111,10 +114,10 @@ export const Rail = memo(function Rail({
   // Coming back from the strip's button, whose strip is gone, focus moves to the way to fold.
   const wasAway = useRef(away);
   useEffect(() => {
-    if (wasAway.current && !away && document.activeElement === document.body)
+    if (wasAway.current && !away && !arriving && document.activeElement === document.body)
       foldButton.current?.focus();
     wasAway.current = away;
-  }, [away]);
+  }, [away, arriving]);
   const counts = useMemo(() => needsByThread(needs), [needs]);
   // Cards about the app itself (a sign-in, a used-up limit) wait in Needs you too.
   const notices = useApp((state) => state.notices.length);

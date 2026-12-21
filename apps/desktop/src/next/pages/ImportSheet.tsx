@@ -145,14 +145,79 @@ const folderOf = (cwd: string | null) => cwd?.split('/').filter(Boolean).pop() ?
  * start chosen; a tick per project and per session changes that.
  */
 export function ImportSheet({ projects, close }: { projects: readonly Project[]; close(): void }) {
-  const home = useApp((state) => state.home);
+  const run = useImportRun();
+  const [over, setOver] = useState<ImportCandidate[]>();
+  if (over) return <Brought sessions={over} projects={projects} close={close} />;
+  const { found, unread, busy, failed } = run;
+  return (
+    <Sheet
+      className="imp"
+      title="Bring your sessions"
+      about="From Claude Code and Codex on this computer, grouped by the project they ran in. Each comes over as a thread in that project, with its whole history."
+      close={busy ? undefined : close}
+    >
+      <ImportList run={run} />
+      <footer className="sh-f">
+        <span>
+          {failed && !busy
+            ? 'Some didn’t come over. Try them again.'
+            : found?.length
+              ? 'Projects you don’t have yet are added for you.'
+              : ''}
+        </span>
+        {!unread && (!found || found.length) ? (
+          <>
+            <button className="btn ghost" type="button" disabled={busy} onClick={close}>
+              Cancel
+            </button>
+            <button
+              className="btn pri"
+              type="button"
+              data-first
+              disabled={!run.canBring}
+              onClick={() =>
+                void run.bringAll().then((brought) => {
+                  if (brought) setOver(brought);
+                })
+              }
+            >
+              {busy && <span className="spin sm" aria-hidden="true" />}
+              {bringLabel(run)}
+            </button>
+          </>
+        ) : (
+          <button className="btn ghost" type="button" onClick={close}>
+            Close
+          </button>
+        )}
+      </footer>
+    </Sheet>
+  );
+}
+
+const count = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`;
+
+/** What Bring over says: how many are chosen, or how far a run is. */
+export function bringLabel({ run, picked }: ImportRun): string {
+  if (run) return `Bringing over ${Math.min(run.through + 1, run.total)} of ${run.total}…`;
+  return picked.length ? `Bring over ${count(picked.length)}` : 'Bring over';
+}
+
+export type ImportRun = ReturnType<typeof useImportRun>;
+
+/**
+ * The sessions to bring over and the run that brings them, for the sheet and for the first
+ * run's own step: the list, read as it opens and again on "Try again", the newest chosen, and
+ * `bringAll`, which resolves the sessions it brought, or `null` when some failed and stay to try
+ * again.
+ */
+export function useImportRun() {
   const [found, setFound] = useState<ImportCandidate[]>();
   const [unread, setUnread] = useState(false);
   const [all, setAll] = useState(false);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [run, setRun] = useState<{ total: number; through: number }>();
-  const [over, setOver] = useState<ImportCandidate[]>();
   // One thread id a session, kept across tries: the daemon answers a repeat
   // with the thread the first made, so a lost answer never brings one twice.
   const threadIds = useRef(new Map<string, string>());
@@ -235,7 +300,7 @@ export function ImportSheet({ projects, close }: { projects: readonly Project[];
     }
   }
 
-  async function bringAll() {
+  async function bringAll(): Promise<ImportCandidate[] | null> {
     const going = picked;
     setRun({ total: going.length, through: 0 });
     let ok = true;
@@ -245,12 +310,33 @@ export function ImportSheet({ projects, close }: { projects: readonly Project[];
     }
     setRun(undefined);
     // A failure stays in the list to try again; otherwise say where they went.
-    if (ok) setOver(going);
+    return ok ? going : null;
   }
 
-  if (over) return <Brought sessions={over} projects={projects} close={close} />;
+  return {
+    found,
+    unread,
+    readAgain,
+    all,
+    showAll: () => setAll(true),
+    groups,
+    picked,
+    failed,
+    run,
+    busy,
+    canBring: !busy && !!found && picked.length > 0,
+    done,
+    chosen,
+    choose,
+    progress,
+    bringAll,
+  };
+}
 
-  const count = (n: number) => `${n} ${n === 1 ? 'session' : 'sessions'}`;
+/** The sessions found, a tick each and one per project, or why there are none to show. */
+export function ImportList({ run }: { run: ImportRun }) {
+  const home = useApp((state) => state.home);
+  const { found, unread, readAgain, all, groups, busy, done, chosen, choose, progress } = run;
   const where = (candidate: ImportCandidate) => {
     switch (progress[candidate.path]) {
       case 'bringing':
@@ -266,151 +352,107 @@ export function ImportSheet({ projects, close }: { projects: readonly Project[];
     const inside = folder && folder !== candidate.project ? `${folder} · ` : '';
     return `${TOOLS[candidate.source]} · ${inside}${whenOf(candidate.modified)}`;
   };
-
+  if (!found)
+    return unread ? (
+      <div className="imp-none" role="alert">
+        <p>Couldn’t look through Claude Code and Codex just now.</p>
+        <button className="btn sm ring" type="button" onClick={readAgain}>
+          Try again
+        </button>
+      </div>
+    ) : (
+      <div className="imp-list" role="status" aria-label="Looking for sessions">
+        <p className="imp-wait">
+          <span className="spin sm" aria-hidden="true" />
+          Looking through Claude Code and Codex…
+        </p>
+        {[0, 1, 2].map((row) => (
+          <div className="imp-sk" key={row} aria-hidden="true">
+            <i />
+            <i />
+          </div>
+        ))}
+      </div>
+    );
+  if (!found.length)
+    return (
+      <div className="imp-none" role="status">
+        <p>No Claude Code or Codex sessions on this computer.</p>
+      </div>
+    );
   return (
-    <Sheet
-      className="imp"
-      title="Bring your sessions"
-      about="From Claude Code and Codex on this computer, grouped by the project they ran in. Each comes over as a thread in that project, with its whole history."
-      close={busy ? undefined : close}
-    >
-      {!found ? (
-        unread ? (
-          <div className="imp-none" role="alert">
-            <p>Couldn’t look through Claude Code and Codex just now.</p>
-            <button className="btn sm ring" type="button" onClick={readAgain}>
-              Try again
+    <div className="imp-list">
+      {groups.map((group) => {
+        const label = group.name ?? 'Not in a project';
+        const pending = group.sessions.filter((each) => !done(each));
+        const on = pending.filter((each) => chosen.has(each.path)).length;
+        const whole = pending.length > 0 && on === pending.length;
+        const part = on > 0 && !whole;
+        // The repository's own folder, where a session ran in it rather than a worktree.
+        const root = group.name
+          ? group.sessions.find((each) => folderOf(each.cwd) === group.name)?.cwd
+          : null;
+        return (
+          <div className="imp-g" key={group.name ?? ''} role="group" aria-label={label}>
+            <button
+              className="imp-h"
+              type="button"
+              role="checkbox"
+              aria-checked={part ? 'mixed' : whole}
+              aria-label={`Every session in ${label}`}
+              disabled={busy || !pending.length}
+              onClick={() =>
+                choose(
+                  pending.map((each) => each.path),
+                  !whole,
+                )
+              }
+            >
+              <Box on={whole} part={part} ghost={!pending.length} />
+              <b>{label}</b>
+              {root && <small className="mono">{shortPath(root, home)}</small>}
+              <small className="imp-n">
+                {pending.length ? `${on} of ${pending.length}` : 'All here'}
+              </small>
             </button>
-          </div>
-        ) : (
-          <div className="imp-list" role="status" aria-label="Looking for sessions">
-            <p className="imp-wait">
-              <span className="spin sm" aria-hidden="true" />
-              Looking through Claude Code and Codex…
-            </p>
-            {[0, 1, 2].map((row) => (
-              <div className="imp-sk" key={row} aria-hidden="true">
-                <i />
-                <i />
-              </div>
-            ))}
-          </div>
-        )
-      ) : !found.length ? (
-        <div className="imp-none" role="status">
-          <p>No Claude Code or Codex sessions on this computer.</p>
-        </div>
-      ) : (
-        <div className="imp-list">
-          {groups.map((group) => {
-            const label = group.name ?? 'Not in a project';
-            const pending = group.sessions.filter((each) => !done(each));
-            const on = pending.filter((each) => chosen.has(each.path)).length;
-            const whole = pending.length > 0 && on === pending.length;
-            const part = on > 0 && !whole;
-            // The repository's own folder, where a session ran in it rather than a worktree.
-            const root = group.name
-              ? group.sessions.find((each) => folderOf(each.cwd) === group.name)?.cwd
-              : null;
-            return (
-              <div className="imp-g" key={group.name ?? ''} role="group" aria-label={label}>
+            {group.sessions.map((candidate) => {
+              const here = done(candidate);
+              const state = progress[candidate.path];
+              const on = here || chosen.has(candidate.path);
+              const depth = group.depths.get(candidate.path);
+              return (
                 <button
-                  className="imp-h"
+                  key={candidate.path}
+                  className="imp-r"
                   type="button"
                   role="checkbox"
-                  aria-checked={part ? 'mixed' : whole}
-                  aria-label={`Every session in ${label}`}
-                  disabled={busy || !pending.length}
-                  onClick={() =>
-                    choose(
-                      pending.map((each) => each.path),
-                      !whole,
-                    )
-                  }
+                  aria-checked={on}
+                  data-state={state ?? (candidate.imported ? 'here' : undefined)}
+                  style={depth ? ({ '--depth': Math.min(depth, 3) } as CSSProperties) : undefined}
+                  disabled={busy || here}
+                  onClick={() => choose([candidate.path], !on)}
                 >
-                  <Box on={whole} part={part} ghost={!pending.length} />
-                  <b>{label}</b>
-                  {root && <small className="mono">{shortPath(root, home)}</small>}
-                  <small className="imp-n">
-                    {pending.length ? `${on} of ${pending.length}` : 'All here'}
-                  </small>
+                  {state === 'bringing' ? (
+                    <span className="ck is-ghost">
+                      <span className="spin sm" aria-hidden="true" />
+                    </span>
+                  ) : (
+                    <Box on={on && !candidate.imported} ghost={!!candidate.imported} />
+                  )}
+                  <span>{candidate.title}</span>
+                  <small>{where(candidate)}</small>
                 </button>
-                {group.sessions.map((candidate) => {
-                  const here = done(candidate);
-                  const state = progress[candidate.path];
-                  const on = here || chosen.has(candidate.path);
-                  const depth = group.depths.get(candidate.path);
-                  return (
-                    <button
-                      key={candidate.path}
-                      className="imp-r"
-                      type="button"
-                      role="checkbox"
-                      aria-checked={on}
-                      data-state={state ?? (candidate.imported ? 'here' : undefined)}
-                      style={
-                        depth ? ({ '--depth': Math.min(depth, 3) } as CSSProperties) : undefined
-                      }
-                      disabled={busy || here}
-                      onClick={() => choose([candidate.path], !on)}
-                    >
-                      {state === 'bringing' ? (
-                        <span className="ck is-ghost">
-                          <span className="spin sm" aria-hidden="true" />
-                        </span>
-                      ) : (
-                        <Box on={on && !candidate.imported} ghost={!!candidate.imported} />
-                      )}
-                      <span>{candidate.title}</span>
-                      <small>{where(candidate)}</small>
-                    </button>
-                  );
-                })}
-              </div>
-            );
-          })}
-          {!all && found.length > FIRST && (
-            <button className="imp-more" type="button" disabled={busy} onClick={() => setAll(true)}>
-              Show all {found.length}
-            </button>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        );
+      })}
+      {!all && (found?.length ?? 0) > FIRST && (
+        <button className="imp-more" type="button" disabled={busy} onClick={run.showAll}>
+          Show all {found.length}
+        </button>
       )}
-      <footer className="sh-f">
-        <span>
-          {failed && !busy
-            ? 'Some didn’t come over. Try them again.'
-            : found?.length
-              ? 'Projects you don’t have yet are added for you.'
-              : ''}
-        </span>
-        {!unread && (!found || found.length) ? (
-          <>
-            <button className="btn ghost" type="button" disabled={busy} onClick={close}>
-              Cancel
-            </button>
-            <button
-              className="btn pri"
-              type="button"
-              data-first
-              disabled={busy || !found || !picked.length}
-              onClick={() => void bringAll()}
-            >
-              {run && <span className="spin sm" aria-hidden="true" />}
-              {run
-                ? `Bringing over ${Math.min(run.through + 1, run.total)} of ${run.total}…`
-                : picked.length
-                  ? `Bring over ${count(picked.length)}`
-                  : 'Bring over'}
-            </button>
-          </>
-        ) : (
-          <button className="btn ghost" type="button" onClick={close}>
-            Close
-          </button>
-        )}
-      </footer>
-    </Sheet>
+    </div>
   );
 }
 

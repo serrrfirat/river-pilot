@@ -732,6 +732,38 @@ impl Worktrees {
     }
 }
 
+/// The name of the Chief of Staff's own folder (`chief_home`).
+pub const CHIEF_FOLDER: &str = "Chief of Staff";
+
+/// The Chief of Staff's own folder, made where there is none yet. Talking with
+/// the Chief needs no project, so it starts here, and the threads it keeps for
+/// itself rather than for a project live here too (the window keeps a thread
+/// in a folder of this name with the Chief).
+pub fn chief_home() -> Result<PathBuf> {
+    let home = crate::machine::home_dir()
+        .context("HOME is not set; cannot make the Chief of Staff's folder")?;
+    chief_home_in(Path::new(&home))
+}
+
+/// `chief_home` under `home`: the folder already there, in Documents or in
+/// `home` itself, else a new one in Documents, or in `home` where there is no
+/// Documents folder.
+pub fn chief_home_in(home: &Path) -> Result<PathBuf> {
+    let documents = home.join("Documents");
+    let folder = [documents.join(CHIEF_FOLDER), home.join(CHIEF_FOLDER)]
+        .into_iter()
+        .find(|folder| folder.is_dir())
+        .unwrap_or_else(|| {
+            if documents.is_dir() {
+                documents.join(CHIEF_FOLDER)
+            } else {
+                home.join(CHIEF_FOLDER)
+            }
+        });
+    fs_err::create_dir_all(&folder)?;
+    workspace_directory(&folder.to_string_lossy())
+}
+
 pub fn managed_worktree_directory() -> Result<PathBuf> {
     if let Some(home) = std::env::var_os("RIVER_PILOT_HOME")
         .filter(|path| !path.is_empty())

@@ -78,8 +78,12 @@ async function saveProviders(
  * a sign-in, for the providers one account adds), and the ones to add, each connected in place:
  * a key checked by listing models before it is saved, a sign-in in the browser, a server on this
  * computer, or any OpenAI-style URL.
+ *
+ * `firstRun` is the same, as the first run's model step shows it (`FirstRun.tsx`): what is ready
+ * on this computer first, found by asking each local preset for its models, then the providers to
+ * sign in to or bring a key for, and every other one behind "Every provider".
  */
-export function Providers() {
+export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
   const config = useApp((state) => state.config);
   const threads = useApp((state) => state.threads);
   const catalog = useModelCatalog(config);
@@ -119,6 +123,11 @@ export function Providers() {
   const rest = [...named.filter((preset) => !FEATURED.has(preset.id)), ...again].sort(byName);
   // A development build made without ChatGPT's sign-in says how to build it in.
   const chatgptLeftOut = import.meta.env.DEV && chatgptOffered === false;
+  // At first run, what this computer runs already: its local presets that list models.
+  const here = useReadyHere(
+    firstRun ? named.filter((preset) => preset.connect === 'local') : [],
+    canCheck,
+  );
 
   /** Adds `added` after the providers there are, opened and lit; true once saved. */
   const keep = async (added: ProviderConfig[], key: string) => {
@@ -175,6 +184,83 @@ export function Providers() {
     if (added[0]) setUnfinished((current) => new Set(current).add(added[0].id));
   };
 
+  /** One provider's card, or one sign-in's providers' card. */
+  const cardOf = (group: ProviderConfig[], at: number) => {
+    const lead = group[0];
+    const account = accountOf(lead);
+    const card = {
+      group,
+      preset: presets?.find((preset) => preset.id === lead.preset),
+      mark: markPreset(lead, presets),
+      catalog,
+      open: opened === lead.id,
+      fresh: fresh === lead.id,
+      using: threadsUsing(
+        group.map(({ id }) => id),
+        threads,
+      ).length,
+      place: { at, of: groups.length },
+      canCheck,
+      unfinished: unfinished.has(lead.id),
+      onToggle: () => setOpened((id) => (id === lead.id ? null : lead.id)),
+      onFinished: () =>
+        setUnfinished((current) => {
+          const next = new Set(current);
+          next.delete(lead.id);
+          return next;
+        }),
+      onRemove: () => {
+        if (opened === lead.id) setOpened(null);
+        setUnfinished((current) => {
+          const next = new Set(current);
+          next.delete(lead.id);
+          return next;
+        });
+        return saveProviders(
+          providersNow().filter((provider) => !group.some(({ id }) => id === provider.id)),
+          fail(lead.id),
+        );
+      },
+      onMove: (by: number) => {
+        const order = providerGroups(providersNow());
+        const from = order.findIndex((each) => each[0].id === lead.id);
+        if (from < 0) return;
+        const [moved] = order.splice(from, 1);
+        order.splice(from + by, 0, moved);
+        void saveProviders(order.flat(), fail(lead.id));
+      },
+      onReplace: (provider: ProviderConfig) =>
+        saveProviders(
+          providersNow().map((each) => (each.id === provider.id ? provider : each)),
+          fail(lead.id),
+        ),
+      error: errors[lead.id],
+    };
+    if (account === 'chatgpt')
+      return <AccountCard key={lead.id} {...card} account={chatgpt} label="ChatGPT" />;
+    if (account)
+      return (
+        <SignInCard
+          key={lead.id}
+          {...card}
+          accountId={account}
+          label={signIns[account]?.name || card.preset?.name || account}
+          setUp={!!signIns[account]}
+          repair={
+            card.preset?.oauth
+              ? () =>
+                  void setConfig({
+                    signIns: {
+                      [account]: presetSignIn(card.preset!, account, lead.name || account),
+                    },
+                  }).catch(reportUnscoped)
+              : undefined
+          }
+        />
+      );
+    return <ProviderCard key={lead.id} {...card} />;
+  };
+
   const addRow = (preset: ProviderPreset) => (
     <AddRow
       key={`${preset.id}${taken.has(preset.id) ? ':again' : ''}`}
@@ -195,85 +281,98 @@ export function Providers() {
     />
   );
 
+  const customRow = custom && (
+    <AddRow
+      preset={custom}
+      open={adding === custom.id}
+      error={errors[custom.id]}
+      canCheck={canCheck}
+      onOpen={() => {
+        clear(custom.id);
+        setAdding(custom.id);
+      }}
+      onClose={() => setAdding(null)}
+      onCheck={check}
+      onKeep={(added) => keep(added, custom.id)}
+      onError={fail(custom.id)}
+    />
+  );
+
+  if (firstRun) {
+    const ready = here.presets.filter((preset) => here.found[preset.id]?.state === 'ready');
+    const looking = here.presets.some((preset) => !here.found[preset.id]);
+    const elsewhere = named.filter(
+      (preset) => !ready.includes(preset) && (preset.connect !== 'local' || all),
+    );
+    const toSignIn = elsewhere.filter((preset) => FEATURED.has(preset.id)).sort(byName);
+    const others = [...elsewhere.filter((preset) => !FEATURED.has(preset.id)), ...again].sort(
+      byName,
+    );
+    return (
+      <>
+        {groups.length > 0 && <Group title="Connected">{groups.map(cardOf)}</Group>}
+        {addable && (
+          <>
+            {canCheck && (ready.length > 0 || looking) && (
+              <Group title="Ready on this computer" aside="Nothing to sign in to">
+                {ready.map((preset) => (
+                  <HereRow
+                    key={preset.id}
+                    preset={preset}
+                    models={here.found[preset.id]?.models ?? 0}
+                    error={errors[preset.id]}
+                    onUse={() =>
+                      keep(withPreset(preset, fromPreset(preset, providersNow(), {})), preset.id)
+                    }
+                  />
+                ))}
+                {looking && !ready.length && (
+                  <div className="ord srow conn fr-look" role="status">
+                    <span className="spin sm" aria-hidden="true" />
+                    <small>Looking for Claude Code, Ollama and LM Studio on this computer…</small>
+                  </div>
+                )}
+              </Group>
+            )}
+            {canCheck && !looking && !ready.length && !all && (
+              <p className="fr-none">
+                <Icon name="laptop" size={14} />
+                <span>
+                  No Claude Code, Ollama or LM Studio on this computer yet. Sign in below, or start
+                  Ollama or LM Studio and pick it under{' '}
+                  <button className="link" type="button" onClick={() => setAll(true)}>
+                    Every provider
+                  </button>
+                  .
+                </span>
+              </p>
+            )}
+            <Group
+              title={ready.length ? 'Or sign in, or add a key' : 'Sign in, or add a key'}
+              aside={
+                all ? undefined : (
+                  <button className="link" type="button" onClick={() => setAll(true)}>
+                    Every provider
+                  </button>
+                )
+              }
+            >
+              {toSignIn.map(addRow)}
+              {chatgptLeftOut && <ChatgptNotBuilt />}
+              {all && others.map(addRow)}
+              {all && customRow}
+            </Group>
+          </>
+        )}
+      </>
+    );
+  }
+
   return (
     <>
       {groups.length ? (
         <Group title="Your providers" aside={`${groups.length} connected`}>
-          {groups.map((group, at) => {
-            const lead = group[0];
-            const account = accountOf(lead);
-            const card = {
-              group,
-              preset: presets?.find((preset) => preset.id === lead.preset),
-              mark: markPreset(lead, presets),
-              catalog,
-              open: opened === lead.id,
-              fresh: fresh === lead.id,
-              using: threadsUsing(
-                group.map(({ id }) => id),
-                threads,
-              ).length,
-              place: { at, of: groups.length },
-              canCheck,
-              unfinished: unfinished.has(lead.id),
-              onToggle: () => setOpened((id) => (id === lead.id ? null : lead.id)),
-              onFinished: () =>
-                setUnfinished((current) => {
-                  const next = new Set(current);
-                  next.delete(lead.id);
-                  return next;
-                }),
-              onRemove: () => {
-                if (opened === lead.id) setOpened(null);
-                setUnfinished((current) => {
-                  const next = new Set(current);
-                  next.delete(lead.id);
-                  return next;
-                });
-                return saveProviders(
-                  providersNow().filter((provider) => !group.some(({ id }) => id === provider.id)),
-                  fail(lead.id),
-                );
-              },
-              onMove: (by: number) => {
-                const order = providerGroups(providersNow());
-                const from = order.findIndex((each) => each[0].id === lead.id);
-                if (from < 0) return;
-                const [moved] = order.splice(from, 1);
-                order.splice(from + by, 0, moved);
-                void saveProviders(order.flat(), fail(lead.id));
-              },
-              onReplace: (provider: ProviderConfig) =>
-                saveProviders(
-                  providersNow().map((each) => (each.id === provider.id ? provider : each)),
-                  fail(lead.id),
-                ),
-              error: errors[lead.id],
-            };
-            if (account === 'chatgpt')
-              return <AccountCard key={lead.id} {...card} account={chatgpt} label="ChatGPT" />;
-            if (account)
-              return (
-                <SignInCard
-                  key={lead.id}
-                  {...card}
-                  accountId={account}
-                  label={signIns[account]?.name || card.preset?.name || account}
-                  setUp={!!signIns[account]}
-                  repair={
-                    card.preset?.oauth
-                      ? () =>
-                          void setConfig({
-                            signIns: {
-                              [account]: presetSignIn(card.preset!, account, lead.name || account),
-                            },
-                          }).catch(reportUnscoped)
-                      : undefined
-                  }
-                />
-              );
-            return <ProviderCard key={lead.id} {...card} />;
-          })}
+          {groups.map(cardOf)}
         </Group>
       ) : (
         <div className="box conn-empty">
@@ -306,25 +405,102 @@ export function Providers() {
               </button>
             </div>
           )}
-          {custom && (
-            <AddRow
-              preset={custom}
-              open={adding === custom.id}
-              error={errors[custom.id]}
-              canCheck={canCheck}
-              onOpen={() => {
-                clear(custom.id);
-                setAdding(custom.id);
-              }}
-              onClose={() => setAdding(null)}
-              onCheck={check}
-              onKeep={(added) => keep(added, custom.id)}
-              onError={fail(custom.id)}
-            />
-          )}
+          {customRow}
         </Group>
       )}
     </>
+  );
+}
+
+/** What a local preset answered at first run: the models it lists, or none to use. */
+interface Here {
+  state: 'ready' | 'absent';
+  models: number;
+}
+
+/**
+ * Asks each of `presets`, servers and programs on this computer, for its models once, as the
+ * first run opens: those that list some are ready to use as they are.
+ */
+function useReadyHere(presets: readonly ProviderPreset[], canCheck: boolean) {
+  const [found, setFound] = useState<Record<string, Here>>({});
+  const asked = useRef(presets);
+  // Kept current before the asking below runs, which reads it.
+  useEffect(() => {
+    asked.current = presets;
+  });
+  const ids = presets.map((preset) => preset.id).join(' ');
+  useEffect(() => {
+    if (!canCheck || !ids) return;
+    let live = true;
+    for (const preset of asked.current) {
+      const providers = withPreset(preset, fromPreset(preset, [], {}));
+      const answer = (here: Here) => {
+        if (live) setFound((current) => ({ ...current, [preset.id]: here }));
+      };
+      void Promise.all(providers.map((provider) => checkProvider(provider))).then(
+        (results) => {
+          const failed = results.find((result) => result.error !== undefined)?.error;
+          const models = results.reduce((total, result) => total + (result.models?.length ?? 0), 0);
+          if (failed === undefined && models > 0) answer({ state: 'ready', models });
+          else answer({ state: 'absent', models: 0 });
+        },
+        (error: unknown) => {
+          console.debug('first run: asking a local preset for its models failed', error);
+          answer({ state: 'absent', models: 0 });
+        },
+      );
+    }
+    return () => {
+      live = false;
+    };
+  }, [ids, canCheck]);
+  return { presets, found };
+}
+
+/** A server or program on this computer that lists models: Use adds it as it is. */
+function HereRow({
+  preset,
+  models,
+  error,
+  onUse,
+}: {
+  preset: ProviderPreset;
+  models: number;
+  error?: string;
+  onUse(): Promise<boolean>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const tile = <ProviderTile name={preset.name} preset={preset} />;
+  return (
+    <div className="ord srow conn fr-here" data-add={preset.id}>
+      <div className="pa-top">
+        {tile}
+        <div>
+          <b>{preset.name}</b>
+          <small>
+            {preset.description} {modelCount(models)} here.
+          </small>
+          {error && (
+            <small className="conn-err" role="status">
+              {error}
+            </small>
+          )}
+        </div>
+      </div>
+      <button
+        className="btn sm ring"
+        type="button"
+        aria-label={`Use ${preset.name}`}
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void onUse().then((kept) => kept || setBusy(false));
+        }}
+      >
+        {busy ? <span className="spin sm" /> : 'Use'}
+      </button>
+    </div>
   );
 }
 

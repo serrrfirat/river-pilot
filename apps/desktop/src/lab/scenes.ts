@@ -34,7 +34,13 @@ import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
 import { connectorsBackend, connectorTurn } from './fixtures/connectors';
-import { examplePreset, exampleSignIn, labProviders, providersLab } from './fixtures/providers';
+import {
+  examplePreset,
+  exampleSignIn,
+  firstRunLab,
+  labProviders,
+  providersLab,
+} from './fixtures/providers';
 import {
   artifactCommentReads,
   artifactDataReads,
@@ -776,6 +782,33 @@ function setupScenes() {
       { ...team, destination: 'prs', reads: { ...counted, pr_index: modelPrs(threads) } },
     ),
   };
+}
+
+/** A computer with nothing set up yet, as the new app's first run finds it. */
+function firstRunScene(about: string, here: 'claude' | 'none'): Scene {
+  return scene(about, {
+    ...none,
+    snapshot: {
+      ...snapshot,
+      config: { ...snapshot.config, providers: [], signIns: {}, defaultWorkspace: '' },
+      threads: [],
+      needsHuman: [],
+      welcome: { threadId: null, dismissed: false },
+    },
+    commands: { compose_send: null },
+    backend: {
+      ...recorded.backend,
+      ...firstRunLab(here),
+      // A host that checks a provider by listing its models before it is saved.
+      attach: {
+        ...recorded.backend.attach,
+        daemon: {
+          ...recorded.backend.attach.daemon,
+          capabilities: [...recorded.backend.attach.daemon.capabilities, 'check_provider'],
+        },
+      },
+    },
+  });
 }
 
 /** Settings over the sample project, with Phones answering as `phones.ts` says and its code as `offer`. */
@@ -1715,6 +1748,16 @@ export const scenes = {
           ),
       },
     },
+  ),
+  // The new app's first run (`app=next`): its guided steps, then the Chief started with the first
+  // message. `guide-bare` has nothing ready on the computer.
+  guide: firstRunScene(
+    'The new app on a new computer: its guided first run, with Claude Code ready here and Claude Code and Codex sessions to bring over.',
+    'claude',
+  ),
+  'guide-bare': firstRunScene(
+    'The new app on a new computer with nothing ready on it: no provider, nothing running here.',
+    'none',
   ),
   connect: scene('Setup after the folder is chosen: the wizard goes on in the same frame.', {
     ...none,

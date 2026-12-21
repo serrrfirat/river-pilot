@@ -16,8 +16,8 @@ use serde_json::json;
 use river_pilot_harness::{Auto, Credential};
 
 use crate::config::{
-    Config, Editor, EnterAction, Host, Hosts, StatusBar, WorktreeLocation, load,
-    managed_worktree_directory, patch_file, patch_file_where,
+    CHIEF_FOLDER, Config, Editor, EnterAction, Host, Hosts, StatusBar, WorktreeLocation,
+    chief_home_in, load, managed_worktree_directory, patch_file, patch_file_where,
 };
 
 #[test]
@@ -1130,6 +1130,35 @@ fn worktree_location_is_validated_and_persisted_without_moving_folders() {
     )
     .unwrap();
     assert!(load(&path).is_err());
+}
+
+#[test]
+fn the_chief_of_staff_gets_a_folder_of_its_own() {
+    // Documents when there is one, the home folder when there is none.
+    let bare = tempfile::tempdir().unwrap();
+    let home = fs_err::canonicalize(bare.path()).unwrap();
+    let made = chief_home_in(bare.path()).unwrap();
+    assert_eq!(made, home.join(CHIEF_FOLDER));
+    assert!(made.is_dir());
+    // The folder there is stays the Chief's, though Documents came later.
+    fs_err::create_dir(bare.path().join("Documents")).unwrap();
+    assert_eq!(chief_home_in(bare.path()).unwrap(), made);
+    assert!(!home.join("Documents").join(CHIEF_FOLDER).exists());
+
+    let documented = tempfile::tempdir().unwrap();
+    fs_err::create_dir(documented.path().join("Documents")).unwrap();
+    let made = chief_home_in(documented.path()).unwrap();
+    assert_eq!(
+        made,
+        fs_err::canonicalize(documented.path())
+            .unwrap()
+            .join("Documents")
+            .join(CHIEF_FOLDER)
+    );
+    // Asked again, the same folder, with what it holds.
+    fs_err::write(made.join("notes.md"), "kept").unwrap();
+    assert_eq!(chief_home_in(documented.path()).unwrap(), made);
+    assert!(made.join("notes.md").is_file());
 }
 
 #[test]
