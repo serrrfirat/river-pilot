@@ -178,7 +178,9 @@ export function createThread(spec: NewThread = {}): { id: string; created: Promi
   transcripts.created(id);
   showProvisional(provisional);
   const created = workflow<Thread>(id, 'create', {
-    title,
+    // The host refuses a thread without a name: one not named yet goes as "New thread",
+    // untitled, as classic's does, so it is named from its first message.
+    title: title || 'New thread',
     untitled: !title,
     warp: spec.warp ?? undefined,
     projectOf: spec.projectOf,
