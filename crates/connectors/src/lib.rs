@@ -73,6 +73,10 @@ impl ExtensionModule for Connectors {
         registry::METHODS
     }
 
+    fn peer_backend_methods(&self) -> &'static [&'static str] {
+        registry::PEER_METHODS
+    }
+
     fn backend<'a>(
         &'a self,
         core: &'a Core,

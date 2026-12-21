@@ -21,7 +21,7 @@ import { ClaudeShare } from './ClaudeShare';
 import { ComputersGroups } from './ComputersPage';
 import { PhonesGroup } from './PhonesPage';
 import { ConnectorsPage } from './ConnectorsPage';
-import { Providers } from './ProvidersPage';
+import { ProvidersFor } from './ProvidersPage';
 import { UsagePage } from './UsagePage';
 import { DeleteRows, UpdateRows } from './PrivacyParts';
 import { SETTINGS_INDEX, SETTINGS_PAGES } from './pages';
@@ -375,7 +375,7 @@ function Models() {
   const efforts = modelEfforts(config.defaultModel);
   return (
     <>
-      <Providers />
+      <ProvidersFor />
       <ClaudeShare />
       <Group title="New threads">
         <Row

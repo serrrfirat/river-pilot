@@ -60,8 +60,9 @@ function listed(answer: Partial<ConnectorsStatus> | null | undefined): Connector
 const call = (method: string, params: object) =>
   backend<Partial<ConnectorsStatus> | null>(method, params).then(listed);
 
-/** The host's backend methods for connectors (`crates/connectors`). */
-export const connectorsApi = {
+const connectorsMethods = (
+  call: (method: string, params: object) => Promise<ConnectorsStatus>,
+) => ({
   list: () => call('connectors', {}),
   add: (params: {
     preset?: string;
@@ -83,7 +84,19 @@ export const connectorsApi = {
   cancel: (id: string) => call('connector_cancel', { id }),
   signOut: (id: string) => call('connector_sign_out', { id }),
   reconnect: (id: string) => call('connector_reconnect', { id }),
-};
+});
+
+/**
+ * `connectorsApi` for the linked host `host` names, whose connectors live in its own data and
+ * whose sign-ins this computer's browser runs (`link::HOST_CONNECTORS`); this computer's for none.
+ */
+export function connectorsOn(host: string | undefined) {
+  const on = (method: string, params: object) => call(method, host ? { ...params, host } : params);
+  return connectorsMethods(on);
+}
+
+/** The host's backend methods for connectors (`crates/connectors`). */
+export const connectorsApi = connectorsOn(undefined);
 
 export type Tone = 'ok' | 'warn' | 'error' | undefined;
 
@@ -188,3 +201,15 @@ export const connectorsCache = {
     lastKnown = status;
   },
 };
+
+/** The last list each linked host sent, as `connectorsCache` keeps this computer's. */
+const hostsKnown = new Map<string, ConnectorsStatus>();
+
+/** `connectorsCache`, for the linked host `host` names; this computer's for none. */
+export function connectorsCacheOn(host: string | undefined) {
+  if (!host) return connectorsCache;
+  return {
+    get: () => hostsKnown.get(host) ?? null,
+    set: (status: ConnectorsStatus) => void hostsKnown.set(host, status),
+  };
+}

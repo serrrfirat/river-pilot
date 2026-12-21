@@ -29,7 +29,13 @@ pub const METHODS: &[&str] = &[
     "connector_cancel",
     "connector_sign_out",
     "connector_reconnect",
+    // A sign-in's redirect, caught on the computer whose browser it ran in.
+    "connector_sign_in_callback",
 ];
+
+/// The methods a computer that links to this one may call to set its
+/// connectors up from its own Settings: all of them.
+pub const PEER_METHODS: &[&str] = METHODS;
 
 /// The event that tells windows to read `connectors` again.
 pub const EVENT: &str = "river-pilot-connectors";
@@ -889,8 +895,44 @@ impl Registry {
         }
     }
 
+    /// Hands a sign-in's redirect, caught on the computer whose browser it
+    /// ran in, to the listener waiting for it here, which checks its state.
+    async fn relayed(&self, id: &str, params: &Value) -> Result<()> {
+        let page = self
+            .inner
+            .lock()
+            .live
+            .get(id)
+            .and_then(|live| live.sign_in_url.clone())
+            .context("No sign-in is waiting here")?;
+        let page = Url::parse(&page)?;
+        let redirect = page
+            .query_pairs()
+            .find(|(key, _)| key == "redirect_uri")
+            .map(|(_, value)| value.into_owned())
+            .context("The sign-in names no redirect")?;
+        let port = Url::parse(&redirect)?
+            .port()
+            .context("The sign-in's redirect names no port")?;
+        let text = |name: &str| params[name].as_str().filter(|text| !text.is_empty());
+        if text("error") == Some("relay_unavailable") {
+            self.cancel(id);
+            return Ok(());
+        }
+        let state = text("state").context("The redirect names no state")?;
+        let mut query = vec![("state", state)];
+        for name in ["code", "iss", "error"] {
+            if let Some(value) = text(name) {
+                query.push((name, value));
+            }
+        }
+        river_pilot_core::loopback::deliver(port, &query).await
+    }
+
     /// Starts a browser sign-in and returns the page it opens.
-    async fn sign_in(self: &Arc<Self>, id: &str) -> Result<String> {
+    /// `relay`: the browser runs on a computer that links to this one, which
+    /// catches its redirect and passes it on (`connector_sign_in_callback`).
+    async fn sign_in(self: &Arc<Self>, id: &str, relay: bool) -> Result<String> {
         ensure!(
             !river_pilot_core::agent::hands_off(),
             "Browser sign-in is unavailable in background mode."
@@ -903,7 +945,7 @@ impl Registry {
         );
         // The browser comes back to a loopback port on this computer.
         ensure!(
-            self.core.platform.browser_is_local(),
+            relay || self.core.platform.browser_is_local(),
             "Sign in to {} on the computer this host runs on",
             saved.name
         );
@@ -1074,7 +1116,7 @@ impl Registry {
                 }
             }
         });
-        if self.core.platform.open_url(&page).is_err() {
+        if !relay && self.core.platform.open_url(&page).is_err() {
             tracing::debug!("could not open the browser for a connector sign-in");
         }
         Ok(page)
@@ -1172,11 +1214,21 @@ pub async fn backend(core: &Core, method: &str, params: Value) -> Result<Value> 
         "connector_update" => registry.edit(&params)?,
         "connector_remove" => registry.remove(id()?)?,
         "connector_sign_in" => {
-            let page = registry.sign_in(id()?).await?;
+            let relay = params["relay"] == true;
+            let id = id()?;
+            let page = registry.sign_in(id, relay).await?;
             let mut status = registry.status();
             status["signInUrl"] = json!(page);
+            if relay && !page.is_empty() {
+                status["relay"] = json!({
+                    "url": page,
+                    "finish": "connector_sign_in_callback",
+                    "id": id,
+                });
+            }
             return Ok(status);
         }
+        "connector_sign_in_callback" => registry.relayed(id()?, &params).await?,
         "connector_cancel" => registry.cancel(id()?),
         "connector_sign_out" => registry.signed_out(id()?, false)?,
         "connector_reconnect" => {

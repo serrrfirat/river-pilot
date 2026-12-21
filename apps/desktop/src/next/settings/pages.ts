@@ -15,7 +15,7 @@ export const SETTINGS_PAGES: readonly (readonly [SettingsPage, string, IconName,
     'connectors',
     'Connectors',
     'plug',
-    'Where your team works. Agents read issues, docs and errors there, signed in once on this computer.',
+    'Where your team works. Agents read issues, docs and errors there, signed in once on the computer they run on.',
   ],
   [
     'agents',

@@ -923,6 +923,117 @@ function firstRunScene(about: string, here: 'claude' | 'none'): Scene {
   });
 }
 
+/**
+ * Settings › Models or Connectors on a computer linked to a server (open with &app=next): a
+ * picker above the providers sets up build-box's own, whose NEAR AI provider has no key yet,
+ * and its connectors, none yet; mac-mini runs an older River Pilot and can't be chosen.
+ */
+function hostSettingsScene(page: 'models' | 'connectors'): Scene {
+  let remote: Record<string, unknown>[] = [
+    {
+      id: 'nearai',
+      name: 'NEAR AI',
+      preset: 'nearai',
+      api: 'chat',
+      baseUrl: 'https://cloud-api.near.ai/v1',
+      auth: 'bearer',
+      credential: 'env:NEARAI_API_KEY',
+    },
+  ];
+  const listing = () => ({ providers: remote, computer: 'build-box' });
+  const local = connectorsBackend('working');
+  const far = connectorsBackend('empty');
+  const either =
+    (method: string) =>
+    (asked: Record<string, unknown> = {}) =>
+      ((asked.host ? far : local)[method] as (asked: Record<string, unknown>) => unknown)(asked);
+  const capabilities = [
+    ...recorded.backend.attach.daemon.capabilities,
+    'check_provider',
+    'host_providers',
+    'host_connectors',
+  ];
+  return scene(
+    page === 'models'
+      ? 'Providers on another computer (open with &app=next, Settings › Models): the picker sets up build-box, whose NEAR AI provider waits for a key; mac-mini needs an update first.'
+      : 'Connectors on another computer (open with &app=next, Settings › Connectors): build-box has none yet, and a sign-in for it runs in this computer’s browser.',
+    {
+      rows,
+      snapshot: {
+        ...snapshot,
+        config: { ...snapshot.config, providers: labProviders(snapshot.config.providers) },
+      },
+      selected: finishedFix,
+      settingsPage: page === 'models' ? 'endpoints' : 'connectors',
+      backend: {
+        ...recorded.backend,
+        attach: {
+          ...recorded.backend.attach,
+          daemon: { ...recorded.backend.attach.daemon, capabilities },
+        },
+        hosts: {
+          self: { ...recorded.backend.hosts.self, os: 'macos' },
+          hosts: [
+            {
+              id: 'box-host',
+              name: 'build-box',
+              state: 'connected',
+              rttMs: 38,
+              synced: true,
+              daemon: { os: 'linux', capabilities },
+            },
+            {
+              id: 'mini-host',
+              name: 'mac-mini',
+              state: 'connected',
+              rttMs: 4,
+              synced: true,
+              daemon: { os: 'macos', capabilities: ['check_provider'] },
+            },
+          ],
+          config: {
+            defaultHost: '',
+            hosts: [
+              { name: 'build-box', workspace: '/home/sam/code', command: [] },
+              { name: 'mac-mini', workspace: '/Users/sam/Code', command: [] },
+            ],
+          },
+        },
+        host_providers: listing,
+        host_providers_save: (asked: { providers?: Record<string, unknown>[] }) => {
+          remote = (asked.providers ?? []).map((provider) =>
+            String(provider.credential).startsWith('token:')
+              ? { ...provider, credential: 'token', tokenId: 'lab' }
+              : provider,
+          );
+          return listing();
+        },
+        check_provider: (asked: { host?: string }) => ({
+          models: asked.host
+            ? [
+                'deepseek-ai/DeepSeek-V3.1',
+                'Qwen/Qwen3-Coder-480B-A35B-Instruct',
+                'zai-org/GLM-4.6',
+              ]
+            : ['gpt-5.5'],
+        }),
+        ...Object.fromEntries(
+          [
+            'connectors',
+            'connector_add',
+            'connector_update',
+            'connector_remove',
+            'connector_sign_in',
+            'connector_cancel',
+            'connector_sign_out',
+            'connector_reconnect',
+          ].map((method) => [method, either(method)]),
+        ),
+      },
+    },
+  );
+}
+
 /** Settings over the sample project, with Phones answering as `phones.ts` says and its code as `offer`. */
 function phonesScene(about: string, offer: PhoneOfferState, moving?: typeof movingStatus) {
   const config = moving
@@ -1363,6 +1474,8 @@ export const scenes = {
       ...connectorTurn(stationWork ?? '', station.at(-1)?.at ?? '2026-11-17T08:00:00.000Z'),
     ]),
   ),
+  'host-settings': hostSettingsScene('models'),
+  'host-connectors': hostSettingsScene('connectors'),
   'connectors-empty': scene(
     'Settings → Connectors before any is added: what they are for, and every one to add.',
     {

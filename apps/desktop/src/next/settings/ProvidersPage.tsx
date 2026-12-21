@@ -9,7 +9,15 @@ import { DaemonCapabilities } from '../../hooks';
 import { useModelCatalog } from '../../model-catalog';
 import { modelParts } from '../../models';
 import { openWebUrl, safeWebUrl } from '../../openLink';
-import { checkProvider, hostOf, modelCount, problemText } from '../../providerCheck';
+import { backend } from '../../api';
+import {
+  checkProvider,
+  hostOf,
+  modelCount,
+  problemText,
+  type CheckResult,
+} from '../../providerCheck';
+import { withoutKeys } from '../../providerEcho';
 import { providerGroups } from '../../providerGroups';
 import { markPreset } from '../../ProviderIcon';
 import {
@@ -33,6 +41,7 @@ import type { ProviderApi, ProviderConfig, ProviderPreset } from '../../types';
 import { setConfig } from '../data/actions';
 import { appStore, useApp } from '../data/store';
 import { Icon } from '../ui/icons';
+import { HostPicker, useSettingsHost } from './HostPicker';
 import { Group, Select, SettingsContext } from './parts';
 
 /**
@@ -55,22 +64,148 @@ const byName = (a: ProviderPreset, b: ProviderPreset) =>
 /** Models a provider's card names before "N more". */
 const MODELS_SHOWN = 8;
 
+/** The sign-in a provider uses, if any: a stored key's own handle (`crate::api_keys`) is not one. */
+const signInOf = (provider: ProviderConfig) =>
+  /^session:key-[0-9a-f]{8}-/.test(provider.credential) ? '' : accountOf(provider);
 const openPage = (url: string) => void openWebUrl(url).catch(reportUnscoped);
-const providersNow = () => appStore.get().config.providers;
 
-/** Saves the provider list; why it could not goes to `failed`, for the form it came from. */
+/**
+ * The computer whose providers the page shows and saves: this one, through its own config, or a
+ * linked host, whose providers live in its own config (`host_providers`, `crate::host_providers`).
+ */
+interface Target {
+  /** The linked host's id; undefined for this computer. */
+  host?: string;
+  /** Where a key is kept, in a sentence: "this computer", or the host's name. */
+  where: string;
+  providers: ProviderConfig[];
+  /** The list as it stands now, past any save still on its way. */
+  now(): ProviderConfig[];
+  save(providers: ProviderConfig[]): Promise<void>;
+  check(provider: ProviderConfig): Promise<CheckResult>;
+}
+
+const localTarget = (providers: ProviderConfig[]): Target => ({
+  where: 'this computer',
+  providers,
+  now: () => appStore.get().config.providers,
+  save: (list) => setConfig({ providers: list }),
+  check: checkProvider,
+});
+
+/** What `host_providers` answers: the host's providers as windows see them, and its name. */
+interface HostProviders {
+  providers: ProviderConfig[];
+  computer?: string;
+}
+
+/** The last list each linked host showed, kept across visits so a page opens on it at once. */
+const hostLists = new Map<string, HostProviders>();
+
+/**
+ * A linked host's providers: the last list it showed at once, then its answer. A save shows at
+ * once too, a stored key only as `token`, and is taken back if the host refuses it.
+ */
+function useHostProviders(host: string | undefined, name: string, saved: () => void) {
+  const [list, setList] = useState<HostProviders | null>(() =>
+    host ? (hostLists.get(host) ?? null) : null,
+  );
+  const [failed, setFailed] = useState(false);
+  const [asked, setAsked] = useState(0);
+  const current = useRef<ProviderConfig[]>(list?.providers ?? []);
+  // The page remounts for another host (`ProvidersFor`), so this is the host it was made for.
+  const shown = useRef(host);
+  useEffect(() => {
+    if (!host) return;
+    let live = true;
+    backend<HostProviders>('host_providers', { host }).then(
+      (answer) => {
+        if (!live || !Array.isArray(answer?.providers)) return;
+        hostLists.set(host, answer);
+        current.current = answer.providers;
+        setList(answer);
+        setFailed(false);
+      },
+      (error: unknown) => {
+        console.debug('providers: reading a linked host’s failed', error);
+        if (live) setFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [host, asked]);
+  if (!host) return { target: null, failed: false, retry: () => {} };
+  const retry = () => {
+    setFailed(false);
+    setAsked((count) => count + 1);
+  };
+  if (!list) return { target: null, failed, retry };
+  const target: Target = {
+    host,
+    where: name || list.computer || 'that computer',
+    providers: list.providers,
+    now: () => current.current,
+    save: async (providers) => {
+      const before = current.current;
+      current.current = withoutKeys(providers);
+      setList((shown) => shown && { ...shown, providers: current.current });
+      try {
+        const answer = await backend<HostProviders>('host_providers_save', { host, providers });
+        if (Array.isArray(answer?.providers)) {
+          hostLists.set(host, answer);
+          current.current = answer.providers;
+          if (shown.current === host) setList(answer);
+        }
+        saved();
+      } catch (error) {
+        current.current = before;
+        if (shown.current === host) setList((shown) => shown && { ...shown, providers: before });
+        throw error;
+      }
+    },
+    check: async (provider) => {
+      const answer = await backend<CheckResult>('check_provider', { provider, host });
+      if (!answer || (!Array.isArray(answer.models) && !answer.error))
+        throw new Error(`${name} sent no answer to check_provider`);
+      return answer;
+    },
+  };
+  return { target, failed, retry };
+}
+
+/** Saves the provider list on `target`; why it could not goes to `failed`, for the form it came from. */
 async function saveProviders(
+  target: Target,
   providers: ProviderConfig[],
   failed: (message: string) => void,
 ): Promise<boolean> {
   try {
-    await setConfig({ providers });
+    await target.save(providers);
     return true;
   } catch (error) {
     console.debug('providers: saving failed', error);
-    failed('Couldn’t save it. Try again.');
+    failed(
+      target.host
+        ? `Couldn’t save it on ${target.where}. Check that it’s connected, then try again.`
+        : 'Couldn’t save it. Try again.',
+    );
     return false;
   }
+}
+
+/**
+ * Settings › Models' providers, with the computer they are for picked first once another
+ * computer runs threads for you: this one, or a linked host, whose keys are then kept there.
+ */
+export function ProvidersFor() {
+  const { hosts, host, name, choose } = useSettingsHost('host_providers');
+  return (
+    <>
+      <HostPicker hosts={hosts} value={host ?? ''} label="Providers on" onChange={choose} />
+      <Providers host={host} hostName={name} key={host ?? ''} />
+    </>
+  );
 }
 
 /**
@@ -83,13 +218,30 @@ async function saveProviders(
  * on this computer first, found by asking each local preset for its models, then the providers to
  * sign in to or bring a key for, and every other one behind "Every provider".
  */
-export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
+export function Providers({
+  firstRun = false,
+  host,
+  hostName = '',
+}: {
+  firstRun?: boolean;
+  /** A linked host whose providers to show instead of this computer's. */
+  host?: string;
+  hostName?: string;
+} = {}) {
   const config = useApp((state) => state.config);
   const threads = useApp((state) => state.threads);
-  const catalog = useModelCatalog(config);
-  const canCheck = useContext(DaemonCapabilities).includes('check_provider');
+  const catalog = useModelCatalog(config, host);
+  const remote = useHostProviders(host, hostName, () => void catalog.refetch());
+  const target = host ? remote.target : localTarget(config.providers);
+  const canCheck = useContext(DaemonCapabilities).includes('check_provider') || !!host;
   const presets = usePresets((error) => console.debug('providers: no presets', error));
-  const { addable, chatgptOffered } = useAddable(presets);
+  const offers = useAddable(presets);
+  // A sign-in in the browser comes back to this computer's loopback, so another computer's
+  // accounts are signed in there (or by this computer's linked sign-in), not from this page.
+  const addable = host
+    ? offers.addable?.filter((preset) => preset.connect !== 'sign-in' && !preset.oauth)
+    : offers.addable;
+  const chatgptOffered = host ? false : offers.chatgptOffered;
   const chatgpt = useChatgpt(chatgptOffered === true);
   const [opened, setOpened] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
@@ -108,9 +260,10 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
       return next;
     });
 
-  const groups = providerGroups(config.providers);
+  const listed = target?.providers ?? [];
+  const groups = providerGroups(listed);
   const signIns = config.signIns ?? {};
-  const taken = new Set(config.providers.map((provider) => provider.preset).filter(Boolean));
+  const taken = new Set(listed.map((provider) => provider.preset).filter(Boolean));
   const offered = (addable ?? []).filter(
     (preset) => preset.connect === 'custom' || !taken.has(preset.id),
   );
@@ -122,7 +275,7 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
   const featured = named.filter((preset) => FEATURED.has(preset.id)).sort(byName);
   const rest = [...named.filter((preset) => !FEATURED.has(preset.id)), ...again].sort(byName);
   // A development build made without ChatGPT's sign-in says how to build it in.
-  const chatgptLeftOut = import.meta.env.DEV && chatgptOffered === false;
+  const chatgptLeftOut = !host && import.meta.env.DEV && chatgptOffered === false;
   // At first run, what this computer runs already: its local presets that list models.
   const here = useReadyHere(
     firstRun ? named.filter((preset) => preset.connect === 'local') : [],
@@ -131,8 +284,9 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
 
   /** Adds `added` after the providers there are, opened and lit; true once saved. */
   const keep = async (added: ProviderConfig[], key: string) => {
+    if (!target) return false;
     clear(key);
-    const saved = await saveProviders([...providersNow(), ...added], fail(key));
+    const saved = await saveProviders(target, [...target.now(), ...added], fail(key));
     if (!saved) return false;
     setAdding(null);
     setFresh(added[0]?.id ?? null);
@@ -140,9 +294,9 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
   };
   /** Checks `added` by listing their models: the reason one fails, or `null` when all list. */
   const check = async (added: ProviderConfig[], local: boolean): Promise<string | null> => {
-    if (!canCheck) return null;
+    if (!canCheck || !target) return null;
     try {
-      const results = await Promise.all(added.map((provider) => checkProvider(provider)));
+      const results = await Promise.all(added.map((provider) => target.check(provider)));
       const failed = results.find((result) => result.error !== undefined);
       if (failed?.error === undefined) return null;
       const first = added[0];
@@ -153,13 +307,16 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
       });
     } catch (error) {
       console.debug('providers: checking failed', error);
-      return 'River Pilot couldn’t check it. Try again.';
+      return host
+        ? `River Pilot couldn’t check it on ${target.where}. Try again.`
+        : 'River Pilot couldn’t check it. Try again.';
     }
   };
   /** Adds a sign-in preset's providers and its sign-in, then signs in. */
   const signInTo = async (preset: ProviderPreset) => {
+    if (!target) return;
     clear(preset.id);
-    const current = providersNow();
+    const current = target.now();
     const account = presetAccount(preset, current);
     const added = withPreset(
       preset,
@@ -186,8 +343,9 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
 
   /** One provider's card, or one sign-in's providers' card. */
   const cardOf = (group: ProviderConfig[], at: number) => {
+    if (!target) return null;
     const lead = group[0];
-    const account = accountOf(lead);
+    const account = signInOf(lead);
     const card = {
       group,
       preset: presets?.find((preset) => preset.id === lead.preset),
@@ -195,12 +353,22 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
       catalog,
       open: opened === lead.id,
       fresh: fresh === lead.id,
-      using: threadsUsing(
-        group.map(({ id }) => id),
-        threads,
-      ).length,
+      using: host
+        ? threads.filter(
+            (thread) =>
+              !thread.deleted &&
+              thread.placement !== 'retired' &&
+              thread.host === host &&
+              group.some(({ id }) => thread.model.startsWith(`${id}/`)),
+          ).length
+        : threadsUsing(
+            group.map(({ id }) => id),
+            threads,
+          ).length,
       place: { at, of: groups.length },
       canCheck,
+      check: target.check,
+      where: target.where,
       unfinished: unfinished.has(lead.id),
       onToggle: () => setOpened((id) => (id === lead.id ? null : lead.id)),
       onFinished: () =>
@@ -217,25 +385,35 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
           return next;
         });
         return saveProviders(
-          providersNow().filter((provider) => !group.some(({ id }) => id === provider.id)),
+          target,
+          target.now().filter((provider) => !group.some(({ id }) => id === provider.id)),
           fail(lead.id),
         );
       },
       onMove: (by: number) => {
-        const order = providerGroups(providersNow());
+        const order = providerGroups(target.now());
         const from = order.findIndex((each) => each[0].id === lead.id);
         if (from < 0) return;
         const [moved] = order.splice(from, 1);
         order.splice(from + by, 0, moved);
-        void saveProviders(order.flat(), fail(lead.id));
+        void saveProviders(target, order.flat(), fail(lead.id));
       },
       onReplace: (provider: ProviderConfig) =>
         saveProviders(
-          providersNow().map((each) => (each.id === provider.id ? provider : each)),
+          target,
+          target.now().map((each) => (each.id === provider.id ? provider : each)),
           fail(lead.id),
         ),
       error: errors[lead.id],
     };
+    if (account && host)
+      return (
+        <ProviderCard
+          key={lead.id}
+          {...card}
+          note={`Its account is signed in on ${target.where}, or by this computer’s linked sign-in.`}
+        />
+      );
     if (account === 'chatgpt')
       return <AccountCard key={lead.id} {...card} account={chatgpt} label="ChatGPT" />;
     if (account)
@@ -269,6 +447,7 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
       open={adding === preset.id}
       error={errors[preset.id]}
       canCheck={canCheck}
+      current={() => target?.now() ?? []}
       onOpen={() => {
         clear(preset.id);
         if (preset.connect === 'sign-in') void signInTo(preset);
@@ -287,6 +466,7 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
       open={adding === custom.id}
       error={errors[custom.id]}
       canCheck={canCheck}
+      current={() => target?.now() ?? []}
       onOpen={() => {
         clear(custom.id);
         setAdding(custom.id);
@@ -322,7 +502,10 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
                     models={here.found[preset.id]?.models ?? 0}
                     error={errors[preset.id]}
                     onUse={() =>
-                      keep(withPreset(preset, fromPreset(preset, providersNow(), {})), preset.id)
+                      keep(
+                        withPreset(preset, fromPreset(preset, target?.now() ?? [], {})),
+                        preset.id,
+                      )
                     }
                   />
                 ))}
@@ -368,18 +551,43 @@ export function Providers({ firstRun = false }: { firstRun?: boolean } = {}) {
     );
   }
 
+  if (!target)
+    return (
+      <div className="box conn-empty">
+        <div className="bx">
+          {remote.failed ? (
+            <p role="status">
+              {hostName || 'That computer'} didn’t send its providers.{' '}
+              <button className="link" type="button" onClick={remote.retry}>
+                Try again
+              </button>
+            </p>
+          ) : (
+            <p className="conn-wait" aria-busy="true">
+              <span className="spin sm" />
+              Asking {hostName || 'that computer'} for its providers
+            </p>
+          )}
+        </div>
+      </div>
+    );
+
   return (
     <>
       {groups.length ? (
-        <Group title="Your providers" aside={`${groups.length} connected`}>
+        <Group
+          title={host ? `Providers on ${target.where}` : 'Your providers'}
+          aside={`${groups.length} connected`}
+        >
           {groups.map(cardOf)}
         </Group>
       ) : (
         <div className="box conn-empty">
           <div className="bx">
             <p>
-              <b>No providers yet.</b> Add one to choose the models your threads use. River Pilot
-              asks each for its models before anything is saved.
+              <b>{host ? `No providers on ${target.where} yet.` : 'No providers yet.'}</b> Add one
+              to choose the models {host ? 'its' : 'your'} threads use. River Pilot asks each for
+              its models before anything is saved.
             </p>
           </div>
         </div>
@@ -557,6 +765,10 @@ interface CardProps {
   using: number;
   place: { at: number; of: number };
   canCheck: boolean;
+  /** Lists a provider's models with the key typed, on the computer it's for. */
+  check(provider: ProviderConfig): Promise<CheckResult>;
+  /** The computer it's kept on: "this computer", or a linked host's name. */
+  where: string;
   /** A sign-in added here that has not finished: Cancel takes its providers back. */
   unfinished: boolean;
   error?: string;
@@ -686,6 +898,8 @@ function ProviderCard({
   using,
   place,
   canCheck,
+  check,
+  where,
   error,
   status: given,
   action,
@@ -720,7 +934,7 @@ function ProviderCard({
   const [allModels, setAllModels] = useState(false);
   const [code, setCode] = useState('');
   const lit = highlight === 'providers' ? ' is-hi' : fresh ? ' is-new' : '';
-  const keyed = !accountOf(lead) && !program && lead.credential !== 'none';
+  const keyed = !signInOf(lead) && !program && lead.credential !== 'none';
   const problem = status.error && problemText(status.error, { name, baseUrl: lead.baseUrl, local });
 
   if (removing)
@@ -849,7 +1063,7 @@ function ProviderCard({
                   const next = { ...lead, credential: credentialFrom(key), tokenId: undefined };
                   if (canCheck) {
                     try {
-                      const answer = await checkProvider(next);
+                      const answer = await check(next);
                       if (answer.error !== undefined)
                         return problemText(answer.error, { name, baseUrl: lead.baseUrl, local });
                     } catch (failure) {
@@ -866,10 +1080,10 @@ function ProviderCard({
               <div className="ord srow">
                 <div>
                   <b>Key</b>
-                  <small>{keyWhere(lead.credential)}</small>
+                  <small>{keyWhere(lead.credential, where)}</small>
                 </div>
                 <button className="btn sm ring" type="button" onClick={() => setReplacing(true)}>
-                  Replace key
+                  {/^(env|file):/.test(lead.credential) ? 'Paste a key' : 'Replace key'}
                 </button>
               </div>
             ))}
@@ -969,11 +1183,11 @@ function describe(provider: ProviderConfig, count: number): string {
 }
 
 /** Where a provider's key comes from, in a few words. */
-function keyWhere(credential: string): string {
+function keyWhere(credential: string, where: string): string {
   if (credential.startsWith('env:'))
     return `Read from ${credential.slice(4)} in the environment River Pilot started from.`;
   if (credential.startsWith('file:')) return `Read from ${credential.slice(5)}.`;
-  return 'Kept on this computer, and never shown again.';
+  return `Kept on ${where}, and never shown again.`;
 }
 
 /** The APIs a group's providers speak, as one line. */
@@ -1099,6 +1313,7 @@ function AddRow({
   open,
   error,
   canCheck,
+  current,
   onOpen,
   onClose,
   onCheck,
@@ -1110,6 +1325,8 @@ function AddRow({
   open: boolean;
   error?: string;
   canCheck: boolean;
+  /** The providers there are on the computer it's added to. */
+  current(): ProviderConfig[];
   onOpen(): void;
   onClose(): void;
   onCheck(added: ProviderConfig[], local: boolean): Promise<string | null>;
@@ -1131,7 +1348,7 @@ function AddRow({
   const title = custom ? 'Another provider' : preset.name;
   const tile = <ProviderTile name={title} preset={preset} />;
   const made = (choice: Parameters<typeof fromPreset>[2]) =>
-    withPreset(preset, fromPreset(preset, providersNow(), choice));
+    withPreset(preset, fromPreset(preset, current(), choice));
   /** Checks what `choice` adds and keeps it; why not, in the row. */
   const connect = async (choice: Parameters<typeof fromPreset>[2], force = false) => {
     const added = made(choice);

@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, backend } from '../src/api';
 import { DaemonCapabilities } from '../src/hooks';
 import { appStore } from '../src/next/data/store';
-import { Providers } from '../src/next/settings/ProvidersPage';
+import { setHostsForTest, type HostLink } from '../src/hosts';
+import { Providers, ProvidersFor } from '../src/next/settings/ProvidersPage';
 import type { ProviderConfig, ProviderPreset } from '../src/types';
 
 const native = vi.hoisted(() => ({
@@ -232,4 +233,77 @@ it('Remove asks in place before the provider goes', async () => {
   await flush();
   expect(saved.at(-1)).toEqual({ providers: [] });
   expect(card('anthropic')).toBeNull();
+});
+
+const box = (fields: Partial<HostLink> = {}): HostLink => ({
+  id: 'box',
+  name: 'build-box',
+  state: 'connected',
+  daemon: { capabilities: ['host_providers', 'host_models'] },
+  ...fields,
+});
+const link = (links: HostLink[]) =>
+  react(async () => setHostsForTest({ self: { id: 'me', name: 'laptop' }, hosts: links }));
+
+it('sets up a linked computer’s providers there, and never moves off it on its own', async () => {
+  let remote: ProviderConfig[] = [{ ...template('nearai'), preset: 'nearai' }];
+  const sent: [string, Record<string, unknown>][] = [];
+  const local = vi.mocked(backend).getMockImplementation()!;
+  vi.mocked(backend).mockImplementation(async (method, params) => {
+    const asked = params as Record<string, unknown>;
+    if (asked.host) sent.push([method, asked]);
+    if (method === 'host_providers_save')
+      remote = (asked.providers as ProviderConfig[]).map((provider) =>
+        provider.credential.startsWith('token:')
+          ? { ...provider, credential: `session:key-0123abcd-${provider.id}` }
+          : provider,
+      );
+    if (method.startsWith('host_providers')) return { providers: remote, computer: 'box.local' };
+    return local(method, params);
+  });
+  await link([box(), box({ id: 'old', name: 'old-box', daemon: { capabilities: [] } })]);
+  await react(async () =>
+    root.render(
+      <DaemonCapabilities value={['check_provider', 'host_providers', 'host_models']}>
+        <ProvidersFor />
+      </DaemonCapabilities>,
+    ),
+  );
+  await flush();
+  expect(card('anthropic')).toBeTruthy();
+  expect(button('old-box')!.disabled).toBe(true);
+  await react(async () => button('build-box')!.click());
+  await flush();
+  expect(card('anthropic')).toBeNull();
+  // A sign-in in the browser is not offered for another computer.
+  await react(async () => button('Show all')!.click());
+  expect(addRow('example')).toBeNull();
+
+  await react(async () =>
+    card('nearai')!.querySelector<HTMLButtonElement>('[aria-expanded]')!.click(),
+  );
+  await react(async () => button('Paste a key', card('nearai')!)!.click());
+  // Its link drops while the key is typed: the page stays on it, the key where it was.
+  await type(card('nearai')!.querySelector('input')!, 'a-key-that-is-long-enough');
+  await link([]);
+  expect(card('nearai')!.querySelector('input')!.value).toBe('a-key-that-is-long-enough');
+  expect(container.textContent).toContain('build-box isn’t connected right now');
+  await link([box()]);
+  await react(async () => button('Check key', card('nearai')!)!.click());
+  await flush();
+
+  const token = 'token:a-key-that-is-long-enough';
+  expect(sent.find(([method]) => method === 'check_provider')?.[1]).toMatchObject({
+    host: 'box',
+    provider: { id: 'nearai', credential: token },
+  });
+  expect(sent.find(([method]) => method === 'host_providers_save')?.[1]).toMatchObject({
+    host: 'box',
+    providers: [{ id: 'nearai', credential: token }],
+  });
+  // Nothing was saved on this computer, and the stored key reads as one, not as a sign-in.
+  expect(saved).toEqual([]);
+  expect(card('nearai')!.textContent).toContain('Kept on build-box, and never shown again.');
+  expect(button('Replace key', card('nearai')!)).toBeTruthy();
+  await link([]);
 });

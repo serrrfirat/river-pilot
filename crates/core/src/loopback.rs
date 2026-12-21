@@ -245,6 +245,34 @@ async fn read_callback(
     }))
 }
 
+/// Hands `query` to this computer's own listener on `port`, as the browser
+/// would have: a sign-in whose browser ran on a linked computer, which
+/// caught the redirect there (`crate::host_providers`). The listener checks
+/// its `state` as it checks a browser's.
+pub async fn deliver(port: u16, query: &[(&str, &str)]) -> Result<()> {
+    let mut target = Url::parse(&redirect(port))?;
+    target.query_pairs_mut().extend_pairs(query);
+    let path = match target.query() {
+        Some(query) => format!("{}?{query}", target.path()),
+        None => target.path().to_owned(),
+    };
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+        .await
+        .context("Nothing is waiting for the sign-in here any more")?;
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut answer))
+        .await
+        .context("The sign-in listener here did not answer")??;
+    let status = String::from_utf8_lossy(&answer);
+    if !status.starts_with("HTTP/1.1 200") {
+        bail!("The sign-in here refused what the other computer passed on");
+    }
+    Ok(())
+}
+
 /// The page the browser lands on: `heading` over `text`, with River Pilot's
 /// mark, in the look of the hosted sign-in's own pages.
 fn page(heading: &str, text: &str) -> String {

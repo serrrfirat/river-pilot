@@ -145,6 +145,9 @@ mod host_exec_tests;
 pub mod host_install;
 #[cfg(test)]
 mod host_install_tests;
+pub mod host_providers;
+#[cfg(test)]
+mod host_providers_tests;
 pub mod hosted_search;
 #[cfg(test)]
 mod hosted_search_tests;

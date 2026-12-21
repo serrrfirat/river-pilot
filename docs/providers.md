@@ -234,6 +234,12 @@ with `WWW-Authenticate: Bearer error="invalid_token"`. Sign-out removes the
 session and revokes its refresh token (RFC 7009). Each host signs in for
 itself.
 
+### Providers on another computer
+
+**Settings → Models** sets up a linked host's providers too, from the
+picker above the list, and keeps their keys on that host
+([details](hosts.md#setting-up-another-computers-providers-and-connectors)).
+
 ### Signing in linked hosts
 
 A server whose metadata lists token exchange (RFC 8693,

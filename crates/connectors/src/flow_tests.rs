@@ -324,3 +324,56 @@ async fn signs_in_lists_and_calls_tools() {
         .unwrap_err();
     assert!(matches!(failure, Failure::Unauthorized(Some(_))));
 }
+
+/// A sign-in whose browser runs on a linked computer: this one only hands
+/// out the page, and the redirect caught there finishes it here.
+#[tokio::test]
+async fn a_sign_in_relayed_from_a_linked_computer_connects() {
+    let (base, _fake) = serve().await;
+    let root = tempfile::tempdir().unwrap();
+    let core = crate::bridge_tests::core(root.path());
+    let call =
+        |method: &'static str, params: Value| crate::registry::backend(&core, method, params);
+    let added = call(
+        "connector_add",
+        json!({"name": "Tracker", "url": format!("{base}/mcp"), "auth": "oauth"}),
+    )
+    .await
+    .unwrap();
+    let id = added["connectors"][0]["id"].as_str().unwrap().to_owned();
+    let started = call("connector_sign_in", json!({"id": id, "relay": true}))
+        .await
+        .unwrap();
+    assert_eq!(started["relay"]["id"], json!(id));
+    assert_eq!(started["relay"]["finish"], "connector_sign_in_callback");
+    let page = started["relay"]["url"].as_str().unwrap();
+
+    // The browser's redirect lands on the other computer.
+    let browser = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    let answer = browser.get(page).send().await.unwrap();
+    let back = Url::parse(answer.headers()["location"].to_str().unwrap()).unwrap();
+    let query: HashMap<String, String> = back.query_pairs().into_owned().collect();
+    call(
+        "connector_sign_in_callback",
+        json!({"id": id, "code": query["code"], "state": query["state"], "iss": null}),
+    )
+    .await
+    .unwrap();
+
+    let connected = async {
+        loop {
+            let status = call("connectors", json!({})).await.unwrap();
+            if status["connectors"][0]["state"] == "connected" {
+                return status;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    let status = tokio::time::timeout(std::time::Duration::from_secs(20), connected)
+        .await
+        .expect("the connector connects");
+    assert_eq!(status["connectors"][0]["tools"][0]["name"], "get_issue");
+}

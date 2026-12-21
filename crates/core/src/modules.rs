@@ -220,6 +220,16 @@ pub trait ExtensionModule: Send + Sync + 'static {
         &[]
     }
 
+    /// Those of [`Self::backend_methods`] a computer that links to this one
+    /// may call too, to set this module up here from its own Settings
+    /// (`crate::host_providers::may_manage` holds it to the rule for
+    /// providers); and those a window may send to a linked host by naming
+    /// it in `host` (`link::HOST_CONNECTORS`). A sign-in in the browser
+    /// passed on so answers with `relay` (`crate::host_providers::relay`).
+    fn peer_backend_methods(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// Answers one of [`Self::backend_methods`].
     fn backend<'a>(
         &'a self,
@@ -576,6 +586,12 @@ pub(crate) fn backend_module(method: &str) -> Option<Arc<dyn ExtensionModule>> {
         .iter()
         .find(|module| module.backend_methods().contains(&method))
         .cloned()
+}
+
+/// The registered module that answers backend method `method` for a
+/// computer that links to this one too (`ExtensionModule::peer_backend_methods`).
+pub(crate) fn peer_backend_module(method: &str) -> Option<Arc<dyn ExtensionModule>> {
+    backend_module(method).filter(|module| module.peer_backend_methods().contains(&method))
 }
 
 /// The MCP servers registered modules serve to a Claude Code thread, the

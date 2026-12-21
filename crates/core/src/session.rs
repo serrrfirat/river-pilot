@@ -884,8 +884,19 @@ impl Request {
             {
                 Some(crate::link::wire::CHATGPT_RESETS)
             }
+            Request::Backend { method, params }
+                if method == "check_provider"
+                    && params["host"].as_str().is_some_and(|host| !host.is_empty()) =>
+            {
+                Some(crate::link::HOST_PROVIDERS)
+            }
             Request::Backend { method, .. } if method == "check_provider" => {
                 Some(crate::link::CHECK_PROVIDER)
+            }
+            Request::Backend { method, .. }
+                if crate::host_providers::METHODS.contains(&method.as_str()) =>
+            {
+                Some(crate::link::HOST_PROVIDERS)
             }
             Request::Backend { method, .. }
                 if crate::team_sharing::rpcs::METHODS.contains(&method.as_str()) =>
@@ -3005,6 +3016,8 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "list_dir"
                     | "worktree_cleanup_run"
                     | "check_provider"
+                    | "host_providers"
+                    | "host_providers_save"
                     | "web_search_set_key"
                     | "web_search_remove_key"
                     | "claude_account_begin"
@@ -5685,6 +5698,10 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("model_route", Replay::Safe),
     ("model_availability", Replay::Safe),
     ("check_provider", Replay::Safe),
+    // Reads this host's providers, or a linked host's (`host_providers`).
+    ("host_providers", Replay::Safe),
+    // Saves this host's provider list, or a linked host's.
+    ("host_providers_save", Replay::Unsafe),
     // Lists the presets compiled into this build.
     ("provider_presets", Replay::Safe),
     // Asks a preset's service whether its launch offer shows now; only reads.
@@ -5861,6 +5878,8 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("model_route", &["model", "host"]),
     ("model_availability", &["model", "host"]),
     ("provider_presets", &[]),
+    ("host_providers", &["host"]),
+    ("host_providers_save", &["host", "providers"]),
     ("provider_offer", &["preset"]),
     ("sign_in_status", &["account"]),
     ("sign_in_relay_begin", &["account", "port"]),
@@ -6070,6 +6089,9 @@ fn authorize_backend(actor: &Actor, method: &str) -> Result<()> {
     match actor {
         Actor::User => Ok(()),
         Actor::Peer(_) if PEER_BACKEND_ALLOWLIST.contains(&method) => Ok(()),
+        // Held to `host_providers::may_manage` where each is answered.
+        Actor::Peer(_) if crate::host_providers::PEER_METHODS.contains(&method) => Ok(()),
+        Actor::Peer(_) if crate::modules::peer_backend_module(method).is_some() => Ok(()),
         _ => {
             if crate::modules::backend_module(method).is_some() {
                 bail!("Only this computer's user may call {method}");
@@ -6339,11 +6361,24 @@ async fn backend_for_session(
         return Ok(json!("dispatched"));
     }
     if method == "check_provider" {
+        if let Some(host) = crate::host_providers::elsewhere(core, &params) {
+            ensure!(
+                *actor == Actor::User,
+                "Only this computer's user may check a provider on another computer"
+            );
+            return crate::peers::backend(core, &host, crate::link::HOST_PROVIDERS, method, params)
+                .await;
+        }
         // A check sends a key to the address the caller names: only an
         // actor that may save a provider may check one, by the very rule
         // that lets it save one.
         if !crate::app::may_check_provider(actor) {
-            bail!("Only this computer's user may check a provider, as only they may add one");
+            // A computer that links to this one checks the providers it
+            // may save here (`host_providers`), and says why it may not.
+            if !matches!(actor, Actor::Peer(_)) {
+                bail!("Only this computer's user may check a provider, as only they may add one");
+            }
+            crate::host_providers::may_manage(core, actor)?;
         }
         let config = core.state.config.lock().clone();
         return crate::app::check_provider(
@@ -6373,6 +6408,20 @@ async fn backend_method(
     }
     check_parameters(method, &params)?;
     if let Some(module) = crate::modules::backend_module(method) {
+        if let Some(host) = crate::host_providers::elsewhere(core, &params) {
+            ensure!(
+                *actor == Actor::User,
+                "Only this computer's user may change another computer's settings"
+            );
+            ensure!(
+                module.peer_backend_methods().contains(&method),
+                "{method} is set up on the computer itself"
+            );
+            return crate::host_providers::forward_module(core, &host, method, params).await;
+        }
+        if matches!(actor, Actor::Peer(_)) {
+            crate::host_providers::may_manage(core, actor)?;
+        }
         return module.backend(core, method, params).await;
     }
     let state = &core.state;
@@ -6891,6 +6940,9 @@ async fn backend_method(
         }
         "host_check" | "host_install" | "host_install_cancel" => {
             crate::host_install::backend(core, method, &params).await
+        }
+        "host_providers" | "host_providers_save" => {
+            crate::host_providers::backend(core, actor, method, params).await
         }
         "host_iroh_status" | "host_iroh_allow" | "host_iroh_disallow" | "host_iroh_enable"
         | "host_iroh_disable" | "host_iroh_probe" | "host_iroh_reach" => {

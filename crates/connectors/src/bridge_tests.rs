@@ -28,7 +28,7 @@ impl Events for NoEvents {
     }
 }
 
-fn core(root: &Path) -> Core {
+pub(crate) fn core(root: &Path) -> Core {
     let install = Install {
         root: root.to_path_buf(),
         resource_dir: root.to_path_buf(),

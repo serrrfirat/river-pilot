@@ -2,8 +2,8 @@ import { listen } from '@tauri-apps/api/event';
 import { useContext, useEffect, useRef, useState } from 'react';
 import {
   added,
-  connectorsApi,
-  connectorsCache,
+  connectorsCacheOn,
+  connectorsOn,
   pendingConnector,
   presetsToAdd,
   problem,
@@ -20,6 +20,7 @@ import { reportUnscoped } from '../../report';
 import { openSettings } from '../data/route';
 import { useApp } from '../data/store';
 import { Icon } from '../ui/icons';
+import { HostPicker, useSettingsHost } from './HostPicker';
 import { Group, Row, Select, SettingsContext, Switch } from './parts';
 
 /** How often the page asks again while a connector connects or signs in. */
@@ -30,11 +31,28 @@ const TOOLS_SHOWN = 9;
 const openPage = (url: string) => void openWebUrl(url).catch(reportUnscoped);
 
 /**
- * Settings › Connectors: the tools a team works in (Linear, GitHub, Notion, any MCP server),
- * which agents read and act in, signed in once on this computer. Every click shows its result
- * at once; the host's answer then takes its place, and one it refuses is taken back.
+ * Settings › Connectors, with the computer they are for picked first once another computer runs
+ * threads for you: this one, or a linked host, whose agents then use them there. A sign-in for
+ * one runs in this computer's browser and goes back to the host.
  */
 export function ConnectorsPage() {
+  const { hosts, host, name, choose } = useSettingsHost('host_connectors');
+  return (
+    <>
+      <HostPicker hosts={hosts} value={host ?? ''} label="Connectors on" onChange={choose} />
+      <Connectors key={host ?? ''} host={host} hostName={name} />
+    </>
+  );
+}
+
+/**
+ * The tools a team works in (Linear, GitHub, Notion, any MCP server), which agents read and act
+ * in, signed in once on the computer they run on. Every click shows its result at once; the
+ * host's answer then takes its place, and one it refuses is taken back.
+ */
+function Connectors({ host, hostName }: { host?: string; hostName: string }) {
+  const [connectorsApi] = useState(() => connectorsOn(host));
+  const [connectorsCache] = useState(() => connectorsCacheOn(host));
   const [status, setStatus] = useState<ConnectorsStatus | null>(connectorsCache.get);
   const [loadError, setLoadError] = useState('');
   const [opened, setOpened] = useState<string | null>(null);
@@ -180,7 +198,7 @@ export function ConnectorsPage() {
         <div className="bx">
           {loadError ? (
             <p role="status">
-              Your connectors didn’t load.{' '}
+              {host ? `${hostName}’s connectors didn’t load.` : 'Your connectors didn’t load.'}{' '}
               <button className="link" type="button" onClick={() => void refresh()}>
                 Try again
               </button>
@@ -188,7 +206,7 @@ export function ConnectorsPage() {
           ) : (
             <p className="conn-wait" aria-busy="true">
               <span className="spin sm" />
-              Reading your connectors
+              {host ? `Asking ${hostName} for its connectors` : 'Reading your connectors'}
             </p>
           )}
         </div>
@@ -204,7 +222,7 @@ export function ConnectorsPage() {
     <>
       {mine.length ? (
         <Group
-          title="Connected"
+          title={host ? `Connected on ${hostName}` : 'Connected'}
           aside={`${mine.length} connected${out ? ` · ${out} signed out` : ''}`}
         >
           {mine.map((connector) => (
@@ -212,6 +230,7 @@ export function ConnectorsPage() {
               key={connector.id}
               connector={connector}
               preset={status.presets.find((each) => each.id === connector.preset)}
+              where={host ? hostName : 'this computer'}
               open={opened === connector.id}
               fresh={fresh === connector.id}
               error={rowErrors[connector.id]}
@@ -255,8 +274,9 @@ export function ConnectorsPage() {
         <div className="box conn-empty">
           <div className="bx">
             <p>
-              <b>Nothing connected yet.</b> Connect where your team keeps issues, docs and errors,
-              and agents can bring them into their work.
+              <b>{host ? `Nothing connected on ${hostName} yet.` : 'Nothing connected yet.'}</b>{' '}
+              Connect where your team keeps issues, docs and errors, and agents
+              {host ? ` on ${hostName}` : ''} can bring them into their work.
             </p>
           </div>
         </div>
@@ -289,13 +309,13 @@ export function ConnectorsPage() {
           onAdd={(fields) => add(null, fields)}
         />
       </Group>
-      <Permissions />
+      <Permissions where={host ? hostName : undefined} />
     </>
   );
 }
 
 /** What agents may do in a connector: reads run, changes follow the user's orders. */
-function Permissions() {
+function Permissions({ where }: { where?: string }) {
   const policy = useApp((state) => state.config.policy);
   const asks = policy.edits === 'ask' || policy.shell === 'ask';
   return (
@@ -330,11 +350,11 @@ function Permissions() {
       <Row
         id="connKeep"
         title="Sign-ins"
-        about="Kept on this computer only. Agents use them through River Pilot and never see them."
+        about={`Kept on ${where ?? 'this computer'} only. Agents use them through River Pilot and never see them.`}
       >
         <span className="badge">
           <Icon name="lock" size={12} />
-          This computer
+          {where ?? 'This computer'}
         </span>
       </Row>
     </Group>
@@ -421,6 +441,7 @@ function StatusLine({ connector }: { connector: Connector }) {
 function ConnectorCard({
   connector,
   preset,
+  where,
   open,
   fresh,
   error,
@@ -434,6 +455,8 @@ function ConnectorCard({
 }: {
   connector: Connector;
   preset?: ConnectorPreset;
+  /** The computer it's kept on: "this computer", or a linked host's name. */
+  where: string;
   open: boolean;
   fresh: boolean;
   error?: string;
@@ -462,8 +485,8 @@ function ConnectorCard({
           <div>
             <b>Remove {name}?</b>
             <small>
-              Agents lose it, and its sign-in is deleted from this computer. Threads that read it
-              keep what they read.
+              Agents lose it, and its sign-in is deleted from {where}. Threads that read it keep
+              what they read.
             </small>
           </div>
         </div>

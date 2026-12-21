@@ -248,3 +248,41 @@
   font-size: 12px;
   color: var(--mute);
 }
+
+/* which computer Models and Connectors set up: this one, or one that runs threads for you */
+.rp .host-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 16px;
+}
+.rp .host-pick-l {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mid);
+}
+.rp .host-pick .seg {
+  flex-wrap: wrap;
+}
+.rp .host-pick .seg button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .host-pick .seg button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.rp .host-pick .seg button:disabled:hover {
+  color: var(--mute);
+}
+.rp .host-pick-n {
+  flex-basis: 100%;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--mute);
+}

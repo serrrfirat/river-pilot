@@ -805,6 +805,10 @@ impl peers::Session for Calls {
         self.data.lock().is_some()
     }
 
+    fn opened_by_peer(&self) -> bool {
+        true
+    }
+
     fn request(
         &self,
         request: Request,

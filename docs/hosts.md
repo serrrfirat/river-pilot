@@ -297,8 +297,33 @@ sign-ins and settings changes reach the window over its link
 host's daemon names what is missing: `No provider "chatgpt" is configured on
 vm-ada, and none of the providers there (…) lists "chatgpt/gpt-6.2-astra"`.
 
-**Settings → Providers** sets up this computer's providers only; each host's
-providers are in its own `config.toml`.
+### Setting up another computer's providers and connectors
+
+Each host keeps its providers in its own `config.toml`, and its connectors
+in its own data. Once this computer links to another, **Settings → Models**
+and **Settings → Connectors** (in the new app) open with a picker above the
+list: **Providers on** this computer or the host. With the host chosen, the
+page lists, checks, adds, replaces and removes that host's providers, and its
+connectors, as it does this computer's. A key you paste is checked on the
+host by listing its models there, and kept there, as a key added on the host
+itself is (its keychain, or a file only its user can read); the page shows it
+back only as stored. This computer keeps no copy. A connector's browser
+sign-in opens in this computer's browser: the authorization server sends the
+browser back to a loopback port, which this computer listens on in the
+host's place, and it passes the host only the code, the `state` and the
+issuer. The host, which alone holds the PKCE verifier, checks the `state` and
+exchanges the code. A provider sign-in (ChatGPT, a Claude account, OAuth) is
+not offered for another host; [linked sign-in](providers.md#signing-in-linked-hosts)
+covers those that support it.
+
+A host takes these calls (`host_providers`, `host_providers_save`,
+`check_provider`, and the connector calls) only from a computer that opened
+its link to it, over SSH as its user or over a native Iroh link that a
+verified SSH session granted, and so could already edit its config by hand.
+It refuses them from a computer it dialed itself, and a shared daemon refuses
+them from every computer linked to it. Both daemons must say `host_providers`
+(`host_connectors` for connectors); a host that runs an older River Pilot
+shows in the picker, unavailable, with **Update River Pilot on it**.
 
 ## When a host goes offline
 

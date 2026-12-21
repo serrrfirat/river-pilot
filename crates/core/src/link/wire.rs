@@ -398,6 +398,19 @@ pub const HOST_MODELS: &str = "host_models";
 /// provider before adding it.
 pub const CHECK_PROVIDER: &str = "check_provider";
 
+/// A daemon capability: it answers `host_providers` and
+/// `host_providers_save`, and `check_provider` for a linked computer, so
+/// Settings › Providers on a computer that links to it lists, checks and
+/// saves this host's providers (`crate::host_providers`); and, with `host`,
+/// passes those calls on to that linked host.
+pub const HOST_PROVIDERS: &str = "host_providers";
+
+/// A daemon capability: it answers the backend methods its modules open to
+/// a computer that links to it (`ExtensionModule::peer_backend_methods`,
+/// Settings › Connectors), relays a browser sign-in for them, and, with
+/// `host`, passes those calls on to that linked host.
+pub const HOST_CONNECTORS: &str = "host_connectors";
+
 /// `provider_limits` accepts an explicit opt-in to account-scoped ChatGPT usage.
 pub const CHATGPT_USAGE: &str = "chatgpt_usage";
 

@@ -86,6 +86,12 @@ pub trait Session: Send + Sync {
     fn is_shared(&self) -> bool {
         false
     }
+    /// Whether the peer opened this link: it reached this daemon's socket
+    /// over ssh as its user, or over a native Iroh link a verified ssh
+    /// session granted it. `false` for a link this daemon dialed.
+    fn opened_by_peer(&self) -> bool {
+        false
+    }
 }
 
 /// A link a peer opened that has heard nothing from it for this long is
@@ -2040,6 +2046,8 @@ pub const DIAL_CAPABILITIES: &[&str] = &[
     link::MODEL_AVAILABILITY,
     link::HOST_MODELS,
     link::CHECK_PROVIDER,
+    link::HOST_PROVIDERS,
+    link::HOST_CONNECTORS,
     #[cfg(river_pilot_chatgpt_sign_in)]
     link::wire::CHATGPT_USAGE,
     #[cfg(river_pilot_chatgpt_sign_in)]
