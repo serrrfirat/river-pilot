@@ -109,6 +109,9 @@ it('closes every thread of a project as one, and reopens each where it was', asy
     'lead',
     'other',
   ]);
+  // The host refuses a reversible placement that names no command (session.rs), so each is one.
+  for (const [, command] of vi.mocked(act).mock.calls)
+    expect(command).toEqual({ id: expect.any(String), at: expect.any(Number) });
   const saved = JSON.parse(localStorage.getItem(KEY)!) as ClosedProject[];
   expect(saved[0]).toMatchObject({
     key: 'warp:payments',
@@ -156,6 +159,8 @@ it('closes a project from its card, asking first while it works, with Undo after
   vi.mocked(act).mockClear();
   react(() => strip!.querySelector('button')!.click());
   expect(actions().map((action) => action.action)).toEqual(['undo_placement', 'undo_placement']);
+  for (const [, command] of vi.mocked(act).mock.calls)
+    expect(command).toEqual({ id: expect.any(String), at: expect.any(Number) });
   expect(host.querySelector('.rail-undo')).toBeNull();
   expect(localStorage.getItem(KEY)).toBeNull();
 });

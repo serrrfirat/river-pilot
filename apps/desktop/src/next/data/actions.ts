@@ -1,4 +1,4 @@
-import { act, workflow } from '../../api';
+import { act, workflow, type Command } from '../../api';
 import { clearSent, composerDraft, sendRev, updateComposerDraft } from '../../composerDrafts';
 import { NotCreated, confirm, hold, refuse } from '../../provisional';
 import { submit, type Delivery } from '../../outbox';
@@ -95,16 +95,27 @@ export interface Closing {
   from: Thread['placement'];
 }
 
+/**
+ * A reversible placement goes as a command: the host refuses one that names neither a command
+ * nor the time it was made, and runs a command once however often a lost answer resends it.
+ */
+const gesture = (): Command => ({ id: crypto.randomUUID(), at: Date.now() });
+
 /** Closes a thread and the threads it started, keeping what's needed for Undo. */
 export async function closeThread(thread: Thread): Promise<Closing> {
   const token = crypto.randomUUID();
   const from = thread.placement;
-  await act({ action: 'place_with_undo', id: thread.id, from, placement: 'retired', token });
+  await act(
+    { action: 'place_with_undo', id: thread.id, from, placement: 'retired', token },
+    gesture(),
+  );
   return { id: thread.id, token, from };
 }
 
 export const undoClose = ({ id, token }: Closing) =>
-  act({ action: 'undo_placement', id, token }).catch((error: unknown) => report(error, id));
+  act({ action: 'undo_placement', id, token }, gesture()).catch((error: unknown) =>
+    report(error, id),
+  );
 
 /** Puts a closed thread back under its project. */
 export const reopen = (id: string) =>
