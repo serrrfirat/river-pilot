@@ -513,7 +513,7 @@ pub async fn list_models(
 /// backend answers `GET /models` for Codex): each by its `slug`, in its
 /// `priority` order, without those it marks for no model picker (a
 /// `visibility` other than `list`), as Codex's own picker leaves them out.
-fn codex_models(models: &[serde_json::Value]) -> Vec<crate::responses::ModelEntry> {
+pub fn codex_models(models: &[serde_json::Value]) -> Vec<crate::responses::ModelEntry> {
     let mut listed: Vec<(i64, crate::responses::ModelEntry)> = models
         .iter()
         .filter(|model| {

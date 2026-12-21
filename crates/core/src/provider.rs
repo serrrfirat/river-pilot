@@ -82,13 +82,6 @@ impl Api {
     }
 }
 
-/// The Codex version a ChatGPT sign-in's model listing names
-/// (`Provider::models_url`). The backend leaves out the models a client older
-/// than their `minimal_client_version` can't run; River Pilot speaks the
-/// current wire, so it names a version past every release, as other Codex
-/// clients without a version of their own do.
-const CODEX_CLIENT_VERSION: &str = "99.0.0";
-
 /// Which models a provider offers.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -174,26 +167,21 @@ impl Provider {
     /// both the connection check and the picker, unless explicitly overridden.
     pub(crate) fn models_url(&self) -> Option<String> {
         self.models.url.clone().or_else(|| {
-            if self.lists_codex_models() {
-                return Some(format!(
-                    "{}?client_version={CODEX_CLIENT_VERSION}",
-                    self.endpoint().url("models")
-                ));
-            }
             self.open_router()
                 .then(|| self.endpoint().url("models/user"))
         })
     }
 
     /// Whether this is a ChatGPT sign-in whose models are asked of the
-    /// ChatGPT backend, as Codex asks them (`GET /models`, Codex-shaped), so a
-    /// model OpenAI adds there is offered without a new release. Its `fixed`
-    /// models are offered too, and alone while that listing fails; a
-    /// `models.url` of one's own is read instead.
+    /// ChatGPT backend, as Codex asks them (`GET /models`, Codex-shaped,
+    /// `providers::seat_listing_url`), so a model OpenAI adds there is
+    /// offered without a new release, with the efforts it lists for each.
+    /// Its `fixed` models are offered too, and alone while that listing
+    /// fails; a `models.url` of one's own is read instead.
     pub(crate) fn lists_codex_models(&self) -> bool {
         self.account() == Some(crate::oauth::CHATGPT)
             && self.api == Api::Responses
-            && self.models.url.is_none()
+            && !self.models.listed()
             // Tests never ask the real ChatGPT backend: only a loopback test
             // server lists.
             && (!cfg!(test) || self.base_url.starts_with("http://127.0.0.1:"))

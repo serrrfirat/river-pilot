@@ -285,3 +285,12 @@ it('keeps instructions and the scratchpad in the menu, not in tabs over the conv
   click(byText('[role="menuitem"]', 'Scratchpad'));
   expect(currentPlace().route).toEqual({ page: 'thread', id: 'review', tab: 'scratchpad' });
 });
+
+it('finds a thread’s efforts by its bare model id too', async () => {
+  appStore.set({ threads: [thread({ model: 'gpt-6.3-astra' })] });
+  render(<ModelMenu thread={appStore.get().threads[0]} onDone={() => {}} />);
+  const slider = document.querySelector<HTMLInputElement>('input[aria-label="Effort"]')!;
+  expect(slider.max).toBe('4');
+  expect(document.querySelector('.eff-stop.is-inf')?.textContent).toBe('∞');
+  await settle();
+});

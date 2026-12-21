@@ -1935,21 +1935,15 @@ fn seat_listing_url(provider: &Provider) -> Option<String> {
 /// The models a Codex backend's catalog (`{"models": [{"slug",
 /// "visibility", …}]}`) puts in a picker: those whose visibility is `list`,
 /// or that name none. `hide` and `none` are models the backend still serves
-/// but does not offer.
+/// but does not offer. Each keeps the efforts, context and images the
+/// catalog gives it (`auth::codex_models`), Persistent among the efforts.
 fn seat_models(text: &str) -> Result<Vec<ModelEntry>> {
     let body: Value = serde_json::from_str(text).context("decoding model list")?;
-    Ok(body["models"]
-        .as_array()
-        .context("model list has no models array")?
-        .iter()
-        .filter(|model| matches!(model["visibility"].as_str(), None | Some("list")))
-        .filter_map(|model| {
-            Some(ModelEntry {
-                id: model["slug"].as_str()?.to_owned(),
-                ..ModelEntry::default()
-            })
-        })
-        .collect())
+    Ok(river_pilot_harness::auth::codex_models(
+        body["models"]
+            .as_array()
+            .context("model list has no models array")?,
+    ))
 }
 
 /// The models `provider` offers from `listing`: those its filters keep,
@@ -1962,7 +1956,7 @@ fn offered(provider: &Provider, listing: Vec<ModelEntry>) -> Vec<ModelEntry> {
         // Batch-only entries cannot answer an interactive turn.
         .filter(|entry| !open_router || entry.chat.supported != Some(false))
         .filter(|entry| provider.models.keeps(&entry.id, entry.owned_by.as_deref()));
-    let (mut models, rest): (Vec<ModelEntry>, Vec<ModelEntry>) = if provider.models.listed() {
+    let (mut models, mut rest): (Vec<ModelEntry>, Vec<ModelEntry>) = if provider.models.listed() {
         (listing.collect(), Vec::new())
     } else {
         (Vec::new(), listing.collect())
@@ -1984,12 +1978,19 @@ fn offered(provider: &Provider, listing: Vec<ModelEntry>) -> Vec<ModelEntry> {
         &provider.models.fixed
     };
     for id in fixed {
-        if !models.iter().any(|entry| entry.id == *id) {
-            models.push(ModelEntry {
+        if models.iter().any(|entry| entry.id == *id) {
+            continue;
+        }
+        // A fixed model the listing names too keeps what the listing says of
+        // it, such as the efforts the ChatGPT backend gives it (Persistent).
+        let entry = match rest.iter().position(|entry| entry.id == *id) {
+            Some(index) => rest.remove(index),
+            None => ModelEntry {
                 id: id.clone(),
                 ..ModelEntry::default()
-            });
-        }
+            },
+        };
+        models.push(entry);
     }
     for entry in rest {
         if !models.iter().any(|known| known.id == entry.id) {

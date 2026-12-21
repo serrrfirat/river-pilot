@@ -121,9 +121,16 @@ export function ModelChooser({
   const list = 'list' in catalog ? catalog.list : undefined;
   // With no model yet there is no effort to set: the list comes first.
   const [view, setView] = useState<'effort' | 'models'>(value.model ? 'effort' : 'models');
-  const efforts = modelEfforts(value.model, host);
-  const effort = modelEffort(value.model, value.effort, host);
-  const usual = modelEffort(value.model, config.defaultEffort, host);
+  // A thread from before references named their provider keeps the bare model id: its
+  // efforts are listed under the id the list gives it.
+  const listed =
+    value.model.includes('/') || !list
+      ? value.model
+      : (list.models.find((model) => model.id === value.model || model.model === value.model)?.id ??
+        value.model);
+  const efforts = modelEfforts(listed, host);
+  const effort = modelEffort(listed, value.effort, host);
+  const usual = modelEffort(listed, config.defaultEffort, host);
   const windows = useWindowChoices(config, value.model, host);
   const name = (value.model && modelParts(list, value.model).name) || 'No model';
   if (view === 'models')

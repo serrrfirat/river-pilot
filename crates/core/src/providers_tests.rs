@@ -1022,13 +1022,15 @@ async fn a_chatgpt_sign_in_offers_what_its_backend_lists_else_its_fixed_models()
     for (server, offered) in [
         (
             &listing,
-            ["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-luna"].as_slice(),
+            ["gpt-6-luna", "gpt-6.3-astra", "gpt-6.2-astra"].as_slice(),
         ),
-        (&missing, ["gpt-6-luna"].as_slice()),
+        (&missing, ["gpt-6-luna", "gpt-6.3-astra"].as_slice()),
     ] {
         let mut seat = server.provider("chatgpt", Api::Responses);
         seat.credential = Credential::Session("chatgpt".into());
-        seat.models.fixed = vec!["gpt-6-luna".into()];
+        // The preset names GPT-6.3 Astra among its fixed models: the
+        // backend's listing of it still says which efforts it takes.
+        seat.models.fixed = vec!["gpt-6-luna".into(), "gpt-6.3-astra".into()];
         seat.dialect.efforts = ["low", "medium", "high", "xhigh"]
             .map(String::from)
             .to_vec();
@@ -1063,9 +1065,10 @@ async fn a_chatgpt_sign_in_offers_what_its_backend_lists_else_its_fixed_models()
                 .efforts,
             if listed { astra } else { four }
         );
-        if listed {
-            assert_eq!(efforts("gpt-6.3-astra"), Some(json!(astra)));
-        }
+        assert_eq!(
+            efforts("gpt-6.3-astra"),
+            Some(if listed { json!(astra) } else { json!(four) })
+        );
         assert_eq!(efforts("gpt-6-luna"), Some(json!(four)));
         assert_eq!(
             core.state
