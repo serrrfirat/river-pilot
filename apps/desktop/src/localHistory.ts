@@ -86,6 +86,8 @@ export const KEPT_STORAGE = [
   'river-pilot-next-work-view',
   // The span Settings › Usage shows in the new app.
   'river-pilot-next-usage-span',
+  // The mark each computer wears beside its threads in the new app, picked on this computer.
+  'river-pilot-next-host-marks',
   // How a voice call with the Chief listens, talks and speaks on this computer.
   'river-pilot-voice',
   'river-pilot-plan-hidden-columns',

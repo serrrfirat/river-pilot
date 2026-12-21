@@ -641,3 +641,136 @@
     transition: none;
   }
 }
+
+/* Where a thread runs. In the sidebar only a thread on another computer carries a mark, that
+   computer's own, so this computer's rows stay as they are; amber when it isn't answering.
+   The thread header always names the computer, and opens to how it is linked. */
+.rp .tr-host {
+  flex: none;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 18px;
+  color: #8f8f8f;
+}
+.rp .tr.is-on .tr-host,
+.rp .tr-b:hover .tr-host {
+  color: #c8c8c8;
+}
+.rp .tr-host.is-down,
+.rp .tr.is-on .tr-host.is-down,
+.rp .tr-b:hover .tr-host.is-down {
+  color: #f5a524;
+}
+.rp .tr-host.is-down::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  bottom: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f5a524;
+  box-shadow: 0 0 0 2px #171717;
+}
+.rp .host-chip {
+  flex: none;
+  height: 20px;
+  gap: 4px;
+  padding: 0 6px 0 5px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.rp .host-chip.is-here {
+  padding: 0;
+  background: none;
+  color: var(--mute);
+}
+.rp .host-chip:hover,
+.rp .host-chip[aria-expanded='true'] {
+  background: var(--wash2);
+  color: var(--ink);
+}
+.rp .host-chip.is-here:hover,
+.rp .host-chip.is-here[aria-expanded='true'] {
+  padding: 0 6px 0 5px;
+}
+.rp .host-chip.is-down {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.rp .host-chip > bdi {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rp .host-pop {
+  width: 320px;
+  padding: 14px;
+  gap: 12px;
+}
+.rp .hp-h {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+.rp .hp-h b {
+  display: block;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.rp .hp-h small {
+  display: block;
+  margin-top: 1px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+.rp .hp-i {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .hp-i.is-down {
+  background: var(--warnbg);
+  color: var(--warn);
+}
+.rp .hp-rows {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rp .hp-rows > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 12.5px;
+}
+.rp .hp-rows dt {
+  flex: none;
+  color: var(--mute);
+}
+.rp .hp-rows dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink);
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rp .hp-rows dd.mono {
+  font-size: 11.5px;
+}
+.rp .hp-acts {
+  display: flex;
+  gap: 6px;
+}

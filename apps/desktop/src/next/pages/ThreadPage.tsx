@@ -18,6 +18,7 @@ import { Head, StatePill } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { modelLabel } from '../ui/models';
 import { NoProject } from './NoProject';
+import { HeadHost, useWhere } from '../ui/ThreadHost';
 import { ThreadMenu } from './ThreadMenu';
 
 /** Where a thread stands, in the words its header's pill uses. */
@@ -50,6 +51,15 @@ export function threadState(
 }
 
 /**
+ * A thread whose computer isn't answering: what it was last seen doing, not what it does now,
+ * which nobody here can know.
+ */
+function downState(thread: Thread): { tone: 'idle'; text: string } {
+  const busy = ['running', 'waiting', 'delegating'].includes(thread.status);
+  return { tone: 'idle', text: busy ? 'Last seen working' : 'Not answering' };
+}
+
+/**
  * One thread: its conversation, its standing instructions and its own
  * scratchpad. A captain's conversation reads as messages from the captain.
  */
@@ -77,11 +87,12 @@ export function ThreadPage({
   useEffect(() => {
     if (unread) void markRead(id);
   }, [id, unread]);
+  const where = useWhere(thread ?? {});
   if (!thread) return null;
   const project = projectOfThread(projects, id);
   const speaker: Speaker = project && captainOf(project)?.id === id ? 'captain' : 'worker';
   const waits = needs.filter((need) => need.threadId === id && !need.dismissed).length;
-  const state = threadState(thread, waits, sending);
+  const state = where.down ? downState(thread) : threadState(thread, waits, sending);
   const model = modelLabel(thread.model || config.defaultModel, config);
   const title = speaker === 'captain' ? `Captain of ${project?.name}` : titleOf(thread);
   return (
@@ -126,6 +137,8 @@ export function ThreadPage({
           }
           meta={
             <>
+              <HeadHost thread={thread} where={where} />
+              <span>·</span>
               {speaker === 'captain' && <span>{titleOf(thread)}</span>}
               {speaker === 'captain' && <span>·</span>}
               <span>{model.name}</span>

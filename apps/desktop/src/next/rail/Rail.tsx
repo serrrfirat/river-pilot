@@ -44,6 +44,7 @@ import { useApp } from '../data/store';
 import { ChiefAvatar, LiveCaptain, Wordmark } from '../ui/brand';
 import { Icon } from '../ui/icons';
 import { Shape } from '../ui/Shape';
+import { RowHost, useWhere, whereWords } from '../ui/ThreadHost';
 import { modelLabel } from '../ui/models';
 import { reportUnscoped } from '../../report';
 import { useCardSort } from './sortCards';
@@ -976,7 +977,8 @@ function TreeRow({ branch, parentTitle, captain, hue, closable = true, ...row }:
   const on = current === thread.id;
   const title = titleOf(thread);
   const leads = captain === thread.id;
-  const label = `${title}${leads ? ', captain of this project' : ''}. ${shape.words}${need ? `. ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}`;
+  const where = useWhere(thread);
+  const label = `${title}${leads ? ', captain of this project' : ''}${whereWords(where)}. ${shape.words}${need ? `. ${need} ${need === 1 ? 'needs' : 'need'} you` : ''}`;
   const keep = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const isAsking = asking === thread.id;
@@ -1027,6 +1029,7 @@ function TreeRow({ branch, parentTitle, captain, hue, closable = true, ...row }:
           >
             <Shape {...shape} />
             <span className="tr-t">{title}</span>
+            <RowHost where={where} />
             {leads && (
               <span className="tr-lead" title="Captain: runs the threads under it">
                 <LiveCaptain thread={thread} hue={hue} asks={need} size={16} />

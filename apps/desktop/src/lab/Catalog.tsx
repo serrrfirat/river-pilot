@@ -21,6 +21,8 @@ export const groups: Record<string, SceneName[]> = {
     'thread-menu',
     'populated',
     'loose',
+    'where',
+    'where-down',
     'crowded',
     'mirrored',
     'flight',

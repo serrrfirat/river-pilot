@@ -106,9 +106,9 @@ it('says how each computer is linked, and offers the one step that fits it', asy
   expect(button('Reconnect', row('desk'))).toBeDefined();
   expect(row('old')?.textContent).toContain('Needs this computer’s River Pilot installed there');
   expect(button('Update River Pilot', row('old'))).toBeDefined();
-  // One that linked in from there is listed, with nothing to change from here.
+  // One that linked in from there is listed, with nothing to change from here but its mark.
   expect(row('laptop')?.textContent).toContain('Linked to this computer from there');
-  expect(row('laptop')?.querySelector('button')).toBeNull();
+  expect(row('laptop')?.querySelector('button:not(.mk-b)')).toBeNull();
 
   await click('Make default', row('studio'));
   expect(calls('set_default_host')).toEqual([{ host: '' }]);

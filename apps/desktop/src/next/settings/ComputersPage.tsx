@@ -4,6 +4,7 @@ import { useHostInstall, type HostFound, type HostStep } from '../../AddHost';
 import {
   hostMigration,
   isHostRefusal,
+  isLocal,
   loadHosts,
   useHosts,
   type AllowedComputer,
@@ -12,11 +13,12 @@ import {
 import { openWebUrl } from '../../openLink';
 import { errorText, reportUnscoped } from '../../report';
 import { setConfig } from '../data/actions';
+import { HOST_MARKS, setHostMark, useHostMark } from '../data/hostMarks';
 import { useApp } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon, type IconName } from '../ui/icons';
 import { Sheet } from '../ui/Sheet';
-import { dayLabel, timeOf } from '../ui/time';
+import { since } from '../ui/time';
 import { Group, Row, SettingsContext } from './parts';
 
 /** A computer in the list: one this one links to over SSH, or one that linked to it. */
@@ -46,6 +48,20 @@ export function ComputersGroups() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [asking, setAsking] = useState<Asking>(null);
   const [adding, setAdding] = useState(false);
+  /** The computer whose mark is being picked: its host id, `''` for this one. */
+  const [picking, setPicking] = useState<string | null>(null);
+  // Retired threads run nowhere: they are counted where they ran only while open.
+  const threads = useApp((state) => state.threads).filter(
+    (thread) => thread.placement !== 'retired',
+  );
+  const here = (id: string) =>
+    threads.filter((thread) =>
+      id ? thread.host === id && !isLocal(thread, hosts) : isLocal(thread, hosts),
+    ).length;
+  const pickFor = (id: string) => ({
+    picking: picking === id,
+    onPick: () => setPicking((now) => (now === id ? null : id)),
+  });
   const shared = config.sharedDaemon?.enabled ?? hosts.self.shared ?? false;
   const highlight = useContext(SettingsContext);
   useEffect(() => {
@@ -103,14 +119,22 @@ export function ComputersGroups() {
         <Row
           id="self"
           title={
-            <Titled icon="laptop" name={hosts.self.name || 'This computer'} isDefault={self} />
+            <Titled
+              mark={{ id: '', os: hosts.self.os, ...pickFor('') }}
+              name={hosts.self.name || 'This computer'}
+              isDefault={self}
+            />
           }
           about={
-            shared
-              ? 'This computer · shared, so it links to no other computer'
-              : self
-                ? 'This computer · new threads start here unless you choose another'
-                : 'This computer'
+            <>
+              {shared
+                ? 'This computer · shared, so it links to no other computer'
+                : self
+                  ? 'This computer · new threads start here unless you choose another'
+                  : 'This computer'}
+              {threadsHere(here(''))}
+              {picking === '' && <MarkPick id="" os={hosts.self.os} />}
+            </>
           }
         >
           {!self && (
@@ -143,6 +167,8 @@ export function ComputersGroups() {
             run={(work) => run(computer.key, work)}
             makeDefault={() => makeDefault(computer.name)}
             update={() => setAsking({ host: computer.name, update: true })}
+            count={computer.link?.id ? here(computer.link.id) : 0}
+            pick={computer.link?.id ? pickFor(computer.link.id) : undefined}
           />
         ))}
         {!shared &&
@@ -196,22 +222,36 @@ export function ComputersGroups() {
   );
 }
 
+/** A computer's mark, which can be picked, or a plain one while it has no host id yet. */
+interface MarkFor {
+  id: string;
+  os?: string;
+  picking: boolean;
+  onPick(): void;
+}
+
 function Titled({
-  icon,
+  icon = 'laptop',
+  mark,
   name,
   isDefault,
   shared = false,
 }: {
-  icon: IconName;
+  icon?: IconName;
+  mark?: MarkFor;
   name: string;
   isDefault?: boolean;
   shared?: boolean;
 }) {
   return (
     <span className="pa-top">
-      <span className="ord-i">
-        <Icon name={icon} size={16} />
-      </span>
+      {mark ? (
+        <MarkButton mark={mark} name={name} />
+      ) : (
+        <span className="ord-i">
+          <Icon name={icon} size={16} />
+        </span>
+      )}
       <span>
         <bdi>{name}</bdi>
         {isDefault && <span className="badge xs">Default</span>}
@@ -221,10 +261,49 @@ function Titled({
   );
 }
 
-/** When something began, to follow "since": a time today, else the day. */
-function since(at: string): string {
-  const day = dayLabel(at);
-  return day === 'Today' ? timeOf(at) : day === 'Yesterday' ? 'yesterday' : day;
+function MarkButton({ mark, name }: { mark: MarkFor; name: string }) {
+  const shown = useHostMark(mark.id, mark.os);
+  return (
+    <button
+      className={`ord-i mk-b${mark.picking ? ' is-on' : ''}`}
+      type="button"
+      aria-expanded={mark.picking}
+      aria-label={`Change the mark for ${name}`}
+      title="Change its mark: shown beside its threads in the sidebar"
+      onClick={mark.onPick}
+    >
+      <Icon name={shown} size={16} />
+    </button>
+  );
+}
+
+/** The three marks a computer can wear, picked in place. */
+function MarkPick({ id, os }: { id: string; os?: string }) {
+  const shown = useHostMark(id, os);
+  return (
+    <span className="mark-pick" role="radiogroup" aria-label="Its mark">
+      {HOST_MARKS.map(([mark, text]) => (
+        <button
+          key={mark}
+          className={`mk${shown === mark ? ' is-on' : ''}`}
+          type="button"
+          role="radio"
+          aria-checked={shown === mark}
+          aria-label={text}
+          title={text}
+          onClick={() => setHostMark(id, mark)}
+        >
+          <Icon name={mark} size={16} />
+        </button>
+      ))}
+      <span>{id ? 'Shown beside its threads in the sidebar' : 'Shown in a thread’s header'}</span>
+    </span>
+  );
+}
+
+/** How many threads run on a computer, after its link. */
+function threadsHere(count: number): string {
+  return ` · ${count ? `${count} ${count === 1 ? 'thread' : 'threads'} here` : 'no threads here'}`;
 }
 
 /** How a computer is linked, in a few words. */
@@ -268,6 +347,8 @@ function ComputerRow({
   run,
   makeDefault,
   update,
+  count,
+  pick,
 }: {
   computer: Computer;
   duplicate: boolean;
@@ -284,6 +365,10 @@ function ComputerRow({
   run(work: () => Promise<unknown>): void;
   makeDefault(): void;
   update(): void;
+  /** How many threads run there. */
+  count: number;
+  /** Its mark, once it has a host id to keep one under. */
+  pick?: { picking: boolean; onPick(): void };
 }) {
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -367,10 +452,19 @@ function ComputerRow({
   return (
     <Row
       id="hosts"
-      title={<Titled icon="laptop" name={label} isDefault={isDefault} shared={remoteShared} />}
+      title={
+        <Titled
+          mark={id && pick ? { id, os: link?.daemon?.os, ...pick } : undefined}
+          icon="server"
+          name={label}
+          isDefault={isDefault}
+          shared={remoteShared}
+        />
+      }
       about={
         <>
           {linkWords(computer, sharedRefusal)}
+          {id && threadsHere(count)}
           {computer.workspace && (
             <>
               {' · starts in '}
@@ -378,6 +472,7 @@ function ComputerRow({
             </>
           )}
           {shownError && <span className="set-err">{shownError.replace(/^Error: /, '')}</span>}
+          {id && pick?.picking && <MarkPick id={id} os={link?.daemon?.os} />}
         </>
       }
     >

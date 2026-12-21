@@ -589,6 +589,86 @@ function populated(): Scene {
 }
 
 /**
+ * Which computer a thread runs on, in the new app: two of the busy week's threads run on other
+ * computers and wear their marks in the sidebar; the rest run here and look as they always do.
+ * With `down`, build-box has stopped answering.
+ */
+function whereScene(down = false): Scene {
+  const base = populated();
+  const others = base.commands.snapshot as StartupSnapshot;
+  const batch = base.commands.rows as Batch;
+  const titled = (title: string) =>
+    others.threads.find((thread) => thread.title === title)?.id ?? '';
+  const away: Record<string, string> = {
+    [titled('Triage the flaky checkout e2e')]: 'box-host',
+    [titled('Fix formatDuration rounding')]: 'mini-host',
+  };
+  const placed = <T extends { id: string }>(thread: T) =>
+    away[thread.id] ? { ...thread, host: away[thread.id] } : thread;
+  const rowsPlaced: Batch = {
+    ...batch,
+    entries: batch.entries.map((entry) =>
+      entry.row && away[entry.key]
+        ? { ...entry, row: { ...entry.row, body: placed(entry.row.body as Thread) } }
+        : entry,
+    ),
+  };
+  return {
+    ...base,
+    about: down
+      ? 'Which computer a thread runs on (open with &app=next), with build-box not answering: its thread’s mark turns amber and its header says it was last seen working.'
+      : 'Which computer a thread runs on (open with &app=next): a thread on build-box and one on mac-mini wear their computer’s mark at the end of the row; the header names the computer and opens to its link.',
+    commands: {
+      ...base.commands,
+      rows: rowsPlaced,
+      snapshot: { ...others, threads: others.threads.map(placed) },
+    },
+    backend: {
+      ...base.backend,
+      hosts: {
+        self: { ...recorded.backend.hosts.self, os: 'macos' },
+        hosts: [
+          down
+            ? {
+                id: 'box-host',
+                name: 'build-box',
+                state: 'reconnecting',
+                quietSince: '2026-11-24T14:02:00Z',
+                daemon: { os: 'linux' },
+              }
+            : {
+                id: 'box-host',
+                name: 'build-box',
+                state: 'connected',
+                rttMs: 38,
+                transport: 'ssh_fallback',
+                synced: true,
+                daemon: { os: 'linux' },
+              },
+          {
+            id: 'mini-host',
+            name: 'mac-mini',
+            state: 'connected',
+            rttMs: 4,
+            transport: 'iroh',
+            irohPath: 'direct',
+            synced: true,
+            daemon: { os: 'macos' },
+          },
+        ],
+        config: {
+          defaultHost: '',
+          hosts: [
+            { name: 'build-box', workspace: '/home/sam/code', command: [] },
+            { name: 'mac-mini', workspace: '/Users/sam/Code', command: [] },
+          ],
+        },
+      },
+    },
+  };
+}
+
+/**
  * The busy week with threads in no project: three quick asks started outside any project stand
  * on their own under Threads, after the projects, and one the Chief started sits under it.
  */
@@ -1184,6 +1264,8 @@ export const scenes = {
   ),
   populated: populated(),
   loose: looseThreads(),
+  where: whereScene(),
+  'where-down': whereScene(true),
   artifacts: artifactsScene(),
   'plan-build': planBuildScene(),
   daily: dailyScene(),

@@ -53,3 +53,9 @@ export function whenOf(at: string, now = new Date()): string {
     ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }),
   });
 }
+
+/** When something began, to follow "since": a time today, else the day. */
+export function since(at: string): string {
+  const day = dayLabel(at);
+  return day === 'Today' ? timeOf(at) : day === 'Yesterday' ? 'yesterday' : day;
+}
