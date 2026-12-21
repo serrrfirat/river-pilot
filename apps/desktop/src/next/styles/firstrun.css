@@ -1,0 +1,429 @@
+/* ---------------------------------------------------------------- the first run (FirstRun.tsx)
+   The whole window, one thing to do on each step: dots for where you are, the step in the middle,
+   Back and the next thing along the bottom, in the same places on every step. The sidebar waits
+   folded away and comes in with the app, after the first message. */
+
+.rp .app.is-first > .panel {
+  display: block;
+}
+.rp .fr {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  justify-content: center;
+}
+.rp .fr-col {
+  width: 600px;
+  max-width: calc(100% - 48px);
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.rp .fr-top {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 26px 0 0;
+}
+.rp .fr-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rp .fr-dots li {
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--field);
+  transition:
+    width 0.24s cubic-bezier(0.2, 0.7, 0.2, 1),
+    background-color 0.2s;
+}
+.rp .fr-dots li.is-done {
+  background: var(--mute);
+}
+.rp .fr-dots li.is-on {
+  width: 22px;
+  background: var(--ink);
+}
+.rp .fr-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.rp .fr-body {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 14px 0 18px;
+}
+.rp .fr-step {
+  display: flex;
+  flex-direction: column;
+  animation: fr-in 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes fr-in {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+.rp .fr-mark {
+  margin: 0 0 18px -3px;
+}
+.rp .fr-step h1 {
+  font-size: 30px;
+  line-height: 1.12;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.rp .fr-step h1:focus {
+  outline: none;
+}
+.rp .fr-lede {
+  margin-top: 10px;
+  max-width: 52ch;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+.rp .fr-how {
+  margin: 26px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.rp .fr-how li {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+.rp .fr-how .tile {
+  flex: none;
+}
+.rp .fr-how b {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  letter-spacing: -0.015em;
+}
+.rp .fr-how small {
+  display: block;
+  margin-top: 1px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mute);
+  text-wrap: pretty;
+}
+.rp .fr-act {
+  position: sticky;
+  bottom: 0;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 0 22px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.rp .fr-act .grow {
+  flex: 1;
+}
+.rp .fr-act .btn.lg .spin {
+  margin-right: 2px;
+}
+
+/* a model to think with: the providers, connected in place, or the one connected */
+.rp .fr-step > .fr-conn,
+.rp .fr-step > .fr-ok,
+.rp .fr-step > .fr-imp {
+  margin-top: 24px;
+}
+.rp .fr-conn > .box + .box {
+  margin-top: 12px;
+}
+.rp .fr-conn .srow.conn small {
+  text-wrap: pretty;
+}
+.rp .fr-look,
+.rp .fr-none {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 2px 14px;
+  color: var(--mid);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rp .fr-none .link {
+  font-size: inherit;
+}
+.rp .fr-look small {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.rp .fr-none .i {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mute);
+}
+.rp .fr-here .btn.ring {
+  min-width: 58px;
+}
+.rp .fr-ok {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 0 8px 0 13px;
+  border-radius: 12px;
+  background: var(--okbg);
+  color: var(--ok);
+  font-size: 13.5px;
+  animation: fr-rise 0.3s ease-out both;
+}
+.rp .fr-ok > span {
+  flex: 1;
+  min-width: 0;
+}
+.rp .fr-ok b {
+  font-weight: 600;
+}
+.rp .fr-ok .link {
+  padding: 0 6px;
+  color: var(--ok);
+  font-size: 13px;
+}
+@keyframes fr-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* your sessions: the import list, inline */
+.rp .fr-imp .imp-list {
+  max-height: 372px;
+  margin: 0;
+  padding: 0 12px;
+  border-block: 0;
+}
+.rp .fr-imp .imp-none {
+  padding: 14px;
+}
+
+/* what should I start on: the message box, starters, and the quiet ways in */
+.rp .fr .cmp-wrap,
+.rp .fr-hello-body ~ .cmp-wrap {
+  width: auto;
+}
+.rp .fr .cmp-wrap {
+  max-width: none;
+  margin: 24px 0 0;
+}
+.rp .fr-hello-body ~ .cmp-wrap {
+  width: 600px;
+  max-width: calc(100% - 48px);
+}
+.rp .fr-box textarea {
+  min-height: 24px;
+}
+.rp .fr-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--mute);
+}
+.rp .fr-model:empty {
+  display: none;
+}
+.rp .fr-model.is-none {
+  background: var(--warnbg);
+  color: var(--warn);
+  font-weight: 600;
+}
+.rp .fr-starts {
+  margin-top: 14px;
+  animation: fr-rise 0.35s 0.06s ease-out both;
+}
+.rp .fr-starts .row {
+  width: 100%;
+  padding: 9px 14px 9px 10px;
+  text-align: left;
+  transition: background-color 0.12s;
+}
+.rp .fr-starts .row + .row {
+  border-top: 1px solid var(--line);
+}
+.rp .fr-starts .row:hover:not(:disabled) {
+  background: var(--frame);
+}
+.rp .fr-starts .row > div {
+  flex: 1;
+  min-width: 0;
+}
+.rp .fr-starts .row b {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+}
+.rp .fr-starts .row small {
+  display: block;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--mute);
+}
+.rp .fr-starts .row > .i {
+  flex: none;
+  color: var(--mute);
+  transition:
+    transform 0.15s ease-out,
+    color 0.15s;
+}
+.rp .fr-starts .row:hover > .i {
+  color: var(--ink);
+  transform: translateX(2px);
+}
+.rp .fr-starts .tile {
+  width: 30px;
+  height: 30px;
+  color: var(--mid);
+}
+.rp .fr-also {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 13.5px;
+  color: var(--mute);
+}
+.rp .fr-also .i {
+  flex: none;
+}
+.rp .fr-also .link {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.rp .fr-also-g {
+  margin-top: 6px;
+}
+.rp .fr-also-g .fr-also {
+  margin-top: 10px;
+}
+
+/* the Chief's page before there is a Chief: hello, and the box that starts it */
+.rp .fr-hello-body {
+  display: block;
+}
+.rp .fr-hello {
+  width: 600px;
+  max-width: calc(100% - 48px);
+  margin: 0 auto;
+  padding: 40px 0 24px;
+  display: flex;
+  flex-direction: column;
+}
+.rp .fr-hello .fr-mark {
+  margin-bottom: 14px;
+}
+.rp .fr-hello h2 {
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.rp .fr-hello .fr-lede {
+  margin-top: 8px;
+  max-width: 50ch;
+}
+.rp .fr-hello > .fr-conn,
+.rp .fr-hello > .fr-starts {
+  margin-top: 22px;
+}
+.rp .fr-conn > h3 {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+/* a first message that waits for a model */
+.rp .fr-waiting {
+  padding-top: 32px;
+}
+.rp .fr-waiting .me {
+  position: relative;
+}
+.rp .fr-held {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-end;
+  padding: 0 7px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--warnbg);
+  color: var(--warn);
+  font-weight: 600;
+}
+.rp .fr-edit {
+  align-self: flex-end;
+  margin-top: 4px;
+  font-size: 12.5px;
+}
+.rp .fr-waiting .say .fr-conn {
+  margin-top: 12px;
+  width: 560px;
+  max-width: 100%;
+}
+
+/* the app opens around the conversation: the sidebar comes in from the left */
+.rp .app.is-landing > .rail {
+  animation: fr-rail-in 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes fr-rail-in {
+  from {
+    opacity: 0;
+    transform: translateX(-24px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .fr-step,
+  .rp .fr-ok,
+  .rp .fr-starts,
+  .rp .app.is-landing > .rail {
+    animation: none;
+  }
+  .rp .fr-dots li {
+    transition: none;
+  }
+}
+.rp .fr-waiting:focus {
+  outline: none;
+}
+.rp .fr-retry {
+  margin-top: 10px;
+}

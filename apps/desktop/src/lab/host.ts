@@ -2,7 +2,7 @@ import { emit } from '@tauri-apps/api/event';
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks';
 import { repositoryName } from '../CloneRepository';
 import type { Batch, Entry } from '../rows';
-import type { Action, DailyDay, Thread, Warp } from '../types';
+import type { Action, DailyDay, Thread, ThreadDetails, Warp } from '../types';
 import type { Scene } from './scenes';
 
 /** What a scene left unanswered, by command, so a gap in the fixtures shows up as a list. */
@@ -194,6 +194,109 @@ export function warpRows(rows: Batch, action: WarpAction): { moved: Batch; warp?
   return { moved: { ...rows, entries, through: rows.through + entries.length }, warp: made };
 }
 
+/** What the window's `create` asks for. */
+interface NewInput {
+  title?: string;
+  untitled?: boolean;
+  warp?: string;
+  cwd?: string;
+  model?: string;
+  effort?: string;
+}
+
+/** The rows with `entries` added after `held`'s, and the batch that tells the window of them. */
+function withEntries(held: Batch, entries: Batch['entries']): { held: Batch; batch: Batch } {
+  const numbered = entries.map((entry, index) => ({ ...entry, seq: held.through + index + 1 }));
+  const through = held.through + numbered.length;
+  const latest = new Map(numbered.map((entry) => [`${entry.tbl}:${entry.key}`, entry]));
+  const known = new Set(held.entries.map((entry) => `${entry.tbl}:${entry.key}`));
+  return {
+    held: {
+      ...held,
+      through,
+      entries: [
+        ...held.entries.map((entry) => latest.get(`${entry.tbl}:${entry.key}`) ?? entry),
+        ...numbered.filter((entry) => !known.has(`${entry.tbl}:${entry.key}`)),
+      ],
+    },
+    batch: { ...held, entries: numbered, through },
+  };
+}
+
+/** A new thread's row, idle in its folder after every other thread, as `create` makes it. */
+export function madeThread(held: Batch, id: string, input: NewInput) {
+  const threads = held.entries
+    .filter((entry) => entry.tbl === 'threads' && entry.row)
+    .map((entry) => entry.row!.body as Thread);
+  const title = input.title?.trim() ?? '';
+  const thread: Thread = {
+    id,
+    title,
+    untitled: !title,
+    cwd: input.cwd || '/Users/dev/Projects',
+    model: input.model ?? '',
+    effort: input.effort ?? '',
+    window: 0,
+    contextWindow: null,
+    instructions: '',
+    placement: 'active',
+    hold: '',
+    unread: false,
+    queuePaused: false,
+    warp: input.warp ?? null,
+    position: Math.max(0, ...threads.map((each) => each.position + 1)),
+    lastUsedAt: new Date().toISOString(),
+    draft: '',
+    document: '',
+    scroll: 0,
+    status: 'idle',
+  };
+  return {
+    thread,
+    ...withEntries(held, [
+      { seq: 0, tbl: 'threads', key: id, thread: id, row: { id, body: thread } },
+    ]),
+  };
+}
+
+/** What `details` answers for a thread the lab made: nothing done in it yet. */
+export function madeDetails(thread: Thread): ThreadDetails {
+  return {
+    thread,
+    workspaces: [],
+    milestones: [],
+    prs: [],
+    referencePrs: [],
+    journal: [],
+    stats: {
+      edits: 0,
+      added: 0,
+      removed: 0,
+      files: [],
+      usage: null,
+      context: null,
+      commands: 0,
+      skillsRead: [],
+      head: null,
+    },
+  };
+}
+
+/** Thread `id`'s row in `held`, if the lab made it. */
+function heldThread(held: Batch, id: string, made: Set<string>): Thread | undefined {
+  if (!made.has(id)) return undefined;
+  const entry = held.entries.find((each) => each.tbl === 'threads' && each.key === id);
+  return entry?.row?.body as Thread | undefined;
+}
+
+/** `held` with thread `id`'s row changed by `patch`. */
+function rethreadRow(held: Batch, id: string, patch: Partial<Thread>) {
+  const entry = held.entries.find((each) => each.tbl === 'threads' && each.key === id);
+  if (!entry?.row) return { held, batch: { ...held, entries: [] } };
+  const body = { ...(entry.row.body as Thread), ...patch };
+  return withEntries(held, [{ ...entry, row: { id, body } }]);
+}
+
 /** A recorded failure: the host threw this, and the lab throws it again. */
 function replay(answer: unknown, asked?: Record<string, unknown>): unknown {
   // A scene may work an answer out from what was asked, as for a window of time.
@@ -266,6 +369,7 @@ export function installHost(scene: Scene): LabReport {
   const undos = new Map<string, { ids: string[]; from: Thread['placement'] }>();
   let previews = 0;
   let saved = 0;
+  const madeIds = new Set<string>();
   mockWindows('main');
   mockIPC(
     (command, payload) => {
@@ -294,6 +398,10 @@ export function installHost(scene: Scene): LabReport {
           if (perThread && operation in perThread)
             return replay(perThread[operation], (args.input ?? {}) as Record<string, unknown>);
           if (operation === 'share_list') return { shares: [] };
+          // A thread made here has its details, as the host's would.
+          const made =
+            operation === 'details' && held && heldThread(held, String(args.threadId), madeIds);
+          if (made) return madeDetails(made);
           // A scene without artifacts has none: the new app's Chief counts unread ones.
           if (operation === 'plans') return { plans: [] };
           // Nor decisions: a project's Decisions tab says what will land there.
@@ -304,6 +412,14 @@ export function installHost(scene: Scene): LabReport {
             );
           return accepted.has(`workflow ${operation}`) ? null : miss(`workflow ${operation}`);
         };
+        // A thread the window makes is made, in its folder, as the host would make it.
+        if (operation === 'create' && held && !(perThread && operation in perThread)) {
+          const made = madeThread(held, String(args.threadId), (args.input ?? {}) as NewInput);
+          madeIds.add(made.thread.id);
+          held = made.held;
+          void emit('river-pilot-rows', made.batch);
+          return made.thread;
+        }
         // `&slow=1500` holds session imports that long, to watch them search and bring over.
         if (slow && (operation === 'import_candidates' || operation === 'import'))
           return new Promise((resolve) => setTimeout(resolve, slow)).then(answer);
@@ -364,6 +480,13 @@ export function installHost(scene: Scene): LabReport {
         };
         void emit('river-pilot-rows', moved);
         return warp ?? null;
+      }
+      // Acts for me marks the thread, as the host's would, so a Chief started here is the Chief.
+      if (held && action?.action === 'set_delegate') {
+        const moved = rethreadRow(held, action.id, { delegate: action.delegate });
+        held = moved.held;
+        void emit('river-pilot-rows', moved.batch);
+        return null;
       }
       if (held && action?.action === 'move_thread') {
         const moved = moveRows(held, action);

@@ -3852,6 +3852,7 @@ async fn peer_and_non_user_actors_are_restricted_to_backend_allowlist() -> Resul
         "worktree_cleanup_report",
         "thread_host",
         "welcome_connectivity",
+        "chief_home",
     ];
     let non_user_actors = [
         Actor::Peer("remote-host".into()),

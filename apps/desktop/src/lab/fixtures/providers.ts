@@ -156,3 +156,57 @@ export function providersLab(recordedModels: ModelList) {
     },
   };
 }
+
+/**
+ * The new app's first run in the lab: nothing connected yet. Claude Code is installed (`here`
+ * `claude`), or nothing runs here (`none`); Ollama and LM Studio don't answer. A key of fewer
+ * than 20 characters is refused; any other lists three models. What a check found is what the
+ * host lists once it is kept. The Chief's folder is made in Documents.
+ */
+export function firstRunLab(here: 'claude' | 'none') {
+  const listed = new Map<string, { models: string[]; api: ProviderConfig['api']; name: string }>();
+  return {
+    models: () => ({
+      models: [...listed].flatMap(([provider, { models, api, name }]) =>
+        models.map((model) => ({
+          id: `${provider}/${model}`,
+          model,
+          provider,
+          providerName: name,
+          endpoint: provider,
+          api,
+        })),
+      ),
+      errors: [],
+    }),
+    check_provider: ({ provider }: { provider: ProviderConfig }) => {
+      if (provider.api === 'claude-code') {
+        if (here === 'none')
+          return {
+            error: `Claude Code (${provider.baseUrl}) is not installed on this computer. Install it from https://code.claude.com, then run \`claude\` and type /login to sign in.`,
+          };
+        listed.set(provider.id, {
+          models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+          api: provider.api,
+          name: provider.name ?? 'Claude Code',
+        });
+        return { models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] };
+      }
+      if (provider.baseUrl.includes('localhost'))
+        return {
+          error: `request to models failed: error sending request for url (${provider.baseUrl}/models): connection refused`,
+        };
+      const key = provider.credential.replace(/^token:/, '');
+      if (provider.credential.startsWith('token:') && key.length < 20)
+        return { error: 'HTTP 401 Unauthorized: invalid api key' };
+      listed.set(provider.id, {
+        models: ['large', 'small', 'coder'],
+        api: provider.api,
+        name: provider.name ?? provider.id,
+      });
+      return { models: ['large', 'small', 'coder'] };
+    },
+    chief_home: '/Users/dev/Documents/Chief of Staff',
+    dismiss_welcome: {},
+  };
+}

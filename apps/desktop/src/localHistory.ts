@@ -78,6 +78,8 @@ export const KEPT_STORAGE = [
   'river-pilot-next-import-offer',
   // The order the new app's project cards were dragged into.
   'river-pilot-next-project-order',
+  // That this computer has shown the new app, so it opens on it at once, not on the first run.
+  'river-pilot-next-seen',
   // The new app's accent colour, chosen per machine.
   'river-pilot-accent',
   // How much of the work the new app's conversations show.
@@ -125,6 +127,8 @@ export const HISTORY_STORAGE = [
   'river-pilot-next-beside',
   // Which threads the new app closed together as one project, to reopen together.
   'river-pilot-next-closed-projects',
+  // A first message written before a model was connected, waiting to go.
+  'river-pilot-next-held-message',
   EPHEMERAL_BROWSER_SESSION_KEY,
 ];
 

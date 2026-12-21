@@ -34,6 +34,7 @@ import {
   type ThreadActivity,
   type Warp,
 } from '../../types';
+import type { WelcomeState } from '../../Welcome';
 
 /**
  * Everything the new app shows that the host keeps: this machine's rows and
@@ -60,6 +61,8 @@ export interface AppState {
   home: string;
   /** The window's own threads, made here, that the host has not confirmed yet. */
   provisional: Thread[];
+  /** The host's first-run welcome: past once set up, or once a model first answered. */
+  welcome: WelcomeState | null;
 }
 
 const initial: AppState = {
@@ -77,6 +80,7 @@ const initial: AppState = {
   config: defaultConfig,
   home: '',
   provisional: [],
+  welcome: null,
 };
 
 let state = initial;
@@ -133,6 +137,7 @@ type StartupSnapshot = Omit<Snapshot, 'activity'> & {
   home?: string;
   error?: string | null;
   deletedThreads?: string[];
+  welcome?: WelcomeState;
 };
 
 const BOOTSTRAP_RETRY_MS = 1_000;
@@ -215,6 +220,7 @@ export function followHost(): () => void {
       notices: snapshot.notices ?? [],
       config: mergeConfig(snapshot.config),
       home: snapshot.home ?? state.home,
+      welcome: snapshot.welcome ?? state.welcome,
     });
     settleProvisional([...rowsStore.get().threads.keys()]);
     show();

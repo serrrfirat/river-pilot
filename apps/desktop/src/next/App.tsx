@@ -23,6 +23,13 @@ import {
 import { ordered, useProjectOrder } from './data/projectOrder';
 import { settleClosing, stillClosed, useClosedProjects, useClosing } from './data/projectClose';
 import { settleEdits, useProjectEdits, withEdits } from './data/projectEdit';
+import {
+  seenBefore,
+  settleStartingChief,
+  useFirstRun,
+  useHeldSender,
+  useStartingChief,
+} from './data/firstRun';
 import { useSending } from './data/sending';
 import { useShowChiefMood } from './ui/chief';
 import {
@@ -37,6 +44,7 @@ import {
 import { appStore, followHost, useApp } from './data/store';
 import { openBeside } from './artifacts/beside';
 import { ChiefPage } from './pages/ChiefPage';
+import { FirstRun } from './pages/FirstRun';
 import { DecisionCard } from './pages/Decisions';
 import { NeedsPage } from './pages/NeedsPage';
 import { ProjectPage } from './pages/ProjectPage';
@@ -82,7 +90,24 @@ export function App() {
   const repoUrls = useApp((state) => state.repoUrls);
   const needsHuman = useApp((state) => state.needsHuman);
   const ready = useApp((state) => state.ready);
-  const chief = useMemo(() => chiefOf(threads), [threads]);
+  const welcome = useApp((state) => state.welcome);
+  const listedChief = useMemo(() => chiefOf(threads), [threads]);
+  // The Chief the first message is starting is the Chief from the frame it shows.
+  const startingChief = useStartingChief();
+  const chief = useMemo(
+    () =>
+      listedChief ??
+      (startingChief ? threads.find((thread) => thread.id === startingChief) : undefined),
+    [listedChief, startingChief, threads],
+  );
+  useEffect(() => settleStartingChief(listedChief), [listedChief]);
+  useHeldSender(chief);
+  // A computer with no thread yet, its welcome not past, opens on the first run's steps.
+  const phase = useFirstRun(
+    ready,
+    !!welcome && !welcome.dismissed && !chief && !threads.some((thread) => !thread.deleted),
+  );
+  const guiding = phase === 'guide';
   // In the order the user dragged them into, on this computer.
   const projectOrder = useProjectOrder();
   const listed = useMemo(
@@ -165,6 +190,8 @@ export function App() {
   }, [route, projects]);
 
   useEffect(() => {
+    // The first run's steps have no sidebar, palette or pages to go to yet.
+    if (guiding) return;
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
       // Escape closes Settings once nothing open inside it, or over it, takes the key first.
@@ -205,7 +232,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [newThread]);
+  }, [newThread, guiding]);
 
   // A link to a plan or artifact opens its thread with it beside the conversation.
   const openThread = useCallback((id: string, destination?: Partial<Location>) => {
@@ -220,8 +247,12 @@ export function App() {
     [projects],
   );
 
+  // Before the host's threads are read on a computer that hasn't shown the app, nothing: it may
+  // open on the first run, and the sidebar must not show and go.
+  const cold = phase === 'unknown' && !seenBefore();
   let main;
-  if (settings) main = <SettingsPanel page={settings} />;
+  if (guiding || cold) main = cold ? null : <FirstRun />;
+  else if (settings) main = <SettingsPanel page={settings} />;
   else if (route.page === 'needs')
     main = <NeedsPage needs={needs} projects={projects} selected={route.id} />;
   else if (route.page === 'start') main = <StartPage projects={projects} />;
@@ -267,22 +298,31 @@ export function App() {
               <AppliedThemeMode fail={fail} />
               <div className="rp">
                 <div
-                  className={`app${customHeader ? ' has-wc' : ''}${railFolded ? ' is-folded' : ''}`}
+                  className={`app${customHeader ? ' has-wc' : ''}${
+                    railFolded || guiding || cold ? ' is-folded' : ''
+                  }${guiding || cold ? ' is-first' : ''}${phase === 'landing' ? ' is-landing' : ''}`}
                 >
-                  {railFolded && <RailStrip projects={projects} needs={needs} />}
+                  {(guiding || cold) && <div className="rail-drag" data-tauri-drag-region />}
+                  {railFolded && !guiding && !cold && (
+                    <RailStrip projects={projects} needs={needs} />
+                  )}
                   <Rail
                     projects={projects}
                     crew={crew}
                     needs={needs}
                     closed={closed}
                     closedProjects={closedProjects}
-                    away={railFolded}
+                    away={railFolded || guiding || cold}
+                    arriving={phase === 'landing'}
                   />
-                  <main className="panel" key={settings ? 'settings' : routeKey(route)}>
+                  <main
+                    className="panel"
+                    key={guiding || cold ? 'first-run' : settings ? 'settings' : routeKey(route)}
+                  >
                     {main}
                   </main>
                 </div>
-                {palette && (
+                {palette && !guiding && (
                   <Palette
                     projects={projects}
                     crew={crew}

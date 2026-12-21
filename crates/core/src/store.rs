@@ -1862,7 +1862,9 @@ impl Store {
         let pending: Option<String> = self
             .conn
             .query_row(
-                "SELECT thread_id FROM welcome WHERE initialized=0",
+                // A welcome the user is past makes no greeting thread, as when
+                // the new app's first run chose the folder.
+                "SELECT thread_id FROM welcome WHERE initialized=0 AND dismissed=0",
                 [],
                 |row| row.get(0),
             )
