@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -29,10 +30,12 @@ import type {
   Thread,
 } from '../../types';
 import { useDaily, type Caret } from '../../useDaily';
+import { chiefOf, isWorking } from '../data/model';
 import { go as goTo } from '../data/route';
 import { useApp } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
+import { WorkDots } from '../ui/workDots';
 
 /** Inline Markdown or a time worth rendering; anything else shows as plain text. */
 const MARKUP = /[*_`[\]<>~$\\|#]|https?:\/\/|\d:\d\d/;
@@ -98,6 +101,8 @@ function DailyView() {
   const pages = new Map(shown.pages.map((summary) => [summary.id, summary]));
   const authorOf = (id: string) => threads.find((thread) => thread.id === id);
   const lastTop = outline.filter((row) => row.depth === 0).at(-1)?.block.id;
+  const chief = chiefOf(threads);
+  const inbox = inboxOf(outline);
   return (
     <div className="th-body">
       <div className="th-col page-col day-col">
@@ -106,7 +111,9 @@ function DailyView() {
           <DayTools daily={daily} blocks={blocks} />
           <p>
             {isToday
-              ? 'One page for today. You and every thread write here. A thread can add items and tick any box, and changes only what it wrote.'
+              ? chief
+                ? 'One page for today. Each morning the Chief starts it with what needs you, and you and every thread write the rest. A thread can add items and tick any box, and changes only what it wrote.'
+                : 'One page for today. You and every thread write here. A thread can add items and tick any box, and changes only what it wrote.'
               : shown.date < today
                 ? 'An earlier day. What wasn’t ticked here carried over to the next day you opened.'
                 : 'A day ahead. What you add here waits on that day’s page.'}
@@ -115,32 +122,40 @@ function DailyView() {
         <Unsaved keep={(text) => daily.writer.keep(text)} />
         <ul className="daily" aria-label={`Daily for ${dayTitle(shown.date, today)}`}>
           {outline.map(({ block, depth }, index) => (
-            <Item
-              key={block.id}
-              block={block}
-              depth={depth}
-              page={block.page ? pages.get(block.page) : undefined}
-              author={block.author === 'user' ? undefined : authorOf(block.author)}
-              editing={daily.editing?.id === block.id ? daily.editing : undefined}
-              highlighted={daily.highlight === block.id}
-              edit={(caret) => {
-                daily.seen(block);
-                daily.edit(block.id, caret);
-              }}
-              stop={() =>
-                daily.setEditing((current) => (current?.id === block.id ? undefined : current))
-              }
-              typed={(text) => daily.typed(block, text)}
-              keyed={(event) => daily.keyed(block, index, event)}
-              check={(checked) => daily.check(block, checked)}
-              go={daily.go}
-              openPage={() => {
-                daily.seen(block);
-                if (block.page) setPage(block.page);
-                else daily.addPage(block);
-              }}
-              remove={() => daily.remove(block)}
-            />
+            <Fragment key={block.id}>
+              <Item
+                block={block}
+                depth={depth}
+                page={block.page ? pages.get(block.page) : undefined}
+                author={block.author === 'user' ? undefined : authorOf(block.author)}
+                inbox={block.id === inbox.id}
+                ends={block.id === inbox.end}
+                // Under the inbox, its writer's name is on the inbox itself.
+                quiet={inbox.items.has(block.id) && block.author === inbox.author}
+                editing={daily.editing?.id === block.id ? daily.editing : undefined}
+                highlighted={daily.highlight === block.id}
+                edit={(caret) => {
+                  daily.seen(block);
+                  daily.edit(block.id, caret);
+                }}
+                stop={() =>
+                  daily.setEditing((current) => (current?.id === block.id ? undefined : current))
+                }
+                typed={(text) => daily.typed(block, text)}
+                keyed={(event) => daily.keyed(block, index, event)}
+                check={(checked) => daily.check(block, checked)}
+                go={daily.go}
+                openPage={() => {
+                  daily.seen(block);
+                  if (block.page) setPage(block.page);
+                  else daily.addPage(block);
+                }}
+                remove={() => daily.remove(block)}
+              />
+              {block.id === inbox.id && inbox.empty && !block.page && (
+                <InboxWriting author={authorOf(block.author)} />
+              )}
+            </Fragment>
           ))}
           <AddItem
             empty={!outline.length}
@@ -283,6 +298,9 @@ function Item({
   depth,
   page,
   author,
+  inbox = false,
+  ends = false,
+  quiet = false,
   editing,
   highlighted,
   edit,
@@ -298,6 +316,12 @@ function Item({
   depth: number;
   page?: DailyPageSummary;
   author?: Thread;
+  /** The day's inbox, which heads the items written under it. */
+  inbox?: boolean;
+  /** The last row of the inbox and what is under it. */
+  ends?: boolean;
+  /** Leaves out who wrote it, said once on the row above. */
+  quiet?: boolean;
   editing?: { caret: Caret; request: number };
   highlighted: boolean;
   edit(caret: Caret): void;
@@ -332,6 +356,8 @@ function Item({
         depth ? 'is-kid' : '',
         block.checked ? 'is-done' : '',
         block.unread ? 'is-unread' : '',
+        inbox ? 'is-inbox' : '',
+        ends ? 'is-end' : '',
         highlighted ? 'is-hi' : '',
         editing ? 'is-editing' : '',
       ]
@@ -432,7 +458,7 @@ function Item({
             {page.results > 0 && <small>{page.results}</small>}
           </button>
         )}
-        {by ? (
+        {quiet ? null : by ? (
           <button
             className="dl-by"
             type="button"
@@ -485,6 +511,36 @@ function Item({
           )}
         </span>
       </span>
+    </li>
+  );
+}
+
+/**
+ * Where the day's inbox is in the outline: its block, who wrote it, the rows
+ * under it, its group's last row, and whether anything is under it yet.
+ */
+function inboxOf(outline: readonly { block: DailyBlock; depth: number }[]) {
+  const start = outline.findIndex(({ block, depth }) => depth === 0 && block.inbox);
+  if (start < 0) return { items: new Set<string>(), empty: false } as const;
+  const block = outline[start]!.block;
+  const after = outline.findIndex((row, index) => index > start && row.depth === 0);
+  const rows = outline.slice(start + 1, after < 0 ? undefined : after);
+  return {
+    id: block.id,
+    author: block.author,
+    items: new Set(rows.map((row) => row.block.id)),
+    end: (rows.at(-1) ?? outline[start]!).block.id,
+    empty: !rows.length,
+  } as const;
+}
+
+/** Under an inbox nothing is written in yet, while its writer is at work on it. */
+function InboxWriting({ author }: { author?: Thread }) {
+  if (!author || !isWorking(author)) return null;
+  return (
+    <li className="dl is-kid dl-wait" style={{ '--depth': 1 } as CSSProperties} role="status">
+      <WorkDots kind="read" />
+      <span>Reading your threads and connectors</span>
     </li>
   );
 }

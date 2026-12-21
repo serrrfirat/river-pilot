@@ -231,3 +231,46 @@ it('says when Daily can’t be read, and reads it again on Try again', async () 
   await settle();
   expect(container.textContent).toContain('One page for today.');
 });
+
+it('heads the day with the Chief’s inbox, and says so while the Chief writes it', async () => {
+  const chief = { id: 'chief', title: 'Chief of Staff', delegate: true, placement: 'active' };
+  const mount = async (inbox: 'written' | 'writing', status: Thread['status']) => {
+    const all = [...threads, { ...chief, status } as Thread];
+    lab = dailyLab(all, { inbox });
+    appStore.set({ threads: all });
+    await react(async () => root.unmount());
+    root = createRoot(container);
+    await react(async () => root.render(<DailyPage />));
+    await settle();
+  };
+
+  await mount('written', 'idle');
+  expect(container.textContent).toContain('Each morning the Chief starts it with what needs you');
+  const shown = items();
+  expect(shown[0]).toMatchObject({
+    text: '3 things need you this morning',
+    depth: 0,
+    by: 'Chief of Staff',
+  });
+  expect(row('3 things need you this morning').classList.contains('is-inbox')).toBe(true);
+  const under = shown.slice(1, 5);
+  expect(under.map((each) => each.depth)).toEqual([1, 1, 1, 1]);
+  // Its writer is named once, on the inbox, not on each line under it.
+  expect(under.map((each) => each.by)).toEqual([undefined, undefined, undefined, undefined]);
+  expect(under[3]?.checked).toBe(true);
+  // A little space sets the inbox apart from the rest of the day.
+  expect(container.querySelectorAll('.dl.is-end')).toHaveLength(1);
+  expect(container.querySelector('.dl.is-end')?.textContent).toContain('Allow');
+  expect(shown[5]).toMatchObject({ depth: 0, by: 'You' });
+  expect(container.querySelector('.dl-wait')).toBeNull();
+
+  // Put there and not written yet: a line says the Chief is reading for it.
+  await mount('writing', 'running');
+  expect(items()[0]?.text).toBe('This morning’s inbox');
+  expect(container.querySelector('.dl-wait')?.textContent).toBe(
+    'Reading your threads and connectors',
+  );
+  expect(container.querySelector('.dl-wait')?.getAttribute('role')).toBe('status');
+  await mount('writing', 'idle');
+  expect(container.querySelector('.dl-wait')).toBeNull();
+});

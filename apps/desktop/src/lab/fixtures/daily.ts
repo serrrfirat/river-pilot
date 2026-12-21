@@ -19,7 +19,15 @@ const localDay = (date: Date) =>
  * page with results and files. It keeps every change the window sends, so
  * ticking, typing, nesting and pages behave as they do against the daemon.
  */
-export function dailyLab(threads: readonly Thread[]) {
+export function dailyLab(
+  threads: readonly Thread[],
+  {
+    inbox,
+  }: {
+    /** The morning's inbox at the top of today, written by the Chief or being written. */
+    inbox?: 'written' | 'writing';
+  } = {},
+) {
   const today = localDay(new Date());
   const yesterday = shiftDate(today, -1);
   const by = (title: string) => threads.find((thread) => thread.title === title)?.id ?? 'user';
@@ -56,7 +64,46 @@ export function dailyLab(threads: readonly Thread[]) {
     profile,
     { unread: true, page: 'lab-page-dashboard' },
   );
+  const chief = threads.find((thread) => thread.delegate)?.id ?? 'user';
+  const link = (id: string) => {
+    const thread = threads.find((each) => each.id === id);
+    return `[@${thread?.title ?? 'A thread'}](thread:${id})`;
+  };
+  const head = inbox
+    ? block(
+        today,
+        inbox === 'written' ? '3 things need you this morning' : 'This morning’s inbox',
+        chief,
+        { inbox: true, unread: true, page: inbox === 'written' ? 'lab-page-inbox' : undefined },
+      )
+    : undefined;
+  const inboxItems: DailyBlock[] =
+    head && inbox === 'written'
+      ? [
+          block(today, `Answer which index ${link(split)} cuts over first`, chief, {
+            parent: head.id,
+            unread: true,
+          }),
+          block(
+            today,
+            'Review [PR #212](https://github.com/acme/app/pull/212), the OAuth device flow',
+            chief,
+            { parent: head.id, unread: true },
+          ),
+          block(
+            today,
+            'Reply to Ana on [LIN-482](https://linear.app/acme/issue/LIN-482) about the label colours, due today',
+            chief,
+            { parent: head.id, unread: true },
+          ),
+          block(today, `Allow \`pnpm audit --fix\` in ${link(audit)}`, chief, {
+            parent: head.id,
+            checked: true,
+          }),
+        ]
+      : [];
   const blocks: DailyBlock[] = [
+    ...(head ? [head, ...inboxItems] : []),
     block(yesterday, 'Answer the checkout e2e question', 'user', { checked: true }),
     notesBefore,
     block(yesterday, 'Nightly audit: nothing new', audit, { checked: true }),
@@ -78,7 +125,44 @@ export function dailyLab(threads: readonly Thread[]) {
     }),
     block(today, 'Dependency audit: 2 advisories, both in dev tools', audit, { checked: true }),
   ].map((each, index) => ({ ...each, position: index + 1 }));
+  const shortToday = new Date(`${today}T12:00`).toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+  const inboxPage: DailyPage[] =
+    head && inbox === 'written'
+      ? [
+          {
+            id: 'lab-page-inbox',
+            title: `Inbox, ${shortToday}`,
+            body: [
+              '## Waiting on you',
+              `- ${link(split)} asks which index to cut over first.`,
+              '- [PR #212](https://github.com/acme/app/pull/212), the OAuth device flow, waits on your review.',
+              '',
+              '## Running now',
+              `- ${link(profile)} is caching the forecast query.`,
+              '',
+              '## Finished',
+              `- ${link(audit)} found 2 advisories, both in dev tools.`,
+              '',
+              '## From Linear',
+              '- [LIN-482](https://linear.app/acme/issue/LIN-482), the label colours, is due today. Ana asked for your call yesterday.',
+            ].join('\n'),
+            block: head.id,
+            date: today,
+            author: chief,
+            results: [],
+            unread: true,
+            createdAt: at(today, 7, 12),
+            updatedAt: at(today, 7, 14),
+            revision: 1,
+          },
+        ]
+      : [];
   const pages: DailyPage[] = [
+    ...inboxPage,
     {
       id: 'lab-page-dashboard',
       title: 'Dashboard load',

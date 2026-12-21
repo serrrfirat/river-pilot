@@ -171,6 +171,26 @@
   margin-top: 0;
 }
 
+/* The day's inbox, which the Chief writes each morning: its line heads what it
+   wrote under it, and a little space sets the group apart from the rest */
+.rp .dl.is-inbox:not(.is-done) .dl-t {
+  font-weight: 600;
+}
+.rp .dl.is-end {
+  margin-bottom: 10px;
+}
+.rp .dl-wait {
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  min-height: 40px;
+  font-size: 13.5px;
+  color: var(--mute);
+}
+.rp .dl-wait > .wd {
+  justify-self: center;
+  color: var(--mid);
+}
+
 /* Text typed here that could not be saved yet */
 .rp .day-unsaved {
   display: flex;

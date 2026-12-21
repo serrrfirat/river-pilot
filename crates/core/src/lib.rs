@@ -88,6 +88,9 @@ pub mod credentials;
 mod credentials_tests;
 pub mod cursor_import;
 pub mod daily;
+pub mod daily_inbox;
+#[cfg(all(test, unix))]
+mod daily_inbox_tests;
 #[cfg(all(test, unix))]
 mod daily_tests;
 pub mod decisions;

@@ -102,6 +102,8 @@ pub const LOCAL: &[&str] = &[
     "daily_blocks",
     "daily_carried",
     "daily_files",
+    // Which day had its inbox, and when (`crate::daily_inbox`).
+    "daily_inbox",
     "daily_pages",
     // When this host's daemon last ran (`Store::record_ran`), which its
     // next launch's restart downtime counts from.

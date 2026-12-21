@@ -821,13 +821,47 @@ function decisionsScene(): Scene {
 /** The busy week with Daily written: today's page by you and the sample threads, the day before, and an item's page. */
 function dailyScene(): Scene {
   const base = populated();
-  const lab = dailyLab((base.commands.snapshot as StartupSnapshot).threads);
+  const lab = dailyLab((base.commands.snapshot as StartupSnapshot).threads, { inbox: 'written' });
   return {
     ...base,
     about:
-      'Daily in the new app: today’s page written by you and the sample threads (one ticked, one unread with a page of results, one carried over), and the day before.',
+      'Daily in the new app: the morning’s inbox the Chief wrote at the top, today’s page written by you and the sample threads (one ticked, one unread with a page of results, one carried over), and the day before.',
     backend: { ...base.backend, ...lab.backend },
     commands: { ...base.commands, act: lab.act },
+  };
+}
+
+/** Daily at seven: the Chief has put the morning’s inbox at the top and is still reading for it. */
+function dailyInboxWritingScene(): Scene {
+  const base = populated();
+  const snapshot = base.commands.snapshot as StartupSnapshot;
+  const threads = snapshot.threads.map((thread) =>
+    thread.delegate ? { ...thread, status: 'running' as const } : thread,
+  );
+  const lab = dailyLab(threads, { inbox: 'writing' });
+  const rows = base.commands.rows as Batch;
+  const chief = threads.find((thread) => thread.delegate)?.id;
+  return {
+    ...base,
+    about:
+      'Daily while the Chief writes the morning’s inbox: the inbox at the top of today, with a line saying it is reading your threads and connectors.',
+    backend: { ...base.backend, ...lab.backend },
+    commands: {
+      ...base.commands,
+      snapshot: { ...snapshot, threads },
+      rows: {
+        ...rows,
+        entries: rows.entries.map((entry) =>
+          entry.key === chief && entry.row
+            ? {
+                ...entry,
+                row: { ...entry.row, body: { ...(entry.row.body as object), status: 'running' } },
+              }
+            : entry,
+        ),
+      },
+      act: lab.act,
+    },
   };
 }
 
@@ -1087,6 +1121,7 @@ export const scenes = {
   artifacts: artifactsScene(),
   'plan-build': planBuildScene(),
   daily: dailyScene(),
+  'daily-inbox-writing': dailyInboxWritingScene(),
   memory: memoryScene(),
   decisions: decisionsScene(),
   crowded: crowded(),

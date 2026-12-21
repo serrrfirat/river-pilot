@@ -44,6 +44,7 @@ export const groups: Record<string, SceneName[]> = {
     'artifacts',
     'plan-build',
     'daily',
+    'daily-inbox-writing',
     'memory',
     'document-reader',
     'changes',

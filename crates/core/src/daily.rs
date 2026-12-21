@@ -79,6 +79,11 @@ pub struct Block {
     pub updated_at: String,
     /// Counts text edits; an edit naming an older revision is rejected.
     pub revision: u64,
+    /// The day's inbox, which the thread acting for the user writes each
+    /// morning (`crate::daily_inbox`). It stays on its day: the next
+    /// morning's inbox takes up what still holds.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inbox: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -292,6 +297,30 @@ pub enum DailyOp {
     },
 }
 
+/// What a new day's inbox item says until its thread writes it.
+pub const INBOX_TEXT: &str = "This morning’s inbox";
+
+/// A day's inbox, just put on its page (`Store::open_inbox`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inbox {
+    /// The item at the top of the day.
+    pub block: String,
+    /// When it was put there.
+    pub at: String,
+    /// The inbox before it, if any.
+    pub last: Option<LastInbox>,
+}
+
+/// An earlier day's inbox, as the next one starts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LastInbox {
+    pub date: String,
+    /// When it was put on its page.
+    pub at: String,
+    /// What is still unticked under it.
+    pub open: Vec<String>,
+}
+
 /// Where a file being attached came from, after the caller has read it.
 pub enum Source {
     Bytes { name: String, data: Vec<u8> },
@@ -305,6 +334,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS daily_pages(id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS daily_files(id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS daily_carried(date TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS daily_inbox(date TEXT PRIMARY KEY, block TEXT NOT NULL, thread TEXT NOT NULL, at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS daily_blocks_date ON daily_blocks(date);",
         )?;
         Ok(())
@@ -362,6 +392,7 @@ impl Store {
                             created_at: now.clone(),
                             updated_at: now.clone(),
                             revision: 1,
+                            inbox: false,
                         };
                         mark(&mut block.unread, &mut block.touched, actor, &now);
                         store.save_block(&block)?;
@@ -551,6 +582,7 @@ impl Store {
                     created_at: now.clone(),
                     updated_at: now,
                     revision: 1,
+                    inbox: false,
                 };
                 self.save_block(&block)?;
                 Ok(json!(block))
@@ -629,10 +661,9 @@ impl Store {
             if let Some(previous) = previous {
                 let blocks = store.daily_blocks(&previous)?;
                 let mut position = store.last_position(today, None)?;
-                for original in blocks
-                    .iter()
-                    .filter(|b| b.parent.is_none() && !b.checked && b.carried_to.is_none())
-                {
+                for original in blocks.iter().filter(|b| {
+                    b.parent.is_none() && !b.checked && b.carried_to.is_none() && !b.inbox
+                }) {
                     position += 1.0;
                     store.copy_tree(&blocks, original, today, None, position, now)?;
                     let mut original = original.clone();
@@ -644,6 +675,87 @@ impl Store {
                 .conn
                 .execute("INSERT INTO daily_carried VALUES(?1)", [today])?;
             Ok(())
+        })
+    }
+
+    /// Whether `date` has had its inbox, even one the user since deleted.
+    pub(crate) fn has_inbox(&self, date: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT 1 FROM daily_inbox WHERE date=?1",
+                [date],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    }
+
+    /// Puts the inbox for `thread` to write at the top of `today`, once per
+    /// day: `None` once the day has had one, even if the user deleted it.
+    /// What carries over lands first, so the inbox sits above it.
+    pub(crate) fn open_inbox(&mut self, today: &str, thread: &str) -> Result<Option<Inbox>> {
+        let now = self.now()?;
+        self.carry_over(today, &now)?;
+        self.atomically("daily_inbox", |store| {
+            if store.has_inbox(today)? {
+                return Ok(None);
+            }
+            let last: Option<(String, String, String)> = store
+                .conn
+                .query_row(
+                    "SELECT date, block, at FROM daily_inbox WHERE date<?1 ORDER BY date DESC LIMIT 1",
+                    [today],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let last = match last {
+                Some((date, block, at)) => {
+                    let open = store
+                        .daily_blocks(&date)?
+                        .into_iter()
+                        .filter(|b| b.parent.as_deref() == Some(&block) && !b.checked)
+                        .map(|b| b.text)
+                        .collect();
+                    Some(LastInbox { date, at, open })
+                }
+                None => None,
+            };
+            let first = store
+                .daily_blocks(today)?
+                .iter()
+                .filter(|b| b.parent.is_none())
+                .map(|b| b.position)
+                .fold(f64::INFINITY, f64::min);
+            let mut block = Block {
+                id: Uuid::new_v4().to_string(),
+                date: today.to_owned(),
+                parent: None,
+                position: if first.is_finite() { first - 1.0 } else { 1.0 },
+                checked: false,
+                text: INBOX_TEXT.to_owned(),
+                author: thread.to_owned(),
+                page: None,
+                carried_from: None,
+                carried_to: None,
+                unread: false,
+                touched: Vec::new(),
+                created_at: now.clone(),
+                updated_at: now.clone(),
+                revision: 1,
+                inbox: true,
+            };
+            mark(&mut block.unread, &mut block.touched, Some(thread), &now);
+            store.save_block(&block)?;
+            store.conn.execute(
+                "INSERT INTO daily_inbox VALUES(?1,?2,?3,?4)",
+                params![today, block.id, thread, now],
+            )?;
+            Ok(Some(Inbox {
+                block: block.id,
+                at: now.clone(),
+                last,
+            }))
         })
     }
 

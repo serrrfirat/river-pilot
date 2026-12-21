@@ -191,6 +191,8 @@ export interface DailyBlock {
   updatedAt: string;
   /** Counts text edits. */
   revision: number;
+  /** The day's inbox, which the thread acting for you writes each morning. */
+  inbox?: boolean;
 }
 
 export interface DailyPageSummary {
