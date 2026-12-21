@@ -307,3 +307,40 @@ it('sets up a linked computer’s providers there, and never moves off it on its
   expect(button('Replace key', card('nearai')!)).toBeTruthy();
   await link([]);
 });
+
+it('says once, in the form, why a linked computer would not save a key', async () => {
+  const local = vi.mocked(backend).getMockImplementation()!;
+  vi.mocked(backend).mockImplementation(async (method, params) => {
+    if (method === 'host_providers_save')
+      throw new Error('Create private API keys directory /srv/pilot/api-keys: Permission denied');
+    if (method === 'host_providers')
+      return { providers: [{ ...template('nearai'), preset: 'nearai' }], computer: 'box.local' };
+    return local(method, params);
+  });
+  await link([box()]);
+  await react(async () =>
+    root.render(
+      <DaemonCapabilities value={['check_provider', 'host_providers', 'host_models']}>
+        <ProvidersFor />
+      </DaemonCapabilities>,
+    ),
+  );
+  await flush();
+  await react(async () => button('build-box')!.click());
+  await flush();
+  await react(async () =>
+    card('nearai')!.querySelector<HTMLButtonElement>('[aria-expanded]')!.click(),
+  );
+  await react(async () => button('Paste a key', card('nearai')!)!.click());
+  await type(card('nearai')!.querySelector('input')!, 'a-key-that-is-long-enough');
+  await react(async () => button('Check key', card('nearai')!)!.click());
+  await flush();
+  expect(
+    [...card('nearai')!.querySelectorAll('.conn-err')].map((each) => each.textContent),
+  ).toEqual([
+    'Couldn’t save it on build-box: Create private API keys directory /srv/pilot/api-keys: Permission denied',
+  ]);
+  // The key stays in the field to try again.
+  expect(card('nearai')!.querySelector('input')!.value).toBe('a-key-that-is-long-enough');
+  await link([]);
+});

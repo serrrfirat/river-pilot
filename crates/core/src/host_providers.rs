@@ -14,7 +14,7 @@
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{action::Actor, app::Core, link};
 
@@ -80,6 +80,13 @@ pub async fn backend(core: &Core, actor: &Actor, method: &str, params: Value) ->
         return crate::peers::backend(core, &host, link::HOST_PROVIDERS, method, params).await;
     }
     may_manage(core, actor)?;
+    answer(core, actor, method, &params)
+        .await
+        .map_err(|error| told(error, &params))
+}
+
+/// `backend` on the computer the call is for, once `may_manage` allows it.
+async fn answer(core: &Core, actor: &Actor, method: &str, params: &Value) -> Result<Value> {
     if method == "host_providers_save" {
         let providers = params
             .get("providers")
@@ -93,6 +100,62 @@ pub async fn backend(core: &Core, actor: &Actor, method: &str, params: Value) ->
         }
     }
     listing(core)
+}
+
+/// `error` as the form that sent `params` shows it. `errors::refusal` masks
+/// a file error, with words that send the user to a log on a computer they
+/// are not at: here it keeps the path and the system's own reason (a
+/// settings folder this daemon may not write, a full disk). Any other error
+/// is told as it was. No key sent in `params` is in what it answers,
+/// whatever the error quoted.
+pub(crate) fn told(error: anyhow::Error, params: &Value) -> anyhow::Error {
+    let text = format!("{error:#}");
+    let masked = error.chain().any(|cause| cause.is::<std::io::Error>())
+        && !error
+            .chain()
+            .any(|cause| cause.is::<rusqlite::Error>() || cause.is::<serde_json::Error>());
+    let keys = secrets(params);
+    if !masked && !keys.iter().any(|key| text.contains(key)) {
+        return error;
+    }
+    let text = keys
+        .iter()
+        .fold(crate::credentials::scrub(&text), |text, key| {
+            text.replace(key, "[key]")
+        });
+    warn!(error = %text, "a linked computer's settings call failed");
+    anyhow::anyhow!(text)
+}
+
+/// Every key and secret among `params`' fields, longest first, so one that
+/// holds another goes whole.
+fn secrets(params: &Value) -> Vec<String> {
+    fn walk(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(fields) => {
+                for (name, value) in fields {
+                    let key = match (name.as_str(), value.as_str()) {
+                        // `env:NAME` and the other handles hold no secret.
+                        ("credential", Some(text)) => text.strip_prefix("token:"),
+                        ("token" | "clientSecret", Some(text)) => Some(text),
+                        _ => {
+                            walk(value, found);
+                            None
+                        }
+                    };
+                    if let Some(key) = key.map(str::trim).filter(|key| !key.is_empty()) {
+                        found.push(key.to_owned());
+                    }
+                }
+            }
+            Value::Array(items) => items.iter().for_each(|item| walk(item, found)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk(params, &mut found);
+    found.sort_by_key(|key| std::cmp::Reverse(key.len()));
+    found
 }
 
 /// This daemon's providers as windows see them, and the name it goes by.

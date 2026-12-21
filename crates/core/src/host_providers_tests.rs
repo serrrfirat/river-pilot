@@ -339,3 +339,38 @@ async fn a_hosts_browser_sign_in_is_caught_here_and_passed_on() -> Result<()> {
     assert_eq!(params["state"], "the-state");
     Ok(())
 }
+
+/// The window is told which path the host could not write and why, the way
+/// `errors::refusal` passes it on, and never the key it sent.
+#[test]
+fn a_host_that_cannot_write_its_settings_says_why_without_the_key() {
+    use anyhow::Context as _;
+    let params = json!({"providers": [
+        {"id": "nearai", "credential": "token:a-secret-key"},
+        {"id": "other", "credential": "env:NEARAI_API_KEY"},
+    ]});
+    let failed = |quoted: &str| {
+        Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+            .with_context(|| {
+                format!("Create private API keys directory /srv/pilot/api-keys{quoted}")
+            })
+            .expect_err("it failed")
+    };
+    let told = |error| crate::errors::refusal(&crate::host_providers::told(error, &params));
+    assert_eq!(
+        crate::errors::refusal(&failed("")),
+        crate::errors::INTERNAL_FAILURE
+    );
+    assert_eq!(
+        told(failed("")),
+        "Create private API keys directory /srv/pilot/api-keys: permission denied"
+    );
+    assert!(!told(failed(" a-secret-key")).contains("a-secret-key"));
+    let quoted = told(anyhow::anyhow!("bad provider token:a-secret-key"));
+    assert_eq!(quoted, "bad provider token:[key]");
+    // A setting's own name stays, and other errors are told as they were.
+    assert_eq!(
+        told(anyhow::anyhow!("env:NEARAI_API_KEY is not set")),
+        "env:NEARAI_API_KEY is not set"
+    );
+}

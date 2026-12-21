@@ -36,7 +36,8 @@ import {
   usePresets,
   type RowStatus,
 } from '../../ProviderSettings';
-import { reportUnscoped } from '../../report';
+import { LINK_PREFIX } from '../../linkError';
+import { errorText, reportUnscoped } from '../../report';
 import type { ProviderApi, ProviderConfig, ProviderPreset } from '../../types';
 import { setConfig } from '../data/actions';
 import { appStore, useApp } from '../data/store';
@@ -174,23 +175,19 @@ function useHostProviders(host: string | undefined, name: string, saved: () => v
   return { target, failed, retry };
 }
 
-/** Saves the provider list on `target`; why it could not goes to `failed`, for the form it came from. */
-async function saveProviders(
-  target: Target,
-  providers: ProviderConfig[],
-  failed: (message: string) => void,
-): Promise<boolean> {
+/**
+ * Saves the provider list on `target`: `null` once saved, else why not, in the words of the
+ * computer that refused it, for the form it came from to show.
+ */
+async function saveProviders(target: Target, providers: ProviderConfig[]): Promise<string | null> {
   try {
     await target.save(providers);
-    return true;
+    return null;
   } catch (error) {
     console.debug('providers: saving failed', error);
-    failed(
-      target.host
-        ? `Couldn’t save it on ${target.where}. Check that it’s connected, then try again.`
-        : 'Couldn’t save it. Try again.',
-    );
-    return false;
+    const why = errorText(error).replace(LINK_PREFIX, '').trim();
+    const what = target.host ? `Couldn’t save it on ${target.where}` : 'Couldn’t save it';
+    return why ? `${what}: ${why}` : `${what}. Try again.`;
   }
 }
 
@@ -284,13 +281,13 @@ export function Providers({
 
   /** Adds `added` after the providers there are, opened and lit; true once saved. */
   const keep = async (added: ProviderConfig[], key: string) => {
-    if (!target) return false;
+    if (!target) return 'Couldn’t save it. Try again.';
     clear(key);
-    const saved = await saveProviders(target, [...target.now(), ...added], fail(key));
-    if (!saved) return false;
+    const refused = await saveProviders(target, [...target.now(), ...added]);
+    if (refused) return refused;
     setAdding(null);
     setFresh(added[0]?.id ?? null);
-    return true;
+    return null;
   };
   /** Checks `added` by listing their models: the reason one fails, or `null` when all list. */
   const check = async (added: ProviderConfig[], local: boolean): Promise<string | null> => {
@@ -337,7 +334,8 @@ export function Providers({
         return;
       }
     }
-    if (!(await keep(added, preset.id))) return;
+    const refused = await keep(added, preset.id);
+    if (refused) return fail(preset.id)(refused);
     if (added[0]) setUnfinished((current) => new Set(current).add(added[0].id));
   };
 
@@ -345,6 +343,12 @@ export function Providers({
   const cardOf = (group: ProviderConfig[], at: number) => {
     if (!target) return null;
     const lead = group[0];
+    /** Saves `providers`, saying on this card why not; true once saved. */
+    const save = async (providers: ProviderConfig[]) => {
+      const refused = await saveProviders(target, providers);
+      if (refused) fail(lead.id)(refused);
+      return !refused;
+    };
     const account = signInOf(lead);
     const card = {
       group,
@@ -384,11 +388,7 @@ export function Providers({
           next.delete(lead.id);
           return next;
         });
-        return saveProviders(
-          target,
-          target.now().filter((provider) => !group.some(({ id }) => id === provider.id)),
-          fail(lead.id),
-        );
+        return save(target.now().filter((provider) => !group.some(({ id }) => id === provider.id)));
       },
       onMove: (by: number) => {
         const order = providerGroups(target.now());
@@ -396,14 +396,15 @@ export function Providers({
         if (from < 0) return;
         const [moved] = order.splice(from, 1);
         order.splice(from + by, 0, moved);
-        void saveProviders(target, order.flat(), fail(lead.id));
+        void save(order.flat());
       },
-      onReplace: (provider: ProviderConfig) =>
-        saveProviders(
+      onReplace: (provider: ProviderConfig) => {
+        clear(lead.id);
+        return saveProviders(
           target,
           target.now().map((each) => (each.id === provider.id ? provider : each)),
-          fail(lead.id),
-        ),
+        );
+      },
       error: errors[lead.id],
     };
     if (account && host)
@@ -501,12 +502,11 @@ export function Providers({
                     preset={preset}
                     models={here.found[preset.id]?.models ?? 0}
                     error={errors[preset.id]}
-                    onUse={() =>
-                      keep(
-                        withPreset(preset, fromPreset(preset, target?.now() ?? [], {})),
-                        preset.id,
-                      )
-                    }
+                    onUse={async () => {
+                      const added = fromPreset(preset, target?.now() ?? [], {});
+                      const refused = await keep(withPreset(preset, added), preset.id);
+                      if (refused) fail(preset.id)(refused);
+                    }}
                   />
                 ))}
                 {looking && !ready.length && (
@@ -676,7 +676,7 @@ function HereRow({
   preset: ProviderPreset;
   models: number;
   error?: string;
-  onUse(): Promise<boolean>;
+  onUse(): Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const tile = <ProviderTile name={preset.name} preset={preset} />;
@@ -703,7 +703,7 @@ function HereRow({
         disabled={busy}
         onClick={() => {
           setBusy(true);
-          void onUse().then((kept) => kept || setBusy(false));
+          void onUse().finally(() => setBusy(false));
         }}
       >
         {busy ? <span className="spin sm" /> : 'Use'}
@@ -776,7 +776,8 @@ interface CardProps {
   onFinished(): void;
   onRemove(): Promise<boolean>;
   onMove(by: number): void;
-  onReplace(provider: ProviderConfig): Promise<boolean>;
+  /** Why the change was refused, or `null` once it is saved. */
+  onReplace(provider: ProviderConfig): Promise<string | null>;
 }
 
 /** An OAuth account's card, with the account's state. */
@@ -1071,7 +1072,8 @@ function ProviderCard({
                       return 'River Pilot couldn’t check it. Try again.';
                     }
                   }
-                  if (!(await onReplace(next))) return 'Couldn’t save it. Try again.';
+                  const refused = await onReplace(next);
+                  if (refused) return refused;
                   setReplacing(false);
                   return null;
                 }}
@@ -1330,7 +1332,8 @@ function AddRow({
   onOpen(): void;
   onClose(): void;
   onCheck(added: ProviderConfig[], local: boolean): Promise<string | null>;
-  onKeep(added: ProviderConfig[]): Promise<boolean>;
+  /** Why they were refused, or `null` once they are saved. */
+  onKeep(added: ProviderConfig[]): Promise<string | null>;
   onError(message: string): void;
 }) {
   const highlight = useContext(SettingsContext);
@@ -1361,9 +1364,10 @@ function AddRow({
       setUnchecked(custom);
       return problem;
     }
-    const kept = await onKeep(added);
+    const unsaved = await onKeep(added);
     setBusy(false);
-    return kept ? null : 'Couldn’t save it. Try again.';
+    if (unsaved) setRefused(unsaved);
+    return unsaved;
   };
 
   if (open && preset.connect === 'key') {

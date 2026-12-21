@@ -6421,6 +6421,10 @@ async fn backend_method(
         }
         if matches!(actor, Actor::Peer(_)) {
             crate::host_providers::may_manage(core, actor)?;
+            return module
+                .backend(core, method, params.clone())
+                .await
+                .map_err(|error| crate::host_providers::told(error, &params));
         }
         return module.backend(core, method, params).await;
     }
