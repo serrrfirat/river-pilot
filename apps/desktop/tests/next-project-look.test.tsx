@@ -169,12 +169,13 @@ it('opens a project menu on a right click on its card, and names from it', async
   const menu = host.querySelector<HTMLElement>('.menu-pop.is-at')!;
   expect(menu.getAttribute('aria-label')).toBe('Payments');
   expect([...menu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual([
+    'Open the project pageNeeds you, the work under way, and what is done',
     'Rename and recolour',
     'UngroupIts threads stay, each back with its folder',
     'Close the projectEvery thread in it goes to Closed, and Reopen brings them back',
   ]);
   expect(document.activeElement).toBe(menu.querySelector('[role="menuitem"]'));
-  react(() => (menu.querySelector('[role="menuitem"]') as HTMLButtonElement).click());
+  react(() => (menu.querySelectorAll('[role="menuitem"]')[1] as HTMLButtonElement).click());
   expect(host.querySelector('.menu-pop.is-at')).toBeNull();
   const field = document.querySelector<HTMLInputElement>('.sheet input.fld')!;
   expect(field.value).toBe('Payments');

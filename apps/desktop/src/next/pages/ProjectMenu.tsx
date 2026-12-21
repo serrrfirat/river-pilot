@@ -13,7 +13,7 @@ import { Sheet } from '../ui/Sheet';
 import { Item } from './ThreadMenu';
 
 /** What a project's menu does: its name and colour, taking it apart, closing it. */
-export type ProjectAct = 'look' | 'ungroup' | 'close';
+export type ProjectAct = 'page' | 'look' | 'ungroup' | 'close';
 
 /**
  * A project's own actions, as menu items: in the "More" menu of its page, and in the menu a
@@ -21,13 +21,25 @@ export type ProjectAct = 'look' | 'ungroup' | 'close';
  */
 export function ProjectItems({
   project,
+  withPage = false,
   onPick,
 }: {
   project: Project;
+  /** Offers the project's own page, from the sidebar, where a click on its name opens a thread. */
+  withPage?: boolean;
   onPick(act: ProjectAct): void;
 }) {
   return (
     <>
+      {withPage && (
+        <Item
+          icon="grid"
+          note="Needs you, the work under way, and what is done"
+          onClick={() => onPick('page')}
+        >
+          Open the project page
+        </Item>
+      )}
       <Item
         icon="pencil"
         note={project.warp ? undefined : 'Keeps the threads of this folder together, by name'}

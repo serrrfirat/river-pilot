@@ -265,6 +265,27 @@ export function captainOf(project: Project): Thread | undefined {
     .sort((a, b) => reported.get(b.id)! - reported.get(a.id)!)[0];
 }
 
+/**
+ * The thread a click on a project's name opens, so the user lands in the work and not on a page
+ * that only points at it: the project's captain; else the thread they last had open in it; else
+ * its most recently used open thread. None only when nothing in it is open.
+ */
+export function landingOf(project: Project, lastSeen?: string): Thread | undefined {
+  const captain = captainOf(project);
+  if (captain) return captain;
+  const open = projectThreads(project).filter(
+    (thread) => thread.placement !== 'retired' && !thread.deleted,
+  );
+  const seen = lastSeen && open.find((thread) => thread.id === lastSeen);
+  if (seen) return seen;
+  const roots = open.filter((thread) => project.roots.some((root) => root.thread === thread));
+  return (roots.length ? roots : open).reduce<Thread | undefined>(
+    (best, thread) =>
+      !best || (thread.lastUsedAt ?? '') > (best.lastUsedAt ?? '') ? thread : best,
+    undefined,
+  );
+}
+
 /** The project a thread is in. */
 export function projectOfThread(projects: readonly Project[], id: string): Project | undefined {
   return projects.find((project) => projectThreads(project).some((thread) => thread.id === id));

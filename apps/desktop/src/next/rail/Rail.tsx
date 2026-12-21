@@ -19,6 +19,8 @@ import { openNewThread } from '../data/newThread';
 import {
   isWorking,
   captainOf,
+  landingOf,
+  projectOfThread,
   needsByThread,
   shapeOf,
   threadsIn,
@@ -79,6 +81,9 @@ const NO_THREADS: readonly ThreadBranch[] = [];
  * of Needs you; Undo follows for five minutes, and Closed keeps the rest with
  * Reopen: a project closed as one reopens as one.
  */
+/** The thread last on screen in each project, by its key: where its name takes the user back. */
+const lastIn = new Map<string, string>();
+
 export const Rail = memo(function Rail({
   projects,
   crew,
@@ -131,6 +136,12 @@ export const Rail = memo(function Rail({
   const notices = useApp((state) => state.notices.length);
   const waiting = needs.length + notices;
   const current = route.page === 'thread' ? route.id : undefined;
+
+  useEffect(() => {
+    if (!current) return;
+    const project = projectOfThread(projects, current);
+    if (project) lastIn.set(project.key, current);
+  }, [current, projects]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -215,7 +226,8 @@ export const Rail = memo(function Rail({
   const menuFor = menu && projects.find((project) => project.key === menu.key);
   const pick = (project: Project, act: ProjectAct) => {
     setMenu(null);
-    if (act === 'look') setNaming(project);
+    if (act === 'page') go({ page: 'project', key: project.key });
+    else if (act === 'look') setNaming(project);
     else if (act === 'close') askOrShut(project);
     else {
       // Its threads stay, and so may the one on screen; only the project's own page goes.
@@ -538,7 +550,7 @@ export const Rail = memo(function Rail({
       </span>
       {menuFor && menu && (
         <CardMenu x={menu.x} y={menu.y} label={menuFor.name} close={() => setMenu(null)}>
-          <ProjectItems project={menuFor} onPick={(act) => pick(menuFor, act)} />
+          <ProjectItems project={menuFor} withPage onPick={(act) => pick(menuFor, act)} />
         </CardMenu>
       )}
       {naming && <LookSheet project={naming} close={() => setNaming(null)} />}
@@ -777,8 +789,14 @@ function ProjectCard({
           type="button"
           aria-current={open ? 'page' : undefined}
           aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-          title="Open the project · right-click for more"
-          onClick={() => go({ page: 'project', key: project.key })}
+          title={`${captain ? `Open ${titleOf(captainOf(project)!)}` : 'Open its latest thread'} · right-click for the project page`}
+          onClick={() => {
+            // Straight into the work: the captain, else where the user was, else the latest.
+            const landing = landingOf(project, lastIn.get(project.key));
+            go(
+              landing ? { page: 'thread', id: landing.id } : { page: 'project', key: project.key },
+            );
+          }}
           onDoubleClick={onName}
           onKeyDown={(event) => onMoveKey(event, project.key)}
         >
