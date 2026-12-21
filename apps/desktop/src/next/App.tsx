@@ -14,6 +14,7 @@ import {
   chiefOf,
   crewOf,
   leadOf,
+  looseOf,
   needsOf,
   projectOfThread,
   projectsOf,
@@ -23,6 +24,7 @@ import {
 import { ordered, useProjectOrder } from './data/projectOrder';
 import { settleClosing, stillClosed, useClosedProjects, useClosing } from './data/projectClose';
 import { settleEdits, useProjectEdits, withEdits } from './data/projectEdit';
+import { settleJoining, useJoining, withJoining } from './data/moveThread';
 import {
   seenBefore,
   settleStartingChief,
@@ -88,6 +90,8 @@ export function App() {
   const threads = useApp((state) => state.threads);
   const warps = useApp((state) => state.warps);
   const repoUrls = useApp((state) => state.repoUrls);
+  // The projects folder: its own threads are in no project, each on its own.
+  const home = useApp((state) => state.config.defaultWorkspace);
   const needsHuman = useApp((state) => state.needsHuman);
   const ready = useApp((state) => state.ready);
   const welcome = useApp((state) => state.welcome);
@@ -111,14 +115,14 @@ export function App() {
   // In the order the user dragged them into, on this computer.
   const projectOrder = useProjectOrder();
   const listed = useMemo(
-    () => ordered(projectsOf({ threads, warps, repoUrls }, chief), projectOrder),
-    [threads, warps, repoUrls, chief, projectOrder],
+    () => ordered(projectsOf({ threads, warps, repoUrls }, chief, home), projectOrder),
+    [threads, warps, repoUrls, chief, home, projectOrder],
   );
   // A project being closed leaves in the frame it was closed, before its host has moved it, and
   // a new name or colour shows in the frame it was saved.
   const closing = useClosing();
   const edits = useProjectEdits();
-  const projects = useMemo(
+  const shown = useMemo(
     () =>
       withEdits(
         closing.size ? listed.filter((project) => !closing.has(project.key)) : listed,
@@ -129,9 +133,20 @@ export function App() {
   useEffect(() => settleClosing(new Set(listed.map((project) => project.key))), [listed]);
   useEffect(() => settleEdits(listed), [listed]);
   const crew = useMemo(
-    () => crewOf({ threads, warps, repoUrls }, chief),
-    [threads, warps, repoUrls, chief],
+    () => crewOf({ threads, warps, repoUrls }, chief, home),
+    [threads, warps, repoUrls, chief, home],
   );
+  // Threads in no project, and a thread moving into one shown there from the frame it moves.
+  const looseListed = useMemo(
+    () => looseOf({ threads, warps, repoUrls }, chief, home),
+    [threads, warps, repoUrls, chief, home],
+  );
+  const joining = useJoining();
+  const { projects, loose } = useMemo(
+    () => withJoining(shown, looseListed, joining),
+    [shown, looseListed, joining],
+  );
+  useEffect(() => settleJoining(threads, listed), [threads, listed]);
   const needs = useMemo(() => needsOf({ needsHuman }), [needsHuman]);
   // The Chief thinks from the frame a message to it shows, as its conversation says Working.
   const chiefSending = useSending(chief?.id ?? '');
@@ -273,6 +288,7 @@ export function App() {
         tab={route.tab ?? 'conversation'}
         projects={projects}
         chiefs={crew.flatMap(threadsIn).some((thread) => thread.id === route.id)}
+        loose={loose.some((branch) => branch.thread.id === route.id)}
         needs={needs}
       />
     );
@@ -309,6 +325,7 @@ export function App() {
                   <Rail
                     projects={projects}
                     crew={crew}
+                    loose={loose}
                     needs={needs}
                     closed={closed}
                     closedProjects={closedProjects}
@@ -326,6 +343,7 @@ export function App() {
                   <Palette
                     projects={projects}
                     crew={crew}
+                    loose={loose}
                     chief={chief}
                     closed={closed}
                     onNewThread={newThread}

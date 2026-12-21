@@ -17,6 +17,7 @@ import { LiveCaptain } from '../ui/brand';
 import { Head, StatePill } from '../ui/Head';
 import { Icon } from '../ui/icons';
 import { modelLabel } from '../ui/models';
+import { NoProject } from './NoProject';
 import { ThreadMenu } from './ThreadMenu';
 
 /** Where a thread stands, in the words its header's pill uses. */
@@ -57,6 +58,7 @@ export function ThreadPage({
   tab,
   projects,
   chiefs = false,
+  loose = false,
   needs,
 }: {
   id: string;
@@ -64,6 +66,8 @@ export function ThreadPage({
   projects: readonly Project[];
   /** One of the Chief's own threads, which sit under it rather than in a project. */
   chiefs?: boolean;
+  /** In no project, on its own in the sidebar: its header offers to move it into one. */
+  loose?: boolean;
   needs: readonly HumanNeed[];
 }) {
   const thread = useApp((state) => state.threads.find((each) => each.id === id));
@@ -100,6 +104,12 @@ export function ThreadPage({
                   >
                     {project.name}
                   </button>
+                  <span>/</span>
+                </>
+              )}
+              {!project && loose && (
+                <>
+                  <NoProject thread={thread} projects={projects} />
                   <span>/</span>
                 </>
               )}

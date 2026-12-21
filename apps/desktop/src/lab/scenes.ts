@@ -27,7 +27,7 @@ import {
   phonesStatus,
   waitingPhone,
 } from './fixtures/phones';
-import { CHIEF, crowdedScene, populatedScene, staffScene } from './fixtures/populated';
+import { CHIEF, crowdedScene, looseScene, populatedScene, staffScene } from './fixtures/populated';
 import { chiefEvening } from './fixtures/chiefDecisions';
 import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
@@ -38,6 +38,7 @@ import {
   examplePreset,
   exampleSignIn,
   firstRunLab,
+  LAB_CHIEF_HOME,
   labProviders,
   providersLab,
 } from './fixtures/providers';
@@ -105,7 +106,13 @@ export interface Scene {
 // the recording over the types; a field the window needs and the recording
 // lacks shows up as a broken scene.
 const rows = recorded.rows as unknown as Batch;
-const snapshot = recorded.snapshot as unknown as StartupSnapshot;
+const recordedSnapshot = recorded.snapshot as unknown as StartupSnapshot;
+// The projects folder is the Chief's own, as first run makes it: the sample project the threads
+// were recorded in is a project of its own, not where threads in no project start.
+const snapshot: StartupSnapshot = {
+  ...recordedSnapshot,
+  config: { ...recordedSnapshot.config, defaultWorkspace: LAB_CHIEF_HOME },
+};
 const transcripts = recorded.transcripts as unknown as Record<string, TranscriptPage>;
 
 /** Sessions other tools left on the lab's machine, for first-run setup to offer. */
@@ -572,6 +579,31 @@ function populated(): Scene {
   const { page, needs } = chiefMorning(chief, state.snapshot.threads);
   const base = scene(
     'A busy week with a Chief of Staff: threads at work, asking, delegating, sleeping and failed, with a backlog and retired ones.',
+    {
+      ...state,
+      snapshot: { ...state.snapshot, needsHuman: needs },
+      transcripts: { ...state.transcripts, [CHIEF]: page },
+    },
+  );
+  return { ...base, threads: { ...base.threads, ...threadReads } };
+}
+
+/**
+ * The busy week with threads in no project: three quick asks started outside any project stand
+ * on their own under Threads, after the projects, and one the Chief started sits under it.
+ */
+function looseThreads(): Scene {
+  const { threadReads, ...state } = looseScene(
+    rows,
+    snapshot,
+    transcripts,
+    recorded.threads as Record<string, Record<string, unknown>>,
+    LAB_CHIEF_HOME,
+  );
+  const chief = state.snapshot.threads.find((thread) => thread.id === CHIEF)!;
+  const { page, needs } = chiefMorning(chief, state.snapshot.threads);
+  const base = scene(
+    'Threads in no project (open with &app=next): three quick asks started outside any project stand on their own under Threads, after the projects; one the Chief started sits under it. A thread’s header says No project and moves it into one.',
     {
       ...state,
       snapshot: { ...state.snapshot, needsHuman: needs },
@@ -1151,6 +1183,7 @@ export const scenes = {
     stateScene(rows, snapshot),
   ),
   populated: populated(),
+  loose: looseThreads(),
   artifacts: artifactsScene(),
   'plan-build': planBuildScene(),
   daily: dailyScene(),

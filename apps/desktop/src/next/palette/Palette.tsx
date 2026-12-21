@@ -33,6 +33,8 @@ interface Entry {
 /** How many artifacts the box lists before anything is typed; a search finds every one. */
 const RECENT_ARTIFACTS = 40;
 
+const NONE: readonly ThreadBranch[] = [];
+
 /**
  * ⌘K: every place and every action in one box. A sentence that matches
  * nothing, or any text with a space, goes to the Chief of Staff instead.
@@ -40,6 +42,7 @@ const RECENT_ARTIFACTS = 40;
 export function Palette({
   projects,
   crew,
+  loose = NONE,
   chief,
   closed,
   onNewThread,
@@ -48,6 +51,8 @@ export function Palette({
   projects: readonly Project[];
   /** The Chief's own threads, which no project holds. */
   crew: readonly ThreadBranch[];
+  /** Threads in no project, each on its own. */
+  loose?: readonly ThreadBranch[];
   chief: Thread | undefined;
   closed: readonly Thread[];
   onNewThread(): void;
@@ -108,6 +113,14 @@ export function Palette({
         });
       }
     }
+    for (const thread of loose.flatMap(threadsIn))
+      places.push({
+        group: 'Go to',
+        title: titleOf(thread),
+        icon: 'message',
+        side: 'No project',
+        run: () => go({ page: 'thread', id: thread.id }),
+      });
     for (const thread of crew.flatMap(threadsIn))
       places.push({
         group: 'Go to',
@@ -235,7 +248,7 @@ export function Palette({
     return [...places, ...actions, ...settings];
     // An artifact opened changes the order under the same summaries; `opened` says when.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projects, crew, closed, artifacts, shelf, opened, onNewThread]);
+  }, [projects, crew, loose, closed, artifacts, shelf, opened, onNewThread]);
 
   // Each entry's words, split once rather than at every key.
   const found = useMemo(

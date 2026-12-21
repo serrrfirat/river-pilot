@@ -1927,6 +1927,47 @@
   background: rgb(255 255 255 / 0.05);
 }
 
+/* Threads in no project, after the projects: each on its own row as in classic, under a quiet
+   label that folds them as a card folds. No card and no hue: they belong to no project. The
+   fold and its rows keep a card's insets, so their shapes and titles line up with the cards'. */
+.rp .tg-free {
+  flex: none;
+  margin-top: 4px;
+  padding: 0 3px 3px;
+}
+.rp .tg-fh {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 29px;
+}
+.rp .tg-fb {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  height: 26px;
+  padding: 0 6px 0 0;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #a1a1a1;
+}
+.rp .tg-fb:hover {
+  color: #ffffff;
+  background: rgb(255 255 255 / 0.05);
+}
+.rp .tg-fb > span:last-child {
+  padding-left: 6px;
+}
+.rp .tg-fb .tg-c {
+  color: inherit;
+}
+.rp .tg-free.is-folded .tg-c svg {
+  transform: rotate(-90deg);
+}
+
 /* The conversation keeps to the latest itself (Conversation.tsx): the browser's own scroll
    anchoring would move it first when the column narrows, and read as the user scrolling away. */
 .rp .th-body.tail {

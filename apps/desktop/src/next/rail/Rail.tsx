@@ -65,18 +65,24 @@ function readFolded(): Set<string> {
   }
 }
 
+/** The fold key of the threads in no project, beside the projects' own keys. */
+const LOOSE = 'loose';
+const NO_THREADS: readonly ThreadBranch[] = [];
+
 /**
  * The sidebar, kept from the classic app: a card per project in its pale
  * hue, threads nested under the thread that started them, one shape per
  * state, a needs-you count per row, a card folds and keeps its counts, and
- * any thread closes from its row, and any project from its header. Close asks
- * in place only when it would stop work or take a card out of Needs you; Undo
- * follows for five minutes, and Closed keeps the rest with Reopen: a project
- * closed as one reopens as one.
+ * any thread closes from its row, and any project from its header. Threads in
+ * no project follow the projects, each on its own row as in classic, under
+ * Threads. Close asks in place only when it would stop work or take a card out
+ * of Needs you; Undo follows for five minutes, and Closed keeps the rest with
+ * Reopen: a project closed as one reopens as one.
  */
 export const Rail = memo(function Rail({
   projects,
   crew,
+  loose = NO_THREADS,
   needs,
   closed,
   closedProjects = [],
@@ -84,8 +90,10 @@ export const Rail = memo(function Rail({
   arriving = false,
 }: {
   projects: readonly Project[];
-  /** The Chief's own threads (the memory agent, its folder's), nested under it, not a project. */
+  /** The Chief's own threads (the memory agent, those it started), nested under it. */
   crew: readonly ThreadBranch[];
+  /** Threads in no project, each on its own, as a thread started outside a project is. */
+  loose?: readonly ThreadBranch[];
   needs: readonly HumanNeed[];
   /** Every closed thread, those of projects closed as one too. */
   closed: readonly Thread[];
@@ -143,6 +151,21 @@ export const Rail = memo(function Rail({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  // A thread opened elsewhere (⌘N, ⌘K, a link) brings its row into view once, as soon as the row
+  // is there: one just made lands at the end of its list. Its rows changing later leave the
+  // sidebar where the user scrolled it.
+  const tree = useRef<HTMLElement>(null);
+  const shownRow = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!current || away || shownRow.current === current) return;
+    const row = [...(tree.current?.querySelectorAll<HTMLElement>('[data-tid]') ?? [])].find(
+      (each) => each.dataset.tid === current,
+    );
+    if (!row) return;
+    shownRow.current = current;
+    if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'nearest' });
+  }, [current, away, projects, loose]);
+
   // Undo stays while the host keeps the way back, five minutes.
   useEffect(() => {
     if (!undoable) return;
@@ -167,7 +190,7 @@ export const Rail = memo(function Rail({
     if (current && family.has(current)) {
       const project = projects.find((each) => each.roots.some((root) => root === branch));
       if (project) go({ page: 'project', key: project.key }, { replace: true });
-      else if (crew.includes(branch)) go({ page: 'chief' }, { replace: true });
+      else go({ page: 'chief' }, { replace: true });
     }
     closeThread(thread).then(
       (closing) => offerUndo({ title: titleOf(thread), closings: [closing] }),
@@ -216,7 +239,6 @@ export const Rail = memo(function Rail({
   const newThread = openNewThread;
 
   // Cards move by dragging their header, or ⌥↑ ⌥↓ on a name.
-  const tree = useRef<HTMLElement>(null);
   const keys = useMemo(() => projects.map((project) => project.key), [projects]);
   const names = useMemo(
     () => new Map(projects.map((project) => [project.key, project.name])),
@@ -231,11 +253,12 @@ export const Rail = memo(function Rail({
       project.roots.flatMap(threadsIn).map((thread) => ({ thread, place: project.name })),
     );
     return open
+      .concat(loose.flatMap(threadsIn).map((thread) => ({ thread, place: 'No project' })))
       .concat(crew.flatMap(threadsIn).map((thread) => ({ thread, place: 'Chief of Staff' })))
       .concat(closed.map((thread) => ({ thread, place: 'Closed' })))
       .filter(({ thread }) => titleOf(thread).toLowerCase().includes(query))
       .slice(0, 40);
-  }, [projects, crew, closed, query]);
+  }, [projects, loose, crew, closed, query]);
 
   // The Chief's own threads show while asked for, and while one of them is on screen.
   const crewThreads = useMemo(() => crew.flatMap(threadsIn), [crew]);
@@ -399,7 +422,7 @@ export const Rail = memo(function Rail({
           )}
         </div>
       ) : (
-        <nav ref={tree} className="rail-tree" aria-label="Threads">
+        <nav ref={tree} className="rail-tree" aria-label="Projects and threads">
           {projects.map((project) => (
             <ProjectCard
               key={project.key}
@@ -433,6 +456,21 @@ export const Rail = memo(function Rail({
             <Icon name="plus" size={14} stroke={2} />
             <span>Start a project</span>
           </button>
+          {loose.length > 0 && (
+            <LooseThreads
+              loose={loose}
+              folded={folded.has(LOOSE)}
+              onFold={() => toggleFold(LOOSE)}
+              onNew={() => newThread()}
+              current={current}
+              counts={counts}
+              alerts={alerts}
+              asking={asking}
+              onAsk={askOrClose}
+              onClose={close}
+              onKeep={() => setAsking(null)}
+            />
+          )}
           {closedCount > 0 && (
             <div className="tg-cl">
               <button
@@ -815,6 +853,77 @@ function ProjectCard({
               hue={project.hue}
               {...row}
             />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The threads in no project, after the projects, each on its own row as classic shows them: a
+ * thread started outside a project lands here, at the end, until it is moved into one. It folds
+ * as a card does and keeps its counts, and opens while the thread on screen is one of them.
+ */
+function LooseThreads({
+  loose,
+  folded,
+  onFold,
+  onNew,
+  ...row
+}: Pick<CardProps, 'current' | 'counts' | 'alerts' | 'asking' | 'onAsk' | 'onClose' | 'onKeep'> & {
+  loose: readonly ThreadBranch[];
+  folded: boolean;
+  onFold(): void;
+  onNew(): void;
+}) {
+  const threads = loose.flatMap(threadsIn);
+  const open = !folded || threads.some((thread) => thread.id === row.current);
+  const live = threads.filter(isWorking).length;
+  const need = threads.reduce((total, thread) => total + (row.counts.get(thread.id) ?? 0), 0);
+  const said = [need && `${need} ${need === 1 ? 'needs' : 'need'} you`, live && `${live} working`]
+    .filter(Boolean)
+    .join(', ');
+  return (
+    <section className={`tg-free${open ? '' : ' is-folded'}`} aria-label="Threads in no project">
+      <div className="tg-fh">
+        <button
+          className="tg-fb"
+          type="button"
+          aria-expanded={open}
+          title={open ? 'Fold the threads in no project' : 'Threads in no project'}
+          onClick={onFold}
+        >
+          <span className="tg-c" aria-hidden="true">
+            <Icon name="down" size={13} stroke={2.2} />
+          </span>
+          <span>Threads</span>
+        </button>
+        {!open && said && (
+          <span className="tg-ct" title={said} aria-label={said}>
+            {need ? <b className="tr-n">{need}</b> : null}
+            {live ? (
+              <>
+                <Shape shape="arc" tone="text" words="" />
+                <span>{live}</span>
+              </>
+            ) : null}
+          </span>
+        )}
+        <button
+          className="tg-add"
+          type="button"
+          aria-label="New thread in no project"
+          title="New thread in no project"
+          onClick={onNew}
+        >
+          <Icon name="plus" size={14} stroke={2} />
+        </button>
+      </div>
+      {open && (
+        <div className="tg-rows">
+          {loose.map((branch) => (
+            <TreeRow key={branch.thread.id} branch={branch} {...row} />
           ))}
         </div>
       )}

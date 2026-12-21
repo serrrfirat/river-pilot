@@ -2,6 +2,9 @@ import { emit } from '@tauri-apps/api/event';
 import type { ChatgptStatus } from '../../ChatgptControls';
 import type { ModelList, ProviderConfig, ProviderPreset, SignInConfig } from '../../types';
 
+/** The Chief of Staff's own folder on the lab's computer, and its projects folder. */
+export const LAB_CHIEF_HOME = '/Users/dev/Documents/Chief of Staff';
+
 /**
  * Settings › Models in the lab: a host with three key providers, an Example account signed in
  * and Ollama not running, which checks a key by its length and signs in a new account in the
@@ -206,7 +209,7 @@ export function firstRunLab(here: 'claude' | 'none') {
       });
       return { models: ['large', 'small', 'coder'] };
     },
-    chief_home: '/Users/dev/Documents/Chief of Staff',
+    chief_home: LAB_CHIEF_HOME,
     dismiss_welcome: {},
   };
 }

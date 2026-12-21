@@ -46,6 +46,8 @@ const crew = crewOf(
   {
     threads: [
       chief,
+      // One the Chief started in its folder; one the user started there stands on its own.
+      thread('weekly', { title: 'Gather the weekly numbers', parent: 'chief' }),
       thread('welcome', { title: 'Welcome to River Pilot' }),
       thread('memory', { title: 'Memory', cwd: '/home/dev/.rp/memory-agent', memoryAgent: true }),
     ],
@@ -79,18 +81,18 @@ const button = (label: string) =>
 const rows = () => [...host.querySelectorAll('.chief-crew .tr-t')].map((each) => each.textContent);
 
 it('folds the Chief’s own threads under it, and shows what needs you while folded', () => {
-  render([{ id: 'n', threadId: 'welcome' }] as unknown as HumanNeed[]);
+  render([{ id: 'n', threadId: 'weekly' }] as unknown as HumanNeed[]);
   expect(rows()).toEqual([]);
   const fold = button('Show the Chief’s own threads')!;
   expect(fold.getAttribute('aria-expanded')).toBe('false');
   expect(host.querySelector('.navi .tr-n')?.textContent).toBe('1');
 
   react(() => fold.click());
-  expect(rows()).toEqual(['Welcome to River Pilot', 'Memory']);
+  expect(rows()).toEqual(['Gather the weekly numbers', 'Memory']);
   expect(localStorage.getItem('river-pilot-next-crew-open')).toBe('1');
   expect(host.querySelector('.navi .tr-n')).toBeNull();
   // The memory agent is turned off in Memory, not closed from its row.
-  expect(button('Close Welcome to River Pilot')).not.toBeNull();
+  expect(button('Close Gather the weekly numbers')).not.toBeNull();
   expect(button('Close Memory')).toBeNull();
 
   react(() => button('Hide the Chief’s own threads')!.click());
@@ -101,7 +103,7 @@ it('folds the Chief’s own threads under it, and shows what needs you while fol
 it('shows them while one is on screen, and folding them then goes to the Chief', () => {
   resetPlace({ page: 'thread', id: 'memory' });
   render();
-  expect(rows()).toEqual(['Welcome to River Pilot', 'Memory']);
+  expect(rows()).toEqual(['Gather the weekly numbers', 'Memory']);
   react(() => button('Hide the Chief’s own threads')!.click());
   expect(currentPlace().route).toEqual({ page: 'chief' });
   expect(rows()).toEqual([]);

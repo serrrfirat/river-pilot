@@ -3,6 +3,7 @@ import {
   chiefOf,
   crewOf,
   leadOf,
+  looseOf,
   projectOfThread,
   projectsOf,
   projectThreads,
@@ -82,7 +83,7 @@ describe('the new app’s projects', () => {
     expect(projects.flatMap(projectThreads).map((each) => each.id)).not.toContain('chief');
   });
 
-  it('keeps the Chief’s own threads out of the projects: its folder’s and the memory agent’s', () => {
+  it('keeps the Chief’s folder out of the projects: what the Chief started sits under it, the rest on its own', () => {
     const chief = thread('chief', {
       delegate: true,
       cwd: '/home/dev/Documents/Chief of Staff',
@@ -96,6 +97,8 @@ describe('the new app’s projects', () => {
         memoryAgent: true,
       }),
       thread('asked', { cwd: '/home/dev/Documents/Chief of Staff', parent: 'welcome' }),
+      thread('weekly', { cwd: '/home/dev/Documents/Chief of Staff', parent: 'chief' }),
+      thread('reporting', { cwd: '/home/dev/Documents/Chief of Staff', reportsTo: 'chief' }),
       thread('work', { cwd: '/home/dev/Projects/app' }),
       // A warp the Chief's folder lends a thread is still that warp's.
       thread('warped', { cwd: '/home/dev/Documents/Chief of Staff', warp: 'w1' }),
@@ -103,17 +106,55 @@ describe('the new app’s projects', () => {
     const sources = state(threads, [warp('w1', 'Launch')]);
     expect(projectsOf(sources, chief).map((project) => project.name)).toEqual(['Launch', 'app']);
     const crew = crewOf(sources, chief);
-    expect(crew.map((branch) => branch.thread.id)).toEqual(['welcome', 'memory']);
-    expect(crew[0].children.map((branch) => branch.thread.id)).toEqual(['asked']);
-    // Before there is a Chief, a folder named for it is still its own.
+    expect(crew.map((branch) => branch.thread.id)).toEqual(['memory', 'weekly', 'reporting']);
+    const loose = looseOf(sources, chief);
+    expect(loose.map((branch) => branch.thread.id)).toEqual(['welcome']);
+    expect(loose[0].children.map((branch) => branch.thread.id)).toEqual(['asked']);
+    // Before there is a Chief, its folder is still in no project, and only the memory agent is
+    // its own.
     expect(projectsOf(sources, undefined).map((project) => project.name)).toEqual([
       'Launch',
       'app',
     ]);
-    expect(crewOf(sources, undefined).map((branch) => branch.thread.id)).toEqual([
+    expect(crewOf(sources, undefined).map((branch) => branch.thread.id)).toEqual(['memory']);
+    expect(looseOf(sources, undefined).map((branch) => branch.thread.id)).toEqual([
       'chief',
       'welcome',
-      'memory',
+      'reporting',
+    ]);
+  });
+
+  it('stands the projects folder’s own threads on their own, as a new thread there is', () => {
+    const home = '/home/dev/Projects/';
+    const sources = state(
+      [
+        thread('quick', { cwd: '/home/dev/Projects' }),
+        thread('also', { cwd: '/home/dev/Projects/' }),
+        thread('app', { cwd: '/home/dev/Projects/app' }),
+        // A repository there is a project, and so is a warp.
+        thread('repo', { cwd: '/home/dev/Projects' }),
+        thread('named', { cwd: '/home/dev/Projects', warp: 'w1' }),
+      ],
+      [warp('w1', 'Launch')],
+      { repo: 'https://github.com/someone/tools.git' },
+    );
+    expect(looseOf(sources, undefined, home).map((branch) => branch.thread.id)).toEqual([
+      'quick',
+      'also',
+    ]);
+    expect(projectsOf(sources, undefined, home).map((project) => project.name)).toEqual([
+      'Launch',
+      'app',
+      'tools',
+    ]);
+    expect(crewOf(sources, undefined, home)).toEqual([]);
+    // Without a projects folder, a folder's threads are its project, as before.
+    expect(looseOf(sources, undefined)).toEqual([]);
+    expect(projectsOf(sources, undefined).map((project) => project.name)).toEqual([
+      'Launch',
+      'app',
+      'Projects',
+      'tools',
     ]);
   });
 

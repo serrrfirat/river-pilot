@@ -11,7 +11,9 @@ import type { AppState } from './store';
  *
  * - the Chief of Staff: the thread that acts for the user (`delegate`),
  * - the Chief's own threads, which are no project: the memory agent, and
- *   those in a folder named for the Chief (`crewOf`),
+ *   those the Chief started outside any project (`crewOf`),
+ * - threads in no project, each on its own as classic shows them: those in
+ *   the projects folder itself or the Chief's folder (`looseOf`),
  * - projects: each warp, plus one per folder for threads in no warp,
  * - each project's thread tree, nested under the thread that started each,
  *   and its captain, when it has one: the standing thread that keeps watch
@@ -79,30 +81,59 @@ function placed(list: readonly ThreadBranch[]): ThreadBranch[] {
   );
 }
 
+type Place = 'crew' | 'loose' | 'project';
+
+/** A path as the host compares folders: without the separator it may end in. */
+const folderKey = (path: string) => path.trim().replace(/[\\/]+$/, '');
+
 /**
- * Whether a root thread is the Chief's own rather than a project's: the memory agent, and a
- * thread in no warp in a folder named for the Chief ("Chief of Staff"), such as the welcome
- * thread first run leaves there. Where the Chief itself runs says nothing: that is often a
- * project's folder, whose threads stay that project's.
+ * Where a root thread sits in the sidebar:
+ *
+ * - `crew`, under the Chief: the memory agent, and a thread the Chief started in no project;
+ * - `loose`, on its own: a thread in no project, as one started outside a project is. A thread
+ *   is in no project when it is in no warp and works in the projects folder itself (`home`,
+ *   where a new thread starts unless it belongs to a project) or in the Chief's own folder
+ *   ("Chief of Staff"), and in no repository;
+ * - `project`, in its warp's project or its folder's.
+ *
+ * Where the Chief itself runs says nothing: that is often a project's folder, whose threads stay
+ * that project's.
  */
-function chiefsOwn(state: Sources): (thread: Thread) => boolean {
+function placeOf(state: Sources, chief: Thread | undefined, home = ''): (thread: Thread) => Place {
+  const homeKey = folderKey(home);
   return (thread) => {
-    if (thread.memoryAgent) return true;
-    if (thread.warp || state.repoUrls[thread.id]) return false;
-    return CHIEFS_FOLDER.test(baseName(workspaceOf(thread.cwd)));
+    if (thread.memoryAgent) return 'crew';
+    if (thread.warp || state.repoUrls[thread.id]) return 'project';
+    const folder = folderKey(workspaceOf(thread.cwd));
+    const nowhere = (!!homeKey && folder === homeKey) || CHIEFS_FOLDER.test(baseName(folder));
+    if (!nowhere) return 'project';
+    const chiefs = !!chief && (thread.parent === chief.id || thread.reportsTo === chief.id);
+    return chiefs ? 'crew' : 'loose';
   };
 }
 
-/** The Chief's own threads, which sit under it rather than in a project (`chiefsOwn`). */
-export function crewOf(state: Sources, chief: Thread | undefined): ThreadBranch[] {
-  const own = chiefsOwn(state);
-  return placed(openRoots(state, chief).filter((branch) => own(branch.thread)));
+/** The Chief's own threads, which sit under it rather than in a project (`placeOf`). */
+export function crewOf(state: Sources, chief: Thread | undefined, home?: string): ThreadBranch[] {
+  const place = placeOf(state, chief, home);
+  return placed(openRoots(state, chief).filter((branch) => place(branch.thread) === 'crew'));
 }
 
-/** Every project, warps in their order first, then folders by name. */
-export function projectsOf(state: Sources, chief: Thread | undefined): Project[] {
-  const own = chiefsOwn(state);
-  const roots = openRoots(state, chief).filter((branch) => !own(branch.thread));
+/**
+ * The threads in no project, each on its own row as classic shows them, in the order they were
+ * made: a thread started outside a project lands here until it is moved into one (`placeOf`).
+ */
+export function looseOf(state: Sources, chief: Thread | undefined, home?: string): ThreadBranch[] {
+  const place = placeOf(state, chief, home);
+  return placed(openRoots(state, chief).filter((branch) => place(branch.thread) === 'loose'));
+}
+
+/**
+ * Every project, warps in their order first, then folders by name. `home` is the projects
+ * folder, whose own threads are in no project (`looseOf`).
+ */
+export function projectsOf(state: Sources, chief: Thread | undefined, home?: string): Project[] {
+  const place = placeOf(state, chief, home);
+  const roots = openRoots(state, chief).filter((branch) => place(branch.thread) === 'project');
   const byWarp = new Map<string, ThreadBranch[]>();
   const byFolder = new Map<string, { name: string; cwd: string; roots: ThreadBranch[] }>();
   for (const branch of roots) {

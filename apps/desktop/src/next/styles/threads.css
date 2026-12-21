@@ -578,3 +578,66 @@
 .rp .doc-back:hover {
   color: var(--ink);
 }
+
+/* A thread in no project says so where a project's thread names its project, and moves into
+   one from there: a menu of the projects, each in its colour. */
+/* As a project's name there is a plain link, this is plain words and a chevron: the header
+   clips anything drawn past its text. */
+.rp .crumb .np-b {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.rp .crumb .np-b > .i {
+  color: var(--mute);
+  transition: transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.rp .crumb .np-b:hover:not(:disabled),
+.rp .crumb .np-b.is-on,
+.rp .crumb .np-b:hover:not(:disabled) > .i,
+.rp .crumb .np-b.is-on > .i {
+  color: var(--ink);
+}
+.rp .crumb .np-b.is-on > .i {
+  transform: rotate(180deg);
+}
+.rp .crumb .np-b:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.rp .np-pop {
+  width: 280px;
+  max-height: min(420px, calc(100vh - 120px));
+}
+.rp .np-h {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mute);
+}
+.rp .dotm.np-dot::before {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: rgb(var(--tg) / 0.85);
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.08);
+}
+.rp .np-pop .np-t {
+  min-width: 0;
+}
+.rp .np-t > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rp .np-none {
+  margin: 0;
+  padding: 4px 8px 8px;
+  font-size: 13px;
+  color: var(--mute);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .crumb .np-b > .i {
+    transition: none;
+  }
+}

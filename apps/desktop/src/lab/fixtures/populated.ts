@@ -55,7 +55,11 @@ const samples: Sample[] = [
     { unread: true, lastUsedAt: ago(12) },
     'Fix formatDuration rounding',
   ],
-  ['Rename env vars to the RIVER_PILOT_ prefix', { status: 'failed' }, 'Fix formatDuration rounding'],
+  [
+    'Rename env vars to the RIVER_PILOT_ prefix',
+    { status: 'failed' },
+    'Fix formatDuration rounding',
+  ],
   [
     'Dark mode for the settings page',
     { placement: 'backlog', draft: 'Start from the theme tokens', lastUsedAt: ago(2 * 24 * 60) },
@@ -208,6 +212,52 @@ export function populatedScene<S extends { threads: Thread[]; alerts: Record<str
   return build(rows, snapshot, transcripts, reads, open, [chief, ...samples], []);
 }
 
+/**
+ * Threads in no project: quick asks started outside any project, which work in the projects
+ * folder itself (`home`) and stand on their own, and one the Chief started there, which sits
+ * under it.
+ */
+function looseSamples(home: string): Sample[] {
+  const loose = { cwd: home, warp: null };
+  return [
+    [
+      'What does EADDRINUSE mean?',
+      { ...loose, lastUsedAt: ago(3 * 60) },
+      'Explain the extrema search',
+    ],
+    [
+      'Summarize this week’s incidents',
+      { ...loose, id: 'sample-loose-incidents', status: 'running' },
+      'Explain the extrema search',
+    ],
+    ['Plan the offsite agenda', { ...loose, unread: true }, 'Fix formatDuration rounding'],
+    [
+      'Gather the weekly numbers',
+      { ...loose, parent: CHIEF, delegation: 'working', status: 'running' },
+      'Fix formatDuration rounding',
+    ],
+  ];
+}
+
+/** The busy week with threads in no project too, each on its own, as classic shows them. */
+export function looseScene<S extends { threads: Thread[]; alerts: Record<string, number> }>(
+  rows: Batch,
+  snapshot: S,
+  transcripts: Record<string, TranscriptPage>,
+  reads: Record<string, Record<string, unknown>>,
+  home: string,
+): Built<S> {
+  return build(
+    rows,
+    snapshot,
+    transcripts,
+    reads,
+    null,
+    [chief, ...samples, ...looseSamples(home)],
+    [],
+  );
+}
+
 /** About eighty threads in four projects, with a Chief of Staff at the top running them. */
 export function crowdedScene<S extends { threads: Thread[]; alerts: Record<string, number> }>(
   rows: Batch,
@@ -231,7 +281,9 @@ export function build<S extends { threads: Thread[]; alerts: Record<string, numb
   const [entry] = rows.entries;
   const byTitle = new Map(snapshot.threads.map((thread) => [thread.title, thread]));
   const recorded = snapshot.threads.map((thread) =>
-    thread.title === 'Welcome to River Pilot' ? { ...thread, placement: 'retired' as const } : thread,
+    thread.title === 'Welcome to River Pilot'
+      ? { ...thread, placement: 'retired' as const }
+      : thread,
   );
   const idOf = (index: number) => list[index][1].id ?? `sample-${index}`;
   const added = list.map(([title, patch, source], index): Thread => ({
@@ -381,10 +433,19 @@ const team: Sample[] = (() => {
     ['Mining open weather datasets', { warp: 'warp-research', status: 'running' }, a],
     ['Held-out evaluation sets', { warp: 'warp-research', unread: true }, f],
     ['Calibration program plan', { warp: 'warp-research' }, f],
-    ['River Pilot captain', { id: 'team-river-pilot', warp: 'warp-river-pilot', status: 'delegating' }, s],
+    [
+      'River Pilot captain',
+      { id: 'team-river-pilot', warp: 'warp-river-pilot', status: 'delegating' },
+      s,
+    ],
     [
       'River Pilot: freeze fixes',
-      { warp: 'warp-river-pilot', parent: 'team-river-pilot', delegation: 'working', status: 'running' },
+      {
+        warp: 'warp-river-pilot',
+        parent: 'team-river-pilot',
+        delegation: 'working',
+        status: 'running',
+      },
       a,
     ],
     ['local for river-pilot', { warp: 'warp-river-pilot' }, f],

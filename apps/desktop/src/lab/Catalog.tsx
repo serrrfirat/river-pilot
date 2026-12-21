@@ -20,6 +20,7 @@ export const groups: Record<string, SceneName[]> = {
     'states',
     'thread-menu',
     'populated',
+    'loose',
     'crowded',
     'mirrored',
     'flight',
