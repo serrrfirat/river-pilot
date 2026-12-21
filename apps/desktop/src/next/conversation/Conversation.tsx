@@ -41,6 +41,7 @@ import { Icon } from '../ui/icons';
 import { dayLabel, timeOf } from '../ui/time';
 import { useDismiss } from '../ui/dismiss';
 import { AskCard } from '../pages/AskForms';
+import { asksLast } from './asks';
 import { RetryMenu } from './ModelMenu';
 import { branchPoints, type BranchPoint } from './branches';
 import { WorkFold } from './WorkFold';
@@ -135,10 +136,14 @@ export const Conversation = memo(function Conversation({
   // Between the user and the Chief, what threads say to each other folds away: one quiet line
   // for each stretch of it, which opens on asking.
   const entries = useMemo(
-    () => foldTalk(groupWork(items, working), speaker),
+    () => asksLast(foldTalk(groupWork(items, working), speaker)),
     [items, working, speaker],
   );
-  const folded = working && entries.at(-1)?.kind === 'work';
+  // Questions sit at their turn's end; what the turn does now is the entry before them.
+  const latestEntry = entries.findLast(
+    (entry) => entry.kind !== 'question' && entry.kind !== 'approval',
+  );
+  const folded = working && latestEntry?.kind === 'work';
   const said =
     status in STATUS_WORDS ? STATUS_WORDS[status as keyof typeof STATUS_WORDS] : undefined;
   // Work already under way says it on its own line, Working or Trying again: one line, not two.
@@ -151,7 +156,6 @@ export const Conversation = memo(function Conversation({
   // Only what it works on: the work under way is the line under the latest entry, saying what
   // it does now, and each finished run of work shows when the answer it led to is asked for it.
   const lite = useWorkView() === 'lite';
-  const latestEntry = entries.at(-1);
   const liveRun = lite && folded ? (latestEntry as WorkRun) : undefined;
   // Between an answer and the turn's next step the line stays, saying Working, so the turn never
   // looks over before it is. It comes a moment late: a turn's last answer lands just before the
