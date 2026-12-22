@@ -244,11 +244,7 @@ function More({ url, choose }: { url: string; choose(): void }) {
           <MenuItem
             icon="key"
             note={
-              link
-                ? denied
-                  ? `macOS didn’t hand over ${link.name}’s key`
-                  : `From ${link.name}`
-                : undefined
+              link ? (denied ? `${link.name} needs your OK again` : `From ${link.name}`) : undefined
             }
             onClick={() => run(choose)}
           >

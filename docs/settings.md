@@ -136,13 +136,17 @@ the `localhost` ones do too.
 
 That browser can use the sign-ins of the one you already use: **More → Use your
 sign-ins…** in its address bar lists the sites you are signed in to in Dia,
-Chrome, Arc, Brave, Edge, Vivaldi or Chromium. Pick some, or every site. macOS
+Chrome, Arc, Brave, Edge, Vivaldi, Chromium or Safari, one browser at a time. Pick some, or every site. macOS
 asks for that browser's key (its "Safe Storage" item in the Keychain); **Always
 Allow** keeps it from asking each time River Pilot starts. From then on River
 Pilot reads the chosen sites' cookies when a page opens or reloads and when you
 come back to its window, so a new sign-in there works here too. **Stop using
-them** signs the browser out of those sites. Safari and Firefox are not
-supported, and a site that ties a sign-in to one browser, or keeps it outside
+them** signs the browser out of those sites. Safari has no key: macOS keeps its
+folder of cookies closed to other apps, so River Pilot opens a panel on that
+folder for you to click **Allow**, and may ask again after a restart. That lets
+in River Pilot alone and needs no Full Disk Access, but Safari's cookies are not
+encrypted, so a command an agent runs on that Mac could read them meanwhile.
+Only Safari's default profile is read. Firefox is not supported, and a site that ties a sign-in to one browser, or keeps it outside
 its cookies, still asks you to sign in here.
 
 The setting covers what you open:

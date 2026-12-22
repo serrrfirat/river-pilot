@@ -313,3 +313,31 @@ it('holds the first page for its sign-ins, but not for long', async () => {
     vi.useRealTimers();
   }
 });
+
+it('asks for Safari’s folder first, then lists its sites', async () => {
+  let allowed = false;
+  host.invoke.mockImplementation(async (command) => {
+    if (command === 'sign_in_browsers') return [{ id: 'safari/Default', browser: 'Safari' }];
+    if (command === 'sign_in_sites') {
+      if (!allowed) throw { kind: 'access' };
+      return ['github.com'];
+    }
+    if (command === 'sign_in_allow') return allowed;
+    return null;
+  });
+  openBrowser('t1');
+  await show(<BrowserPane thread={thread} />);
+  await tap('Use your sign-ins from Safari');
+  // Closing macOS's panel leaves things as they were.
+  await tap('Allow Safari');
+  expect(button('Allow Safari').disabled).toBe(false);
+  expect(document.querySelector('[role=alert]')).toBeNull();
+  allowed = true;
+  await tap('Allow Safari');
+  expect(calls('sign_in_allow')).toEqual([
+    { source: 'safari/Default' },
+    { source: 'safari/Default' },
+  ]);
+  expect(button('github.com')).toBeDefined();
+  expect(document.body.textContent).not.toContain('Always Allow');
+});

@@ -26,14 +26,19 @@ interface Synced {
   reload: boolean;
 }
 
+const kindOf = (error: unknown) =>
+  typeof error === 'object' && error !== null ? (error as { kind?: unknown }).kind : undefined;
+
 /** Whether macOS, or the user when it asked, said no to the browser's key. */
-export const isDenied = (error: unknown) =>
-  typeof error === 'object' && error !== null && (error as { kind?: unknown }).kind === 'denied';
+export const isDenied = (error: unknown) => kindOf(error) === 'denied';
+/** Whether the user must first let River Pilot into the browser's folder (`allowFolder`). */
+export const needsFolder = (error: unknown) => kindOf(error) === 'access';
 
 /** Sign-ins are looked at again no more often than this, but for Reload. */
 const EVERY_MS = 30_000;
 
 let link: Link | null = read();
+/** Whether they can't be read until the user says yes to macOS again. */
 let denied = false;
 /** Whether this window has brought them over since it opened: a page then need not wait. */
 let brought = false;
@@ -73,6 +78,9 @@ function save(next: Link | null) {
 
 export const findBrowsers = () => invoke<Source[]>('sign_in_browsers');
 export const findSites = (source: string) => invoke<string[]>('sign_in_sites', { source });
+
+/** Asks the user, in macOS's panel, for the folder `source` keeps cookies in; false if they won't. */
+export const allowFolder = (source: string) => invoke<boolean>('sign_in_allow', { source });
 
 const sync = (from: Pick<Link, 'source' | 'sites'>, since: number | null, url: string | null) =>
   invoke<Synced>('sign_in_sync', {
@@ -142,8 +150,9 @@ export function keepInStep(url: string, now = false): Promise<boolean> {
       },
       (error: unknown) => {
         console.debug('keeping sign-ins in step:', error);
-        if (link === from && denied !== isDenied(error)) {
-          denied = !denied;
+        const refused = isDenied(error) || needsFolder(error);
+        if (link === from && denied !== refused) {
+          denied = refused;
           changed();
         }
         return false;

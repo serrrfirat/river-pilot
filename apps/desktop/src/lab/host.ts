@@ -59,6 +59,8 @@ const accepted = new Set([
   'workflow wake_thread',
 ]);
 
+/** Whether the lab's Safari has been let into, as in macOS's panel. */
+let safariAllowed = false;
 /** The sites the lab's made-up browsers are signed in to. */
 const SIGNED_IN = [
   'github.com',
@@ -538,8 +540,17 @@ export function installHost(scene: Scene): LabReport {
         return [
           { id: 'dia/Default', browser: 'Dia' },
           { id: 'chrome/Default', browser: 'Chrome' },
+          { id: 'safari/Default', browser: 'Safari' },
         ];
-      if (command === 'sign_in_sites') return SIGNED_IN;
+      if (command === 'sign_in_sites') {
+        if (args.source === 'safari/Default' && !safariAllowed)
+          return Promise.reject({ kind: 'access' });
+        return SIGNED_IN;
+      }
+      if (command === 'sign_in_allow') {
+        safariAllowed = true;
+        return new Promise((resolve) => setTimeout(() => resolve(true), 900));
+      }
       if (command === 'sign_in_clear') return null;
       if (command === 'sign_in_sync')
         return new Promise((resolve, reject) =>

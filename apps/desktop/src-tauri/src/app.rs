@@ -1063,6 +1063,7 @@ where
             crate::browser::browser_open_external,
             crate::sign_ins::sign_in_browsers,
             crate::sign_ins::sign_in_sites,
+            crate::sign_ins::sign_in_allow,
             crate::sign_ins::sign_in_sync,
             crate::sign_ins::sign_in_clear,
             crate::artifact_window::open_artifact_window,

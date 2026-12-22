@@ -157,6 +157,23 @@
   background: none;
   opacity: 0.6;
 }
+.rp .si-lock {
+  margin: 0 -20px;
+  padding: 16px 20px;
+  border-block: 1px solid var(--line);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.rp .si-lock b {
+  display: block;
+  margin-bottom: 2px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rp .si-lock p + p {
+  margin-top: 10px;
+}
 .rp .si-say {
   padding: 12px 8px;
   font-size: 13.5px;

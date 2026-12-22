@@ -15,6 +15,11 @@
 //! Browsers built on Chromium keep cookies alike on macOS: an SQLite file in
 //! each profile, its values under AES-128-CBC with a key made from the
 //! password in the "<name> Safe Storage" Keychain item.
+//!
+//! Safari's file is not encrypted; macOS instead keeps other apps out of its folder. The user
+//! picking that folder in an open panel lets River Pilot into it and nothing more, where Full
+//! Disk Access would open the whole disk to it and to the agents it runs. macOS may end that
+//! access when River Pilot quits, and the user is then asked for the folder again.
 
 use serde::Serialize;
 use tauri::AppHandle;
@@ -37,6 +42,10 @@ pub enum Refusal {
     /// The user, or macOS, said no to the browser's key.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Denied,
+    /// macOS keeps River Pilot out of the browser's folder until the user picks it
+    /// ([`sign_in_allow`]).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Access,
     Failed(String),
 }
 
@@ -59,25 +68,46 @@ pub struct Synced {
 #[tauri::command]
 pub async fn sign_in_browsers() -> Vec<Source> {
     #[cfg(target_os = "macos")]
-    return tokio::task::spawn_blocking(|| chromium::sources(&macos::support()))
-        .await
-        .unwrap_or_default();
+    return {
+        let mut found = tokio::task::spawn_blocking(|| chromium::sources(&macos::support()))
+            .await
+            .unwrap_or_default();
+        // Every Mac has it, and whether it was used is not to be seen without asking: it is last.
+        found.push(safari::source());
+        found
+    };
     #[cfg(not(target_os = "macos"))]
     Vec::new()
 }
 
-/// The sites `source` may be signed in to, the last visited first. Their names are not
-/// encrypted, so this asks for no key.
+/// The sites `source` may be signed in to, the last visited first (Safari's: the last signed in
+/// to). Their names are not encrypted, so this asks for no key.
 #[tauri::command]
 pub async fn sign_in_sites(source: String) -> Result<Vec<String>, Refusal> {
     #[cfg(target_os = "macos")]
     return macos::blocking(move || {
+        if source == safari::ID {
+            return safari::sites(&macos::safari_cookies()?).map_err(Refusal::from);
+        }
         chromium::sites(&chromium::find(&macos::support(), &source)?).map_err(Refusal::from)
     })
     .await;
     #[cfg(not(target_os = "macos"))]
     {
         drop(source);
+        Err(unsupported())
+    }
+}
+
+/// Asks the user, in macOS's own open panel, to let River Pilot into `source`'s folder of
+/// cookies. False when they close it.
+#[tauri::command]
+pub async fn sign_in_allow(app: AppHandle, source: String) -> Result<bool, Refusal> {
+    #[cfg(target_os = "macos")]
+    return macos::allow(&app, &source).await;
+    #[cfg(not(target_os = "macos"))]
+    {
+        drop((app, source));
         Err(unsupported())
     }
 }
@@ -140,6 +170,21 @@ fn chosen(sites: Option<&[String]>, host: &str) -> bool {
 }
 
 #[cfg(any(target_os = "macos", test))]
+/// One cookie, its value in the clear. It has no `Debug`, so none is ever printed.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub struct Cookie {
+    pub domain: String,
+    pub name: String,
+    pub value: String,
+    pub path: String,
+    pub secure: bool,
+    pub http_only: bool,
+    pub same_site: Option<&'static str>,
+    /// When the browser last changed it (Safari's: made it), in milliseconds since 1970.
+    pub updated: i64,
+}
+
+#[cfg(any(target_os = "macos", test))]
 mod chromium {
     use std::path::{Path, PathBuf};
 
@@ -147,7 +192,7 @@ mod chromium {
     use rusqlite::Connection;
     use sha2::{Digest, Sha256};
 
-    use super::{Source, chosen, site};
+    use super::{Cookie, Source, chosen, site};
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub struct Browser {
@@ -208,20 +253,6 @@ mod chromium {
     pub struct Profile {
         pub browser: &'static Browser,
         cookies: PathBuf,
-    }
-
-    /// One cookie, its value in the clear. It has no `Debug`, so none is ever printed.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub struct Cookie {
-        pub domain: String,
-        pub name: String,
-        pub value: String,
-        pub path: String,
-        pub secure: bool,
-        pub http_only: bool,
-        pub same_site: Option<&'static str>,
-        /// When the browser last changed it, in milliseconds since 1970.
-        pub updated: i64,
     }
 
     /// The first database version whose values start with the SHA-256 of their host.
@@ -626,6 +657,231 @@ mod chromium {
     }
 }
 
+/// Safari's own cookies: those of its default profile, all other profiles keeping theirs apart.
+///
+/// `Cookies.binarycookies` is "cook", the number of pages and each one's size (big-endian), then
+/// the pages. A page is a mark, the number of its cookies and where each starts (little-endian
+/// from here on). A cookie is, by offset: its size (0), flags (8), where its domain, name, path
+/// and value start (16, 20, 24, 28), and when it expires (40) and was made (48), in seconds since
+/// 2001. Text ends at a zero byte.
+#[cfg(any(target_os = "macos", test))]
+mod safari {
+    use super::{Cookie, Source, chosen, site};
+
+    pub const ID: &str = "safari/Default";
+    /// Its folder of cookies, in the user's home.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub const FOLDER: &str = "Library/Containers/com.apple.Safari/Data/Library/Cookies";
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub const FILE: &str = "Cookies.binarycookies";
+
+    const SECURE: u32 = 0x1;
+    const HTTP_ONLY: u32 = 0x4;
+    const SAME_SITE: u32 = 0x38;
+    const LAX: u32 = 0x28;
+    const STRICT: u32 = 0x38;
+    /// Seconds from 1970 to 2001.
+    const EPOCH: f64 = 978_307_200.0;
+
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn source() -> Source {
+        Source {
+            id: ID.to_owned(),
+            browser: "Safari".to_owned(),
+            profile: None,
+        }
+    }
+
+    fn bytes<const N: usize>(from: &[u8], at: usize) -> Option<[u8; N]> {
+        from.get(at..at.checked_add(N)?)?.try_into().ok()
+    }
+
+    fn little(from: &[u8], at: usize) -> Option<u32> {
+        bytes(from, at).map(u32::from_le_bytes)
+    }
+
+    fn big(from: &[u8], at: usize) -> Option<usize> {
+        bytes(from, at).map(|four| u32::from_be_bytes(four) as usize)
+    }
+
+    /// The text at the offset that `field` holds.
+    fn text(record: &[u8], field: usize) -> Option<String> {
+        let rest = record.get(little(record, field)? as usize..)?;
+        let end = rest.iter().position(|byte| *byte == 0)?;
+        String::from_utf8(rest[..end].to_vec()).ok()
+    }
+
+    /// When `field` says, in milliseconds since 1970.
+    fn when(record: &[u8], field: usize) -> Option<i64> {
+        let seconds = f64::from_le_bytes(bytes(record, field)?);
+        Some(((seconds + EPOCH) * 1000.0) as i64)
+    }
+
+    /// The cookie at the start of `from`, and when it expires.
+    fn cookie(from: &[u8]) -> Option<(Cookie, i64)> {
+        let record = from.get(..little(from, 0)? as usize)?;
+        let flags = little(record, 8)?;
+        Some((
+            Cookie {
+                domain: text(record, 16)?,
+                name: text(record, 20)?,
+                path: text(record, 24)?,
+                value: text(record, 28)?,
+                secure: flags & SECURE != 0,
+                http_only: flags & HTTP_ONLY != 0,
+                same_site: match flags & SAME_SITE {
+                    LAX => Some("lax"),
+                    STRICT => Some("strict"),
+                    _ => None,
+                },
+                updated: when(record, 48)?,
+            },
+            when(record, 40)?,
+        ))
+    }
+
+    /// Every cookie in `file` that has not expired. One that is not as expected is left out.
+    fn all(file: &[u8]) -> Option<Vec<Cookie>> {
+        if !file.starts_with(b"cook") {
+            return None;
+        }
+        let pages = big(file, 4)?;
+        let mut start = pages.checked_mul(4)?.checked_add(8)?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut found = Vec::new();
+        for index in 0..pages {
+            let end = start.checked_add(big(file, 8 + index * 4)?)?;
+            let page = file.get(start..end)?;
+            start = end;
+            for index in 0..little(page, 4)? as usize {
+                let at = little(page, 8 + index * 4)? as usize;
+                found.extend(
+                    page.get(at..)
+                        .and_then(cookie)
+                        .filter(|(_, expires)| *expires > now)
+                        .map(|(cookie, _)| cookie),
+                );
+            }
+        }
+        Some(found)
+    }
+
+    fn read(file: &[u8]) -> Result<Vec<Cookie>, String> {
+        all(file).ok_or_else(|| "Safari's cookies are not in a form River Pilot knows".to_owned())
+    }
+
+    /// The sites with a cookie no script can read, as a sign-in's is, the newest first.
+    pub fn sites(file: &[u8]) -> Result<Vec<String>, String> {
+        let mut cookies = read(file)?;
+        cookies.retain(|cookie| cookie.http_only);
+        cookies.sort_by_key(|cookie| std::cmp::Reverse(cookie.updated));
+        let mut seen = std::collections::HashSet::new();
+        Ok(cookies
+            .iter()
+            .map(|cookie| site(&cookie.domain).to_owned())
+            .filter(|site| seen.insert(site.clone()))
+            .collect())
+    }
+
+    /// The cookies of `sites`, or of every site.
+    pub fn cookies(file: &[u8], sites: Option<&[String]>) -> Result<Vec<Cookie>, String> {
+        let mut cookies = read(file)?;
+        cookies.retain(|cookie| chosen(sites, &cookie.domain));
+        Ok(cookies)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const LATER: f64 = 4_000_000_000.0;
+
+        fn record(host: &str, name: &str, flags: u32, expires: f64, made: f64) -> Vec<u8> {
+            let mut record = vec![0; 56];
+            for (field, text) in [
+                (16, host),
+                (20, name),
+                (24, "/"),
+                (28, &*format!("value of {name}")),
+            ] {
+                let at = record.len() as u32;
+                record[field..field + 4].copy_from_slice(&at.to_le_bytes());
+                record.extend(text.as_bytes());
+                record.push(0);
+            }
+            let size = record.len() as u32;
+            record[..4].copy_from_slice(&size.to_le_bytes());
+            record[8..12].copy_from_slice(&flags.to_le_bytes());
+            record[40..48].copy_from_slice(&expires.to_le_bytes());
+            record[48..56].copy_from_slice(&made.to_le_bytes());
+            record
+        }
+
+        fn page(records: &[Vec<u8>]) -> Vec<u8> {
+            let mut page = vec![0, 0, 1, 0];
+            page.extend((records.len() as u32).to_le_bytes());
+            let mut at = 12 + 4 * records.len();
+            for record in records {
+                page.extend((at as u32).to_le_bytes());
+                at += record.len();
+            }
+            page.extend([0; 4]);
+            page.extend(records.concat());
+            page
+        }
+
+        /// A made-up file of made-up cookies.
+        fn file() -> Vec<u8> {
+            let pages = [
+                page(&[
+                    record(".example.com", "session", 0x2d, LATER, 10.0),
+                    record("old.example.org", "old", 0x5, 1.0, 40.0),
+                ]),
+                page(&[
+                    record("app.example.co.uk", "uk", 0x4, LATER, 30.0),
+                    record("seen.example.net", "seen", 0x1, LATER, 50.0),
+                ]),
+            ];
+            let mut file = b"cook".to_vec();
+            file.extend((pages.len() as u32).to_be_bytes());
+            for page in &pages {
+                file.extend((page.len() as u32).to_be_bytes());
+            }
+            file.extend(pages.concat());
+            file.extend([0; 12]);
+            file
+        }
+
+        #[test]
+        fn lists_sites_and_reads_only_the_chosen_ones() {
+            let file = file();
+            assert_eq!(sites(&file).unwrap(), ["example.co.uk", "example.com"]);
+            let read = cookies(&file, Some(&["example.com".to_owned()])).unwrap();
+            assert_eq!(read.len(), 1);
+            assert_eq!(read[0].domain, ".example.com");
+            assert_eq!(read[0].value, "value of session");
+            assert_eq!(read[0].same_site, Some("lax"));
+            assert!(read[0].secure && read[0].http_only);
+            assert_eq!(read[0].updated, 978_307_210_000);
+            assert_eq!(cookies(&file, None).unwrap().len(), 3);
+        }
+
+        #[test]
+        fn a_file_cut_short_or_of_another_kind_is_refused() {
+            let file = file();
+            assert!(sites(b"SQLite format 3").is_err());
+            assert!(sites(b"").is_err());
+            for end in 0..file.len() - 12 {
+                assert!(sites(&file[..end]).is_err(), "{end}");
+            }
+            // Offsets that point nowhere lose their cookie, not the rest.
+            let mut bad = file;
+            bad[16 + 8..16 + 12].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert_eq!(cookies(&bad, None).unwrap().len(), 2);
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
     use std::{
@@ -639,21 +895,18 @@ mod macos {
 
     use block2::RcBlock;
     use objc2::{MainThreadMarker, rc::Retained, runtime::AnyObject};
+    use objc2_app_kit::{NSModalResponse, NSModalResponseOK, NSOpenPanel};
     use objc2_foundation::{
         NSArray, NSHTTPCookie, NSHTTPCookieDomain, NSHTTPCookieName, NSHTTPCookiePath,
         NSHTTPCookiePropertyKey, NSHTTPCookieSecure, NSHTTPCookieValue, NSMutableDictionary,
-        NSString, NSUUID, ns_string,
+        NSString, NSURL, NSUUID, ns_string,
     };
     use objc2_web_kit::{WKHTTPCookieStore, WKWebsiteDataStore};
     use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
     use tauri::{AppHandle, Manager, Url};
     use tokio::sync::{Mutex, oneshot};
 
-    use super::{
-        Refusal, Synced, chosen,
-        chromium::{self, Cookie},
-        site,
-    };
+    use super::{Cookie, Refusal, Synced, chosen, chromium, safari, site};
 
     /// How long WebKit may take over a call to its cookie store.
     const STORE: Duration = Duration::from_secs(10);
@@ -672,9 +925,7 @@ mod macos {
     static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 
     pub fn support() -> PathBuf {
-        std::env::home_dir()
-            .unwrap_or_default()
-            .join("Library/Application Support")
+        home().join("Library/Application Support")
     }
 
     pub async fn blocking<T: Send + 'static>(
@@ -683,6 +934,73 @@ mod macos {
         tokio::task::spawn_blocking(work)
             .await
             .map_err(|error| Refusal::Failed(error.to_string()))?
+    }
+
+    fn home() -> PathBuf {
+        std::env::home_dir().unwrap_or_default()
+    }
+
+    /// Safari's file of cookies, once the user has let River Pilot into its folder.
+    pub fn safari_cookies() -> Result<Vec<u8>, Refusal> {
+        fs_err::read(home().join(safari::FOLDER).join(safari::FILE)).map_err(|error| {
+            match error.kind() {
+                std::io::ErrorKind::PermissionDenied => Refusal::Access,
+                std::io::ErrorKind::NotFound => {
+                    Refusal::Failed("Safari has no cookies yet".to_owned())
+                }
+                _ => Refusal::Failed(format!("Reading Safari's cookies: {error}")),
+            }
+        })
+    }
+
+    pub async fn allow(app: &AppHandle, source: &str) -> Result<bool, Refusal> {
+        if source != safari::ID {
+            return Err(Refusal::Failed("That browser needs no folder".to_owned()));
+        }
+        let folder = home().join(safari::FOLDER);
+        let path = folder.to_string_lossy().into_owned();
+        let (send, receive) = oneshot::channel();
+        app.run_on_main_thread(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let panel = NSOpenPanel::openPanel(mtm);
+            panel.setCanChooseDirectories(true);
+            panel.setCanChooseFiles(false);
+            panel.setAllowsMultipleSelection(false);
+            panel.setDirectoryURL(Some(&NSURL::fileURLWithPath_isDirectory(
+                &NSString::from_str(&path),
+                true,
+            )));
+            panel.setMessage(Some(ns_string!(
+                "Safari keeps its sign-ins in this folder. Click Allow to let River Pilot read them."
+            )));
+            panel.setPrompt(Some(ns_string!("Allow")));
+            let send = Cell::new(Some(send));
+            let shown = panel.clone();
+            let done = RcBlock::new(move |response: NSModalResponse| {
+                let picked = (response == NSModalResponseOK)
+                    .then(|| shown.URLs().firstObject()?.path())
+                    .flatten()
+                    .map(|path| PathBuf::from(path.to_string()));
+                if let Some(send) = send.take() {
+                    drop(send.send(picked));
+                }
+            });
+            panel.beginWithCompletionHandler(&done);
+        })
+        .map_err(|error| Refusal::Failed(error.to_string()))?;
+        let picked = receive
+            .await
+            .map_err(|error| Refusal::Failed(error.to_string()))?;
+        match picked {
+            None => Ok(false),
+            // Only the folder itself lets River Pilot in: one around it does not.
+            Some(picked) if picked == folder => Ok(true),
+            Some(_) => Err(Refusal::Failed(
+                "That was another folder. Click Allow without choosing a different one".to_owned(),
+            )),
+        }
     }
 
     /// The key under `service`, which macOS asks the user about.
@@ -709,6 +1027,29 @@ mod macos {
         }
     }
 
+    /// The key under `service`, asked of the Keychain once a run, and not again after a refusal
+    /// unless the user `asked`.
+    async fn browser_key(
+        state: &mut State,
+        service: &'static str,
+        asked: bool,
+    ) -> Result<[u8; 16], Refusal> {
+        if let Some(key) = state.keys.get(service) {
+            return Ok(*key);
+        }
+        if !asked && state.refused.contains(service) {
+            return Err(Refusal::Denied);
+        }
+        let key = blocking(move || keychain_key(service)).await;
+        if matches!(key, Err(Refusal::Denied)) {
+            state.refused.insert(service);
+        }
+        let key = key?;
+        state.refused.remove(service);
+        state.keys.insert(service, key);
+        Ok(key)
+    }
+
     pub async fn sync(
         app: &AppHandle,
         source: String,
@@ -718,29 +1059,25 @@ mod macos {
         url: Option<String>,
     ) -> Result<Synced, Refusal> {
         let mut state = STATE.lock().await;
-        let id = source.clone();
-        let profile =
-            blocking(move || chromium::find(&support(), &id).map_err(Refusal::from)).await?;
-        let service = profile.browser.service;
-        let key = match state.keys.get(service) {
-            Some(key) => *key,
-            None if !asked && state.refused.contains(service) => return Err(Refusal::Denied),
-            None => {
-                let key = blocking(move || keychain_key(service)).await;
-                if matches!(key, Err(Refusal::Denied)) {
-                    state.refused.insert(service);
-                }
-                let key = key?;
-                state.refused.remove(service);
-                state.keys.insert(service, key);
-                key
-            }
+        // Taken first: a change made while they are read is then brought over next time.
+        let mut at = chrono::Utc::now().timestamp_millis();
+        let mut cookies = if source == safari::ID {
+            blocking(move || {
+                safari::cookies(&safari_cookies()?, sites.as_deref()).map_err(Refusal::from)
+            })
+            .await?
+        } else {
+            let id = source.clone();
+            let profile =
+                blocking(move || chromium::find(&support(), &id).map_err(Refusal::from)).await?;
+            let key = browser_key(&mut state, profile.browser.service, asked).await?;
+            // macOS may have waited on the user for the key.
+            at = chrono::Utc::now().timestamp_millis();
+            blocking(move || {
+                chromium::cookies(&profile, &key, sites.as_deref()).map_err(Refusal::from)
+            })
+            .await?
         };
-        let at = chrono::Utc::now().timestamp_millis();
-        let mut cookies = blocking(move || {
-            chromium::cookies(&profile, &key, sites.as_deref()).map_err(Refusal::from)
-        })
-        .await?;
         if !asked {
             let had = if state.read.contains(&source) {
                 None
