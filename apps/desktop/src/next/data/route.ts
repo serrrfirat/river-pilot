@@ -15,7 +15,7 @@ export type Route =
   | { page: 'thread'; id: string; tab?: ThreadTab }
   | { page: 'start' };
 
-export type ChiefTab = 'conversation' | 'daily' | 'artifacts' | 'memory';
+export type ChiefTab = 'conversation' | 'daily' | 'schedules' | 'artifacts' | 'memory';
 export type ThreadTab = 'conversation' | 'instructions' | 'scratchpad';
 /** A project opens on its updates; its decisions are a tab beside them. */
 export type ProjectTab = 'updates' | 'decisions';

@@ -17,6 +17,33 @@ export interface RetryState {
   busyScope?: 'account' | 'service';
 }
 
+/** When a schedule runs, on the clock of its time zone (core `schedules::When`). */
+export interface ScheduleWhen {
+  /** `HH:MM`, in order. */
+  times?: string[];
+  days?: ('mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun')[];
+  /** 1 to 31; a shorter month runs on its last day. */
+  monthDay?: number;
+  /** `YYYY-MM-DD`: it runs once, then goes. */
+  on?: string;
+  everyMinutes?: number;
+}
+
+export interface Schedule {
+  id: string;
+  title: string;
+  /** What the thread is asked to do each time. */
+  prompt: string;
+  when: ScheduleWhen;
+  /** The IANA time zone `when` is read in. */
+  timezone: string;
+  /** The next run (UTC); while paused, what it was. */
+  nextAt: string;
+  paused?: boolean;
+  createdAt: string;
+  lastAt?: string;
+}
+
 export interface Thread {
   id: string;
   title: string;
@@ -90,6 +117,8 @@ export interface Thread {
   sleep?: { until: string; reminder: string; pending: boolean; tick?: boolean } | null;
   /** A persistent thread's dated reminder; the tick in `sleep` runs alongside it. */
   reminder?: { until: string; text: string } | null;
+  /** Work this thread starts by itself at set times; its host keeps the times and runs them. */
+  schedules?: Schedule[];
   retry?: RetryState | null;
   /** Never idles: events wake it and an armed tick in `sleep` is the safety net. */
   persistent?: {

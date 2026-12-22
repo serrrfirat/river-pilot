@@ -19,6 +19,7 @@ import './styles/usage.css';
 import './styles/chief.css';
 import './styles/daily.css';
 import './styles/memory.css';
+import './styles/schedules.css';
 import './styles/voice.css';
 import './styles/firstrun.css';
 

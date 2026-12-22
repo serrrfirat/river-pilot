@@ -26,6 +26,7 @@ import { FirstBox, HelloAlso, keepTyped, Starters, useFirstSend } from './FirstR
 import { DailyPage, useDailyUnread } from './DailyPage';
 import { declineImportOffer, openImport, useImportOffer, type ImportOffer } from './ImportSheet';
 import { MemoryPage, useMemoryWaiting } from './MemoryPage';
+import { SchedulesPage } from './SchedulesPage';
 import { modelLabel } from '../ui/models';
 import { useCall } from '../voice/call';
 import { CallBar, TalkButton } from '../voice/CallBar';
@@ -95,6 +96,7 @@ export function ChiefPage({
           tabs={[
             ['conversation', 'Conversation'],
             ['daily', 'Daily', dailyUnread],
+            ['schedules', 'Schedules'],
             ['artifacts', 'Artifacts', unread],
             ['memory', 'Memory', memoryWaiting],
           ]}
@@ -123,6 +125,13 @@ export function ChiefPage({
       <>
         {head}
         <DailyPage onUnread={setDailyUnread} />
+      </>
+    );
+  if (tab === 'schedules')
+    return (
+      <>
+        {head}
+        <SchedulesPage chief={chief} />
       </>
     );
   if (tab === 'artifacts')

@@ -15,6 +15,7 @@ export interface LabReport {
  * back from. The lab accepts them and does nothing.
  */
 const accepted = new Set([
+  'workflow schedule',
   'act',
   'attach_badge',
   'attach_resumed',

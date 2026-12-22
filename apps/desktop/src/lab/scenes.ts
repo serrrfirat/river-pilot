@@ -14,6 +14,7 @@ import type {
   NeedsYouNotice,
   PhoneOfferState,
   PlanSummary,
+  Schedule,
   Snapshot,
   Thread,
 } from '../types';
@@ -593,6 +594,97 @@ function populated(): Scene {
  * computers and wear their marks in the sidebar; the rest run here and look as they always do.
  * With `down`, build-box has stopped answering.
  */
+/** The Chief's Schedules tab: work on this computer, build-box and mac-mini, one of it paused. */
+function schedulesScene(down = false): Scene {
+  const base = whereScene(down);
+  const snapshot = base.commands.snapshot as StartupSnapshot;
+  const batch = base.commands.rows as Batch;
+  const titled = (title: string) =>
+    snapshot.threads.find((thread) => thread.title === title)?.id ?? '';
+  const chief = snapshot.threads.find((thread) => thread.delegate)?.id ?? '';
+  // The next `hour`:`minute` in this browser, at least `days` from now, so the times stay ahead.
+  const ahead = (days: number, hour: number, minute = 0) => {
+    const at = new Date();
+    at.setDate(at.getDate() + days);
+    at.setHours(hour, minute, 0, 0);
+    if (at.getTime() <= Date.now()) at.setDate(at.getDate() + 1);
+    return at.toISOString();
+  };
+  const now = new Date();
+  const firstOfMonth = new Date(now.getFullYear(), now.getMonth() + 1, 1, 10);
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const createdAt = '2026-11-20T09:00:00Z';
+  const schedules: Record<string, Schedule[]> = {
+    [chief]: [
+      {
+        id: 'sch-overnight',
+        title: 'What changed overnight',
+        prompt:
+          'Sum up what every project’s threads finished since yesterday evening, in five lines or fewer. Put anything that needs me first.',
+        when: { times: ['09:00'], days: ['mon', 'tue', 'wed', 'thu', 'fri'] },
+        timezone,
+        nextAt: ahead(1, 9),
+        createdAt,
+        lastAt: ahead(-1, 9),
+      },
+      {
+        id: 'sch-invoices',
+        title: 'Remind me to send invoices',
+        prompt: 'Remind me to send this month’s invoices, and list the clients still open.',
+        when: { times: ['10:00'], monthDay: 1 },
+        timezone,
+        nextAt: firstOfMonth.toISOString(),
+        createdAt,
+      },
+    ],
+    [titled('Triage the flaky checkout e2e')]: [
+      {
+        id: 'sch-e2e',
+        title: 'Run the checkout tests',
+        prompt:
+          'Run the checkout end-to-end tests on main three times. If one fails, find out why and tell me in two lines. Say nothing if they pass.',
+        when: { times: ['02:00'] },
+        timezone,
+        nextAt: ahead(1, 2),
+        createdAt,
+        lastAt: ahead(-1, 2),
+      },
+    ],
+    [titled('Fix formatDuration rounding')]: [
+      {
+        id: 'sch-deps',
+        title: 'Check for dependency updates',
+        prompt: 'Look for security updates to our dependencies and open a pull request for each.',
+        when: { times: ['08:30'], days: ['mon'] },
+        timezone,
+        nextAt: ahead(3, 8, 30),
+        paused: true,
+        createdAt,
+      },
+    ],
+  };
+  const withSchedules = <T extends { id: string }>(thread: T) =>
+    schedules[thread.id] ? { ...thread, schedules: schedules[thread.id] } : thread;
+  return {
+    ...base,
+    about: down
+      ? 'The Chief’s Schedules tab (open with &app=next) with build-box not answering: its schedule still runs there but can’t be changed from here.'
+      : 'The Chief’s Schedules tab (open with &app=next): work that starts by itself on this computer, build-box and mac-mini, the next to run first and the paused one last.',
+    commands: {
+      ...base.commands,
+      snapshot: { ...snapshot, threads: snapshot.threads.map(withSchedules) },
+      rows: {
+        ...batch,
+        entries: batch.entries.map((entry) =>
+          entry.row && schedules[entry.key]
+            ? { ...entry, row: { ...entry.row, body: withSchedules(entry.row.body as Thread) } }
+            : entry,
+        ),
+      },
+    },
+  };
+}
+
 function whereScene(down = false): Scene {
   const base = populated();
   const others = base.commands.snapshot as StartupSnapshot;
@@ -1377,6 +1469,12 @@ export const scenes = {
   loose: looseThreads(),
   where: whereScene(),
   'where-down': whereScene(true),
+  schedules: schedulesScene(),
+  'schedules-down': schedulesScene(true),
+  'schedules-empty': {
+    ...populated(),
+    about: 'The Chief’s Schedules tab before anything is scheduled (open with &app=next).',
+  },
   artifacts: artifactsScene(),
   'plan-build': planBuildScene(),
   daily: dailyScene(),
