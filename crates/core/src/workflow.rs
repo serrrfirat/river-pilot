@@ -4068,11 +4068,7 @@ pub(crate) async fn create_thread(
         None => {
             let (core, id) = (core.clone(), id.to_owned());
             spawn_owned(&core.clone(), &id.clone(), async move {
-                if let Err(err) = refresh_created_workspace(&core, &id, &cwd).await {
-                    error!(%id, error = %format!("{err:#}"), "refreshing new thread workspace");
-                    let m = format!("Refreshing workspace {cwd} for thread {id}: {err:#}");
-                    crate::errors::report(&core, Some(&id), &m);
-                }
+                finish_created_workspace(&core, &id, &cwd).await;
             });
         }
     }
@@ -4581,10 +4577,9 @@ pub(crate) fn spawn_setup(core: Core, id: String) -> Result<()> {
                 thread
             }
             Err(error) => {
-                error!(%error, "recording workspace setup outcome");
-                crate::errors::report(
+                report_workspace_setup_failure(
                     &core,
-                    Some(&id),
+                    &id,
                     &format!("Recording workspace setup for {id}: {error:#}"),
                 );
                 let recovered = match state.store.lock().thread(&id) {
@@ -5564,6 +5559,40 @@ pub(crate) mod refresh_pause {
             let _ = arrived.send(());
             let _ = release.await;
         }
+    }
+}
+
+/// Workspace setup failures stay local until a thread has real user or peer
+/// activity. A first message, answer, or tool run still takes the same agent
+/// error path as before; a failure reading the activity check stays local.
+fn report_workspace_setup_failure(core: &Core, id: &str, message: &str) {
+    let untouched = {
+        let store = core.state.store.lock();
+        store.untouched_for_setup(id)
+    };
+    let diagnostic = crate::credentials::scrub(message);
+    match untouched {
+        Ok(true) => {
+            error!(%id, reason = %diagnostic, "keeping workspace setup failure local to an untouched thread")
+        }
+        Ok(false) => {
+            error!(%id, reason = %diagnostic, "sending workspace setup failure to a thread with real work");
+            crate::errors::report(core, Some(id), &diagnostic);
+        }
+        Err(error) => error!(
+            %id,
+            reason = %diagnostic,
+            check_error = %crate::credentials::scrub(&error.to_string()),
+            "keeping workspace setup failure local because activity could not be checked"
+        ),
+    }
+}
+
+/// A new thread's workspace refresh and its error delivery are one operation.
+pub(crate) async fn finish_created_workspace(core: &Core, id: &str, cwd: &str) {
+    if let Err(err) = refresh_created_workspace(core, id, cwd).await {
+        let m = format!("Refreshing workspace {cwd} for thread {id}: {err:#}");
+        report_workspace_setup_failure(core, id, &m);
     }
 }
 

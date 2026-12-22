@@ -4468,6 +4468,33 @@ impl Store {
         Ok(!self.unresolved_children(id)? && self.live_requests(id)?.is_empty())
     }
 
+    /// Whether an idle thread has no explicit request, peer event or real
+    /// conversation. Creation, saved pages and workspace bookkeeping are not
+    /// agent input and must not turn a local setup failure into a model turn.
+    pub(crate) fn untouched_for_setup(&self, id: &str) -> Result<bool> {
+        let thread = self.thread(id)?;
+        if thread.status != Status::Idle
+            || thread.active_turn
+            || !thread.running_tools.is_empty()
+            || thread.waiting_on_tools
+        {
+            return Ok(false);
+        }
+        let untouched = self.conn.query_row(
+            "SELECT NOT(
+                EXISTS(SELECT 1 FROM items WHERE thread_id=?1
+                    AND json_extract(body,'$.kind') IN ('user','assistant','peer'))
+                OR EXISTS(SELECT 1 FROM events INDEXED BY events_kind_thread WHERE json_extract(body,'$.kind')='modelItem' AND thread_id=?1)
+                OR EXISTS(SELECT 1 FROM requests WHERE thread_id=?1)
+                OR EXISTS(SELECT 1 FROM peer_inbox WHERE recipient=?1)
+                OR EXISTS(SELECT 1 FROM queued_messages WHERE thread_id=?1)
+            )",
+            [id],
+            |row| row.get(0),
+        )?;
+        Ok(untouched && !self.has_pending_answers(id)?)
+    }
+
     pub fn delete_empty_retired(&mut self, id: &str) -> Result<Option<Vec<String>>> {
         if self.thread(id)?.placement != Placement::Retired {
             return Ok(None);

@@ -1,7 +1,15 @@
-use std::{process::Command, sync::Arc};
+use std::{path::Path, process::Command, sync::Arc};
 
 use anyhow::{Context, Result};
+use axum::{
+    Json, Router,
+    body::Body,
+    http::{StatusCode, header},
+    response::Response,
+    routing::post,
+};
 use parking_lot::Mutex;
+use river_pilot_harness::{AuthScheme, Credential, Endpoint};
 use serde_json::{Value, json};
 use tokio::{
     net::TcpListener,
@@ -15,13 +23,14 @@ use crate::{
     config::{Config, WorktreeLocation, Worktrees, managed_worktree_directory},
     delegation::PeerKind,
     machine::Machine,
-    model::{Setup, SetupState, Workspace},
+    model::{Setup, SetupState, Status, Workspace},
     project::{defaults, slug},
     store::Store,
     workflow::{
         MergeOutcome, MergeStep, STARTED, begin_binding, bind_existing_workspace, create_worktree,
-        finish_setup, inspect_workspace, merge_outcome, merge_step, merge_summary, merge_with,
-        quick_workspace, refresh_created_workspace, restart_setup, run_within, setup_worktree,
+        finish_created_workspace, finish_setup, inspect_workspace, merge_outcome, merge_step,
+        merge_summary, merge_with, quick_workspace, refresh_created_workspace, restart_setup,
+        run_within, setup_worktree,
     },
 };
 
@@ -1899,6 +1908,49 @@ fn preparing_setup_rejects_existing_workspace_without_losing_intent() -> Result<
             1
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workspace_failure_with_peer_work_still_reaches_an_agent() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let (endpoint, requests, mut received) = setup_provider().await?;
+    let core = setup_core(root.path(), &endpoint)?;
+    let observed = inspect_workspace(
+        &Machine,
+        &crate::credentials::Operation::new(),
+        root.path().to_str().context("peer workspace path")?,
+    )
+    .await?;
+    let id = Uuid::new_v4().to_string();
+    core.state.store.lock().create(&id, "Peer work", observed)?;
+    core.state.store.lock().post_peer(
+        &id,
+        "synthetic-sibling",
+        None,
+        PeerKind::Failure,
+        "SYNTHETIC_PEER_ERROR",
+    )?;
+    let missing = root
+        .path()
+        .join("missing-peer-workspace")
+        .to_string_lossy()
+        .into_owned();
+    finish_created_workspace(&core, &id, &missing).await;
+    assert!(core.state.store.lock().has_pending_peers(&id)?);
+    core.state.agent.wake_peer(&core, &id)?;
+    timeout(Duration::from_secs(30), received.recv())
+        .await
+        .context("fake provider did not receive the genuine peer work")?
+        .context("the fake provider request channel closed")?;
+    await_agent_turn(&core, &id).await?;
+    let bodies = requests.lock();
+    assert_eq!(bodies.len(), 1);
+    let body = bodies[0].to_string();
+    assert!(body.contains("SYNTHETIC_PEER_ERROR"));
+    assert!(body.contains("Refreshing workspace"));
+    drop(bodies);
+    core.state.agent.shutdown();
     Ok(())
 }
 
@@ -4021,6 +4073,225 @@ async fn a_workflow_call_naming_a_thread_this_host_lacks_fails_and_creates_nothi
             "{operation} left something behind for a thread this host does not have"
         );
     }
+    core.state.agent.shutdown();
+    Ok(())
+}
+
+#[derive(Clone)]
+struct SetupProvider {
+    requests: Arc<Mutex<Vec<Value>>>,
+    received: tokio::sync::mpsc::UnboundedSender<Value>,
+}
+
+async fn setup_provider_responses(
+    axum::extract::State(provider): axum::extract::State<SetupProvider>,
+    Json(body): Json<Value>,
+) -> Response {
+    let turn = {
+        let mut requests = provider.requests.lock();
+        requests.push(body.clone());
+        requests.len()
+    };
+    let _ = provider.received.send(body.clone());
+    let text = format!("reply {turn}");
+    let id = format!("msg_{turn}");
+    let events = [
+        json!({"type":"response.created","response":{"id":format!("resp_{turn}")}}),
+        json!({"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":id,"role":"assistant","content":[]}}),
+        json!({"type":"response.output_text.delta","item_id":id,"delta":text}),
+        json!({"type":"response.output_item.done","output_index":0,"item":{"type":"message","id":id,"role":"assistant","content":[{"type":"output_text","text":text}]}}),
+        json!({"type":"response.completed","response":{"id":format!("resp_{turn}"),"model":body["model"],"usage":{"input_tokens":10,"output_tokens":5,"total_tokens":15}}}),
+    ];
+    let sse: String = events
+        .iter()
+        .map(|event| {
+            format!(
+                "event: {}\ndata: {event}\n\n",
+                event["type"].as_str().unwrap()
+            )
+        })
+        .collect();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .body(Body::from(sse))
+        .unwrap()
+}
+
+async fn setup_provider() -> Result<(
+    Endpoint,
+    Arc<Mutex<Vec<Value>>>,
+    tokio::sync::mpsc::UnboundedReceiver<Value>,
+)> {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (received, inbox) = tokio::sync::mpsc::unbounded_channel();
+    let app = Router::new()
+        .route("/v1/responses", post(setup_provider_responses))
+        .with_state(SetupProvider {
+            requests: requests.clone(),
+            received,
+        });
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let port = listener.local_addr()?.port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Ok((
+        Endpoint {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            auth: AuthScheme::Bearer,
+            credential: Credential::Token("headless".into()),
+        },
+        requests,
+        inbox,
+    ))
+}
+
+fn setup_core(root: &Path, endpoint: &Endpoint) -> Result<Core> {
+    let mut provider = crate::provider::Provider::new(
+        "headless",
+        crate::provider::Api::Responses,
+        endpoint.base_url.clone(),
+        endpoint.credential.clone(),
+    );
+    provider.auth = endpoint.auth;
+    let mut config = Config {
+        default_model: "gpt-headless".into(),
+        providers: vec![provider],
+        keep_awake: false,
+        ..Config::default()
+    };
+    config.harness.grace_ms = 100;
+    let state = Arc::new(State::new(
+        Install {
+            root: root.into(),
+            resource_dir: root.into(),
+            system_config_dir: root.into(),
+            version: "test".into(),
+        },
+        Store::open(root)?,
+        config,
+        None,
+    )?);
+    Ok(Core::new(
+        state,
+        Arc::new(QuietEvents),
+        Arc::new(NoopPlatform),
+    ))
+}
+
+fn assert_setup_error_did_not_start_work(
+    core: &Core,
+    id: &str,
+    requests: &Arc<Mutex<Vec<Value>>>,
+    phase: &str,
+) -> Result<()> {
+    let store = core.state.store.lock();
+    let thread = store.thread(id)?;
+    assert_eq!(thread.status, Status::Idle, "{phase}: status");
+    assert!(!thread.active_turn, "{phase}: active turn");
+    assert!(thread.running_tools.is_empty(), "{phase}: running tools");
+    assert!(store.queued(Some(id))?.is_empty(), "{phase}: queued input");
+    assert!(!store.has_pending_answers(id)?, "{phase}: answers");
+    assert!(!store.has_pending_peers(id)?, "{phase}: pending peers");
+    assert!(!core.state.agent.has_session(id), "{phase}: session");
+    drop(store);
+    assert!(requests.lock().is_empty(), "{phase}: provider requests");
+    Ok(())
+}
+
+async fn await_agent_turn(core: &Core, id: &str) -> Result<()> {
+    timeout(Duration::from_secs(30), async {
+        loop {
+            let settled = {
+                let store = core.state.store.lock();
+                let thread = store.thread(id)?;
+                !core.state.agent.is_busy(id)
+                    && thread.status == Status::Idle
+                    && !thread.active_turn
+                    && thread.running_tools.is_empty()
+                    && store.queued(Some(id))?.is_empty()
+                    && !store.has_pending_peers(id)?
+            };
+            if settled {
+                break Ok::<(), anyhow::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .context("agent turn did not finish")??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_threads_workspace_failure_never_becomes_an_agent_request() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let observed = inspect_workspace(
+        &Machine,
+        &crate::credentials::Operation::new(),
+        root.path().to_str().context("workspace path")?,
+    )
+    .await?;
+    let (endpoint, requests, mut received) = setup_provider().await?;
+    let core = setup_core(root.path(), &endpoint)?;
+    let id = Uuid::new_v4().to_string();
+    core.state.store.lock().create(&id, "Untouched", observed)?;
+    let missing = root.path().join("missing-workspace");
+    let missing = missing.to_string_lossy();
+    core.state.store.lock().conn.execute(
+        "INSERT INTO artifacts(id,thread_id,body) VALUES(?1,?2,?3)",
+        rusqlite::params![
+            "unsent-page",
+            id,
+            serde_json::to_string(&json!({"kind":"brief","title":"Saved unsent page"}))?
+        ],
+    )?;
+    finish_created_workspace(&core, &id, &missing).await;
+    assert_setup_error_did_not_start_work(&core, &id, &requests, "failure with saved artifact")?;
+    core.state.agent.wake_peer(&core, &id)?;
+    assert_setup_error_did_not_start_work(&core, &id, &requests, "peer replay")?;
+    assert!(!root.path().join(format!("worktree-{id}.json")).exists());
+    let before_retry = serde_json::to_value(core.state.store.lock().thread(&id)?)?;
+    crate::workflow::retry_failed_setup(&core, &id)?;
+    assert_eq!(
+        serde_json::to_value(core.state.store.lock().thread(&id)?)?,
+        before_retry,
+        "a retry without intent changed the thread"
+    );
+    assert_setup_error_did_not_start_work(&core, &id, &requests, "no-intent retry")?;
+    core.state.agent.shutdown();
+    drop(core);
+
+    let core = setup_core(root.path(), &endpoint)?;
+    assert!(crate::workflow::resume_setups(&core)?.is_empty());
+    core.state.agent.wake_peer(&core, &id)?;
+    assert_setup_error_did_not_start_work(&core, &id, &requests, "reopen and replay")?;
+
+    let action = serde_json::from_value(
+        json!({"action":"send", "id":id, "prompt":"Hello", "delivery":"now"}),
+    )?;
+    crate::action::dispatch(&core, crate::action::Actor::User, action).await?;
+    let body = timeout(Duration::from_secs(30), received.recv())
+        .await?
+        .context("the explicit first send did not reach the fake provider")?;
+    assert!(
+        body.to_string().contains("Hello"),
+        "the send is the positive control"
+    );
+    assert_eq!(
+        requests.lock().len(),
+        1,
+        "the first send started exactly one turn"
+    );
+    assert!(
+        !body.to_string().contains("Refreshing workspace"),
+        "the send bundled an undelivered setup failure"
+    );
+    await_agent_turn(&core, &id).await?;
+    assert_eq!(
+        requests.lock().len(),
+        1,
+        "the first completed send started exactly one turn"
+    );
     core.state.agent.shutdown();
     Ok(())
 }
