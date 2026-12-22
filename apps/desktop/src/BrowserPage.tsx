@@ -150,6 +150,7 @@ export function BrowserPage({
   active,
   update,
   fail,
+  beforeReload,
   actions,
   children,
 }: {
@@ -158,6 +159,8 @@ export function BrowserPage({
   /** Keeps the tab's saved address and title in step with its page. */
   update(patch: { url?: string; title?: string }): void;
   fail(error: unknown): void;
+  /** What Reload waits for first, which must settle soon. */
+  beforeReload?(): Promise<unknown>;
   /** What the surface adds to the end of the address bar. */
   actions?: ReactNode;
   /** What the frame holds while no page is shown in it. */
@@ -340,6 +343,14 @@ export function BrowserPage({
   const step = (steps: number) => {
     if (opened.current) browserCall('browser_step', id, { steps }).catch(fail);
   };
+  const reload = () => {
+    if (!beforeReload || !opened.current) return step(0);
+    setLoading(true);
+    void beforeReload().then(
+      () => step(0),
+      () => step(0),
+    );
+  };
 
   return (
     <div className="browser-page">
@@ -381,9 +392,7 @@ export function BrowserPage({
           aria-label="Reload"
           title="Reload"
           disabled={!tab.url}
-          onClick={() => {
-            step(0);
-          }}
+          onClick={reload}
         >
           <svg viewBox="0 0 20 20" aria-hidden="true">
             <path d="M15.5 10a5.5 5.5 0 1 1-1.6-3.9 M15.5 4v3h-3" />

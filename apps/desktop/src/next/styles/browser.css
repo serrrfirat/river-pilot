@@ -119,13 +119,59 @@
   max-width: 34ch;
   margin-bottom: 4px;
 }
+/* quick to come, so it says so only when it isn't */
+.rp .web-note.is-late {
+  animation: rp-fade 0.2s ease-out 0.35s both;
+}
+.rp .web-ask {
+  padding: 4px 6px;
+  border-radius: 6px;
+  color: var(--mid);
+  text-decoration: underline;
+  text-decoration-color: var(--field);
+  text-underline-offset: 3px;
+}
+.rp .web-ask:hover {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+/* choosing which of the user's own sign-ins it uses (SignInsSheet.tsx) */
+.rp .si-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rp .si-top .set-q {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.rp .si-list {
+  flex: 0 1 380px;
+  padding-block: 6px;
+}
+.rp .si-list .imp-r {
+  padding-left: 8px;
+}
+.rp .si-list .imp-r:disabled {
+  background: none;
+  opacity: 0.6;
+}
+.rp .si-say {
+  padding: 12px 8px;
+  font-size: 13.5px;
+  color: var(--mute);
+}
+.rp .si-bad {
+  font-size: 13px;
+  color: var(--bad);
+}
 /* a narrow pane keeps the room for the address */
 .rp .browser-page {
   container-type: inline-size;
 }
 @container (max-width: 400px) {
-  .rp .browser-bar > [aria-label='Forward'],
-  .rp .browser-bar [aria-label='Open in your default browser'] {
+  .rp .browser-bar > [aria-label='Forward'] {
     display: none;
   }
 }

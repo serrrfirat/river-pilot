@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState } from 'react';
-import { BrowserPage } from '../../BrowserPage';
+import { useEffect, useRef, useState } from 'react';
+import { browserCall, BrowserPage } from '../../BrowserPage';
 import { devServerUrl } from '../../devServer';
 import { isLocal, useHostDirectory } from '../../hosts';
 import { isMac } from '../../keys';
@@ -11,7 +11,17 @@ import type { Item, Thread } from '../../types';
 import { SideFrame } from '../artifacts/SideFrame';
 import { setFolded } from '../data/panels';
 import { transcripts } from '../data/store';
+import { Item as MenuItem } from '../pages/ThreadMenu';
+import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
+import {
+  awaitsSignIns,
+  findBrowsers,
+  keepInStep,
+  useSignInLink,
+  useSignInsDenied,
+} from './signIns';
+import { SignInsSheet } from './SignInsSheet';
 import { closeBrowser, openBrowser, patchTab, useTab, type Tab } from './tab';
 
 /** Whether a server on this computer answers at `url`; one that can't be asked is taken to. */
@@ -35,6 +45,18 @@ export function serversOf(items: readonly Item[]): string[] {
   }
   return [...urls];
 }
+
+/** How long a page waits for sign-ins before it opens, or loads again, without them. */
+const WAIT_MS = 1500;
+
+const within = <T,>(work: Promise<T>) =>
+  Promise.race([
+    work,
+    new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), WAIT_MS)),
+  ]);
+
+const loadAgain = (id: string) =>
+  void browserCall('browser_step', id, { steps: 0 }).catch(reportUnscoped);
 
 /** An address as it reads without its scheme: `localhost:5173/about`. */
 const short = (url: string) => url.replace(/^https?:\/\//, '').replace(/\/$/, '');
@@ -77,6 +99,33 @@ function Web({ thread, tab }: { thread: Thread; tab: Tab }) {
     };
   }, [origin]);
   const stopped = !!origin && silent === origin;
+  const [waiting, setWaiting] = useState(awaitsSignIns);
+  const [choosing, setChoosing] = useState(false);
+  const link = useSignInLink();
+  const url = useRef(tab.url);
+  useEffect(() => {
+    url.current = tab.url;
+  });
+  useEffect(() => {
+    let left = false;
+    const work = keepInStep(url.current);
+    void within(work).then((came) => {
+      if (left) return;
+      setWaiting(false);
+      // The page opened without them: it loads again once they are here.
+      if (came === undefined)
+        void work.then((reload) => {
+          if (reload && !left) loadAgain(tab.id);
+        });
+    });
+    // Back from the user's browser, perhaps from signing in there. The page is left as it is.
+    const onFocus = () => void keepInStep(url.current);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      left = true;
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [tab.id]);
   const retry = () => {
     if (!origin || asking) return;
     setAsking(true);
@@ -90,69 +139,145 @@ function Web({ thread, tab }: { thread: Thread; tab: Tab }) {
       }
     });
   };
+  // A local page needs no sign-in of the user's.
+  const held = waiting && !local && !!tab.url;
   return (
-    <BrowserPage
-      tab={tab}
-      active={!stopped}
-      update={(patch) => patchTab(thread.id, tab.id, patch)}
-      fail={reportUnscoped}
-      actions={
-        <span className="rec-acts">
-          <button
-            className="sq-btn"
-            type="button"
-            aria-label="Open in your default browser"
-            title="Open in your default browser"
-            disabled={!tab.url}
-            onClick={() => void openWebUrl(tab.url).catch(reportUnscoped)}
-          >
-            <Icon name="external" size={15} />
-          </button>
-          <button
-            className="sq-btn"
-            type="button"
-            aria-label="Fold the browser away"
-            title={`Fold away (${isMac() ? '⌘⌥B' : 'Ctrl Alt B'})`}
-            data-fold
-            onClick={() => setFolded('artifact', true)}
-          >
-            <Icon name="panelRightClose" size={16} />
-          </button>
-          <button
-            className="sq-btn"
-            type="button"
-            aria-label="Close the browser"
-            title="Close"
-            onClick={() => closeBrowser(thread.id)}
-          >
-            <Icon name="x" size={16} stroke={2} />
-          </button>
-        </span>
-      }
-    >
-      {stopped ? (
-        <div className="web-note" role="status">
-          <b>Nothing is running at {short(origin)}</b>
-          <p>Its server may have stopped. Ask this thread to start it again.</p>
-          <button
-            className="btn sm ring"
-            type="button"
-            aria-disabled={asking || undefined}
-            onClick={retry}
-          >
-            <Icon name="refresh" size={14} />
-            {asking ? 'Trying…' : 'Try again'}
-          </button>
-        </div>
-      ) : tab.url ? undefined : (
-        <Blank thread={thread} />
+    <>
+      <BrowserPage
+        tab={tab}
+        active={!stopped && !held}
+        beforeReload={link && !local ? () => within(keepInStep(url.current, true)) : undefined}
+        update={(patch) => patchTab(thread.id, tab.id, patch)}
+        fail={reportUnscoped}
+        actions={
+          <span className="rec-acts">
+            <More url={tab.url} choose={() => setChoosing(true)} />
+            <button
+              className="sq-btn"
+              type="button"
+              aria-label="Fold the browser away"
+              title={`Fold away (${isMac() ? '⌘⌥B' : 'Ctrl Alt B'})`}
+              data-fold
+              onClick={() => setFolded('artifact', true)}
+            >
+              <Icon name="panelRightClose" size={16} />
+            </button>
+            <button
+              className="sq-btn"
+              type="button"
+              aria-label="Close the browser"
+              title="Close"
+              onClick={() => closeBrowser(thread.id)}
+            >
+              <Icon name="x" size={16} stroke={2} />
+            </button>
+          </span>
+        }
+      >
+        {stopped ? (
+          <div className="web-note" role="status">
+            <b>Nothing is running at {short(origin)}</b>
+            <p>Its server may have stopped. Ask this thread to start it again.</p>
+            <button
+              className="btn sm ring"
+              type="button"
+              aria-disabled={asking || undefined}
+              onClick={retry}
+            >
+              <Icon name="refresh" size={14} />
+              {asking ? 'Trying…' : 'Try again'}
+            </button>
+          </div>
+        ) : held ? (
+          <div className="web-note is-late" role="status">
+            <p>Bringing your sign-ins from {link?.name}…</p>
+          </div>
+        ) : tab.url ? undefined : (
+          <Blank thread={thread} choose={() => setChoosing(true)} />
+        )}
+      </BrowserPage>
+      {choosing && (
+        <SignInsSheet
+          close={() => setChoosing(false)}
+          used={() => {
+            if (tab.url && !local) loadAgain(tab.id);
+          }}
+        />
       )}
-    </BrowserPage>
+    </>
+  );
+}
+
+/** The rest of what the browser does: the way out to the user's own, and their sign-ins. */
+function More({ url, choose }: { url: string; choose(): void }) {
+  const [open, setOpen] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
+  useDismiss(wrap, open, () => setOpen(false));
+  const link = useSignInLink();
+  const denied = useSignInsDenied();
+  const run = (work: () => void) => {
+    setOpen(false);
+    work();
+  };
+  return (
+    <span className="th-mn" ref={wrap}>
+      <button
+        className={`sq-btn${open ? ' is-on' : ''}`}
+        type="button"
+        aria-label="More for the browser"
+        title="More"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((now) => !now)}
+      >
+        <Icon name="more" size={16} />
+      </button>
+      {open && (
+        <div className="menu-pop" role="menu" aria-label="More for the browser">
+          <MenuItem
+            icon="external"
+            disabled={!url}
+            onClick={() => run(() => void openWebUrl(url).catch(reportUnscoped))}
+          >
+            Open in your default browser
+          </MenuItem>
+          <MenuItem
+            icon="key"
+            note={
+              link
+                ? denied
+                  ? `macOS didn’t hand over ${link.name}’s key`
+                  : `From ${link.name}`
+                : undefined
+            }
+            onClick={() => run(choose)}
+          >
+            {link ? 'Your sign-ins…' : 'Use your sign-ins…'}
+          </MenuItem>
+        </div>
+      )}
+    </span>
   );
 }
 
 /** A browser with no page yet: the local servers this thread started that still answer. */
-function Blank({ thread }: { thread: Thread }) {
+function Blank({ thread, choose }: { thread: Thread; choose(): void }) {
+  const link = useSignInLink();
+  /** The user's browser, while its sign-ins are not used here. */
+  const [browser, setBrowser] = useState<string>();
+  useEffect(() => {
+    if (link) return;
+    let left = false;
+    findBrowsers().then(
+      (found) => {
+        if (!left) setBrowser(found[0]?.browser);
+      },
+      (error: unknown) => console.debug('finding browsers:', error),
+    );
+    return () => {
+      left = true;
+    };
+  }, [link]);
   const here = useHostDirectory((hosts) => isLocal(thread, hosts));
   const [servers, setServers] = useState<string[]>([]);
   useEffect(() => {
@@ -184,6 +309,11 @@ function Blank({ thread }: { thread: Thread }) {
           {short(url)}
         </button>
       ))}
+      {browser && !link && (
+        <button className="web-ask" type="button" onClick={choose}>
+          Use your sign-ins from {browser}…
+        </button>
+      )}
     </div>
   );
 }

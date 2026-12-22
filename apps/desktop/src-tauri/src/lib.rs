@@ -51,6 +51,7 @@ mod page_preview;
 mod pinch;
 mod platform;
 mod retired_shared_profiles;
+mod sign_ins;
 mod simulator;
 mod single_instance;
 #[cfg(target_os = "macos")]

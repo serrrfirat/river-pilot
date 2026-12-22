@@ -134,6 +134,17 @@ link in a conversation of a thread on this computer. Every other web link you
 click there opens in your default browser, and with `defaultBrowser = true`
 the `localhost` ones do too.
 
+That browser can use the sign-ins of the one you already use: **More → Use your
+sign-ins…** in its address bar lists the sites you are signed in to in Dia,
+Chrome, Arc, Brave, Edge, Vivaldi or Chromium. Pick some, or every site. macOS
+asks for that browser's key (its "Safe Storage" item in the Keychain); **Always
+Allow** keeps it from asking each time River Pilot starts. From then on River
+Pilot reads the chosen sites' cookies when a page opens or reloads and when you
+come back to its window, so a new sign-in there works here too. **Stop using
+them** signs the browser out of those sites. Safari and Firefox are not
+supported, and a site that ties a sign-in to one browser, or keeps it outside
+its cookies, still asks you to sign in here.
+
 The setting covers what you open:
 
 - a web link you click in a chat message, a plan or brief, a Markdown or HTML

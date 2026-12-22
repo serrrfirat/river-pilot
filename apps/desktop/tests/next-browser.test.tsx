@@ -3,12 +3,18 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { anyBrowserPage, browserCall, hideBrowserPages } from '../src/BrowserPage';
-import { NEXT_BROWSER_KEY } from '../src/localHistory';
+import { NEXT_BROWSER_KEY, NEXT_SIGN_INS_KEY } from '../src/localHistory';
 import { loopbackUrl } from '../src/loopback';
 import { openLink } from '../src/openLink';
 import { BROWSER, besideOf, openBeside, resetBesideForTest } from '../src/next/artifacts/beside';
 import { BrowserButton } from '../src/next/browser/BrowserButton';
 import { BrowserPane, serversOf } from '../src/next/browser/BrowserPane';
+import {
+  keepInStep,
+  linkSignIns,
+  resetSignInsForTest,
+  stopUsing,
+} from '../src/next/browser/signIns';
 import {
   closeBrowser,
   openBrowser,
@@ -85,6 +91,8 @@ afterEach(async () => {
   resetBesideForTest();
   setFolded('artifact', false);
   sessionStorage.clear();
+  localStorage.clear();
+  resetSignInsForTest();
   document.body.innerHTML = '';
   delete document.documentElement.dataset.mac;
   vi.clearAllMocks();
@@ -203,4 +211,105 @@ it('takes every page off screen before the window changes face', async () => {
   expect(calls('browser_hide').map((args) => args?.id)).toEqual(['a']);
   expect(anyBrowserPage()).toBe(false);
   toggleBrowser('t1');
+});
+
+/** Answers for a made-up Dia; `sync` stands for reading its sign-ins. */
+const dia = (sync: () => Promise<unknown>) =>
+  host.invoke.mockImplementation(async (command) => {
+    if (command === 'sign_in_browsers') return [{ id: 'dia/Default', browser: 'Dia' }];
+    if (command === 'sign_in_sites') return ['github.com', 'figma.com'];
+    if (command === 'sign_in_sync') return sync();
+    return command === 'local_page_answers' ? true : null;
+  });
+const linkedTo = () => JSON.parse(localStorage.getItem(NEXT_SIGN_INS_KEY) ?? 'null') as unknown;
+const button = (words: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')].find((each) =>
+    each.textContent?.includes(words),
+  )!;
+const tap = (words: string) => act(async () => button(words).click());
+
+it('reads no sign-in until the user picks a site and asks for it', async () => {
+  dia(async () => ({ at: 5, cookies: 2, reload: false }));
+  openBrowser('t1');
+  await show(<BrowserPane thread={thread} />);
+  await tap('Use your sign-ins from Dia');
+  expect(button('Use sign-ins').disabled).toBe(true);
+  await tap('github.com');
+  expect(calls('sign_in_sync')).toEqual([]);
+  await tap('Use 1 sign-in');
+  expect(calls('sign_in_sync')).toEqual([
+    { source: 'dia/Default', sites: ['github.com'], since: null, asked: true, url: null },
+  ]);
+  expect(linkedTo()).toEqual({ source: 'dia/Default', name: 'Dia', sites: ['github.com'], at: 5 });
+  expect(document.querySelector('[role=dialog]')).toBeNull();
+});
+
+it('says what to do when macOS keeps the key, and changes nothing', async () => {
+  dia(() => Promise.reject({ kind: 'denied' }));
+  openBrowser('t1');
+  await show(<BrowserPane thread={thread} />);
+  await tap('Use your sign-ins from Dia');
+  await tap('Every site');
+  await tap('Use every sign-in');
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('choose Allow');
+  expect(linkedTo()).toBeNull();
+});
+
+it('signs out of the sites a new choice leaves out, and of all when stopped', async () => {
+  dia(async () => ({ at: 5, cookies: 2, reload: false }));
+  const choose = (sites: string[] | null) =>
+    linkSignIns({ source: 'dia/Default', name: 'Dia', sites });
+  await choose(['github.com', 'figma.com']);
+  expect(calls('sign_in_clear')).toEqual([]);
+  await choose(['figma.com']);
+  expect(calls('sign_in_clear')).toEqual([{ sites: ['github.com'] }]);
+  await choose(null);
+  expect(calls('sign_in_clear')).toHaveLength(1);
+  await choose(['figma.com']);
+  expect(calls('sign_in_clear').at(-1)).toEqual({ sites: null });
+  await stopUsing();
+  expect(calls('sign_in_clear').at(-1)).toEqual({ sites: ['figma.com'] });
+  expect(linkedTo()).toBeNull();
+});
+
+it('keeps in step without asking, and no more often than it needs to', async () => {
+  localStorage.setItem(
+    NEXT_SIGN_INS_KEY,
+    JSON.stringify({ source: 'dia/Default', name: 'Dia', sites: null, at: 7 }),
+  );
+  resetSignInsForTest();
+  dia(async () => ({ at: 9, cookies: 1, reload: true }));
+  expect(await keepInStep('https://github.com/')).toBe(true);
+  expect(await keepInStep('https://github.com/')).toBe(false);
+  expect(calls('sign_in_sync')).toEqual([
+    { source: 'dia/Default', sites: null, since: 7, asked: false, url: 'https://github.com/' },
+  ]);
+  expect(linkedTo()).toMatchObject({ at: 9 });
+  await keepInStep('', true);
+  expect(calls('sign_in_sync')).toHaveLength(2);
+});
+
+it('holds the first page for its sign-ins, but not for long', async () => {
+  localStorage.setItem(
+    NEXT_SIGN_INS_KEY,
+    JSON.stringify({ source: 'dia/Default', name: 'Dia', sites: null, at: 7 }),
+  );
+  resetSignInsForTest();
+  vi.useFakeTimers();
+  try {
+    let settle: (answer: unknown) => void = () => {};
+    dia(() => new Promise((resolve) => (settle = resolve)));
+    openBrowser('t1', 'https://github.com/');
+    await show(<BrowserPane thread={thread} />);
+    expect(document.body.textContent).toContain('Bringing your sign-ins from Dia');
+    expect(calls('browser_show')).toEqual([]);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+    expect(calls('browser_show')).toHaveLength(1);
+    expect(calls('browser_step')).toEqual([]);
+    // They come late: the page that opened without them loads again.
+    await act(async () => settle({ at: 9, cookies: 1, reload: true }));
+    expect(calls('browser_step')).toMatchObject([{ steps: 0 }]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

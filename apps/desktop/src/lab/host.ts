@@ -59,6 +59,22 @@ const accepted = new Set([
   'workflow wake_thread',
 ]);
 
+/** The sites the lab's made-up browsers are signed in to. */
+const SIGNED_IN = [
+  'github.com',
+  'figma.com',
+  'linear.app',
+  'notion.so',
+  'vercel.com',
+  'cloudflare.com',
+  'sentry.io',
+  'stripe.com',
+  'slack.com',
+  'npmjs.com',
+  'google.com',
+  'example.co.uk',
+];
+
 /**
  * Moves a thread as the host does, so a drag in the lab stays where it is
  * dropped: the family goes before the thread at `position` among the others
@@ -517,6 +533,24 @@ export function installHost(scene: Scene): LabReport {
       if (command === 'page_preview_close' && !(command in scene.commands)) return null;
       // Every local server answers but the one at port 9999.
       if (command === 'local_page_answers') return !String(args.url).includes(':9999');
+      // Made-up browsers and sites. The keys of the second are refused, as if the user said no.
+      if (command === 'sign_in_browsers')
+        return [
+          { id: 'dia/Default', browser: 'Dia' },
+          { id: 'chrome/Default', browser: 'Chrome' },
+        ];
+      if (command === 'sign_in_sites') return SIGNED_IN;
+      if (command === 'sign_in_clear') return null;
+      if (command === 'sign_in_sync')
+        return new Promise((resolve, reject) =>
+          setTimeout(
+            () =>
+              args.source === 'chrome/Default'
+                ? reject({ kind: 'denied' })
+                : resolve({ at: Date.now(), cookies: 12, reload: false }),
+            900,
+          ),
+        );
       // A clone takes a moment, then lands in ~/Projects as the host's would.
       if (command === 'clone_repository' && !(command in scene.commands)) {
         const name = repositoryName(String(args.repository ?? ''));

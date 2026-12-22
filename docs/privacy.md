@@ -106,6 +106,14 @@ The window itself loads nothing from the internet and contacts no
 analytics host: its content security policy allows only the app's own
 files and its connection to the app.
 
+The new app's browser can use the sign-ins of your own browser, only once you
+choose the sites ([Web links](settings.md#web-links)). Their cookies go from
+that browser's file on this Mac to River Pilot's browser and nowhere else, so
+each site gets its own as it would from your browser. They are not logged,
+given to agents, or sent to linked computers, and River Pilot hands them to
+its browser as cookies that end when it quits. It stores which browser and
+sites you chose; deleting local history forgets that.
+
 ## Phones
 
 Phones are off until you choose **Pair a phone**, and again once no phone is
