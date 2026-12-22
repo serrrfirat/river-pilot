@@ -33,6 +33,10 @@ pub enum Action {
     SelectThread {
         #[schemars(transform = thread_ref)]
         id: Option<String>,
+        /// The window shows the thread and no more: when it was last used
+        /// stays as it was.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        glance: bool,
     },
     SetModel {
         #[schemars(transform = thread_ref)]
@@ -605,7 +609,7 @@ impl Action {
 
     pub fn thread_id(&self) -> Option<&str> {
         match self {
-            Self::SelectThread { id } => id.as_deref(),
+            Self::SelectThread { id, .. } => id.as_deref(),
             Self::SetModel { id, .. }
             | Self::SetTitle { id, .. }
             | Self::SetUnread { id, .. }
@@ -902,9 +906,14 @@ pub(crate) async fn dispatch_with_receipt(
     authorize(&actor, &action)?;
     let state = &core.state;
     let mut action = match action {
-        Action::SelectThread { id: Some(id) } if state.store.lock().find_thread(&id)?.is_none() => {
+        Action::SelectThread { id: Some(id), .. }
+            if state.store.lock().find_thread(&id)?.is_none() =>
+        {
             tracing::debug!(%id, "selecting nothing: the selected thread was deleted");
-            Action::SelectThread { id: None }
+            Action::SelectThread {
+                id: None,
+                glance: false,
+            }
         }
         action => action,
     };
@@ -947,8 +956,8 @@ pub(crate) async fn dispatch_with_receipt(
         store.record(action.thread_id(), &record)?;
     }
     let result = match action {
-        Action::SelectThread { id } => {
-            if let Some(id) = &id {
+        Action::SelectThread { id, glance } => {
+            if let Some(id) = id.as_ref().filter(|_| !glance) {
                 let thread = state.store.lock().touch_thread(id)?;
                 crate::warps::emit_threads(core, std::slice::from_ref(&thread))?;
             }

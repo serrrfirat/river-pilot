@@ -33,6 +33,7 @@ import {
   useStartingChief,
 } from './data/firstRun';
 import { useSending } from './data/sending';
+import { useShown } from './data/shown';
 import { useShowChiefMood } from './ui/chief';
 import {
   closeSettings,
@@ -259,6 +260,7 @@ export function App() {
       : route.page === 'chief' && (route.tab ?? 'conversation') === 'conversation'
         ? chief?.id
         : undefined;
+  useShown(settings || guiding ? undefined : conversation);
   const browseFrom = conversation ?? chief?.id;
   const showBrowser = useCallback(
     (threadId: string, url?: string) => {

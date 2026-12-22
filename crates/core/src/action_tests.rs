@@ -163,6 +163,7 @@ fn agents_only_touch_their_own_thread() {
         },
         Action::SelectThread {
             id: Some("a".into()),
+            glance: false,
         },
         Action::SetConfig { patch: json!({}) },
         Action::SetUsage {},
@@ -655,10 +656,72 @@ async fn selecting_a_thread_closed_before_the_selection_arrived_selects_nothing(
     )
     .await
     .unwrap();
-    crate::action::dispatch(&core, Actor::User, Action::SelectThread { id: Some(id) })
+    crate::action::dispatch(
+        &core,
+        Actor::User,
+        Action::SelectThread {
+            id: Some(id),
+            glance: false,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(state.view.lock().selected, None);
+}
+
+/// A glance shows the thread, as a selection does, without counting as a use.
+#[tokio::test]
+async fn a_glance_selects_a_thread_and_keeps_when_it_was_last_used() {
+    let root = tempfile::tempdir().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let mut store = Store::open(root.path()).unwrap();
+    store
+        .create(
+            &id,
+            "Glance",
+            Workspace {
+                cwd: root.path().to_string_lossy().into_owned(),
+                repository: None,
+                branch: None,
+                head: None,
+                dirty: false,
+                observed_at: String::new(),
+                remote: None,
+            },
+        )
+        .unwrap();
+    let install = crate::app::Install {
+        root: root.path().to_owned(),
+        resource_dir: root.path().to_owned(),
+        system_config_dir: root.path().to_owned(),
+        version: "test".to_owned(),
+    };
+    let state = std::sync::Arc::new(
+        crate::app::State::new(install, store, Config::default(), None).unwrap(),
+    );
+    let core = crate::app::Core::new(
+        state.clone(),
+        std::sync::Arc::new(Collected::default()),
+        std::sync::Arc::new(crate::app::NoopPlatform),
+    );
+    let used = || state.store.lock().thread(&id).unwrap().last_used_at;
+    let before = used();
+    let select = |glance: bool| {
+        let action = json!({"action": "select_thread", "id": id, "glance": glance});
+        serde_json::from_value::<Action>(action).unwrap()
+    };
+
+    crate::action::dispatch(&core, Actor::User, select(true))
         .await
         .unwrap();
-    assert_eq!(state.view.lock().selected, None);
+    assert_eq!(state.view.lock().selected.as_deref(), Some(id.as_str()));
+    assert_eq!(used(), before);
+
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    crate::action::dispatch(&core, Actor::User, select(false))
+        .await
+        .unwrap();
+    assert!(used() > before);
 }
 
 #[derive(Debug, PartialEq)]
@@ -1672,6 +1735,7 @@ async fn only_the_users_own_choices_make_a_threads_model_theirs() -> anyhow::Res
         Actor::User,
         Action::SelectThread {
             id: Some(id.clone()),
+            glance: false,
         },
     )
     .await?;
@@ -1697,6 +1761,7 @@ async fn only_the_users_own_choices_make_a_threads_model_theirs() -> anyhow::Res
         Actor::User,
         Action::SelectThread {
             id: Some(id.clone()),
+            glance: false,
         },
     )
     .await?;

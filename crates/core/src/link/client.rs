@@ -1638,7 +1638,10 @@ impl Link {
     /// notifications the way it would for a selection of its own.
     pub fn select(&self, thread: Option<String>) {
         *self.selection.lock() = Some(Request::Act {
-            action: crate::action::Action::SelectThread { id: thread },
+            action: crate::action::Action::SelectThread {
+                id: thread,
+                glance: false,
+            },
         });
         self.send_focus();
     }
@@ -1679,7 +1682,7 @@ impl Link {
     fn shown(&self) -> Option<String> {
         match &*self.selection.lock() {
             Some(Request::Act {
-                action: crate::action::Action::SelectThread { id },
+                action: crate::action::Action::SelectThread { id, .. },
             }) => id.clone(),
             _ => None,
         }

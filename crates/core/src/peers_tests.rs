@@ -7767,7 +7767,10 @@ async fn a_shared_daemons_answer_is_cleaned_whatever_host_it_names() -> Result<(
                 &core,
                 host,
                 Request::Act {
-                    action: crate::action::Action::SelectThread { id: None },
+                    action: crate::action::Action::SelectThread {
+                        id: None,
+                        glance: false,
+                    },
                 },
             )
             .await

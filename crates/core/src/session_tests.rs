@@ -266,7 +266,10 @@ fn calls_the_user_waits_on_travel_on_control_and_large_replies_on_data() {
             thread: None,
         },
         Request::Act {
-            action: crate::action::Action::SelectThread { id: None },
+            action: crate::action::Action::SelectThread {
+                id: None,
+                glance: false,
+            },
         },
     ];
     for request in interactive {

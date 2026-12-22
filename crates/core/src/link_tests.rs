@@ -127,6 +127,7 @@ fn control_and_data_lines_round_trip_with_raw_payloads() {
         request: Request::Act {
             action: Action::SelectThread {
                 id: Some("t".into()),
+                glance: false,
             },
         },
         replay: false,
@@ -325,7 +326,10 @@ mod replay {
             (
                 2,
                 Request::Act {
-                    action: Action::SelectThread { id: None },
+                    action: Action::SelectThread {
+                        id: None,
+                        glance: false,
+                    },
                 },
             ),
         ];
@@ -596,7 +600,10 @@ mod replay {
         let client = ClientId::fresh();
         crate::link::serve::panic_hook::arm(&client, "act");
         let select = Request::Act {
-            action: Action::SelectThread { id: None },
+            action: Action::SelectThread {
+                id: None,
+                glance: false,
+            },
         };
         let outcomes = answers(&core, &client, vec![(41, select)], false).await?;
         // `answers`' client names nothing in its hello, so it is told the
@@ -718,7 +725,10 @@ mod replay {
         let mut replies = BufReader::new(client_read).lines();
         replies.next_line().await?.expect("the daemon's hello");
         let select = || Request::Act {
-            action: Action::SelectThread { id: None },
+            action: Action::SelectThread {
+                id: None,
+                glance: false,
+            },
         };
         crate::link::serve::panic_hook::arm(&client, "act");
         // Answers bounded only so the old code fails here instead of hanging.
@@ -820,7 +830,10 @@ mod replay {
             encode(&Line::Msg(ControlMsg::Call {
                 id: CallId(id),
                 request: Request::Act {
-                    action: Action::SelectThread { id: None },
+                    action: Action::SelectThread {
+                        id: None,
+                        glance: false,
+                    },
                 },
                 replay,
             }))

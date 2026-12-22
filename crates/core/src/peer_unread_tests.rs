@@ -311,6 +311,7 @@ async fn a_hub_viewing_a_peer_thread_reads_it_on_its_owner_and_marks_stick() -> 
         hub,
         Action::SelectThread {
             id: Some(thread.clone()),
+            glance: false,
         },
     )
     .await?;
@@ -370,6 +371,7 @@ async fn view(hub: &Core, thread: &str) -> Result<()> {
         hub,
         Action::SelectThread {
             id: Some(thread.to_owned()),
+            glance: false,
         },
     )
     .await?;

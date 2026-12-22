@@ -2007,7 +2007,12 @@ export type Action =
       need: string;
       version?: string;
     }
-  | { action: 'select_thread'; id: string | null }
+  | {
+      action: 'select_thread';
+      id: string | null;
+      /** Shown and no more: when the thread was last used stays as it was. */
+      glance?: boolean;
+    }
   | { action: 'fork_thread'; id: string; item?: string }
   | { action: 'fork_to_host'; id: string; item?: string; host: string }
   | {

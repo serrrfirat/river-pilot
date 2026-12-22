@@ -45,6 +45,8 @@ import type { WelcomeState } from '../../Welcome';
 export interface AppState {
   /** The rows and the snapshot are in: until then nothing says there is nothing. */
   ready: boolean;
+  /** Counts the times the connection to the host reopened. */
+  connection: number;
   threads: Thread[];
   /** Open items only: questions, approvals and alerts, and running tools. */
   items: Item[];
@@ -67,6 +69,7 @@ export interface AppState {
 
 const initial: AppState = {
   ready: false,
+  connection: 0,
   threads: [],
   items: [],
   queued: [],
@@ -292,6 +295,7 @@ export function followHost(): () => void {
         void retry();
       }),
       await listen('river-pilot-resync', () => {
+        set((current) => ({ connection: current.connection + 1 }));
         void loadHosts().catch(() => {});
         rowsStore.invalidate();
         void retry();
