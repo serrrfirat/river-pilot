@@ -2012,8 +2012,13 @@ async fn only_an_actor_that_may_save_a_provider_may_check_one() {
         let refused = crate::session::handle(&core, actor.clone(), check())
             .await
             .unwrap_err();
+        // A computer with no link here is told what it would need (`host_providers`).
+        let why = match actor {
+            crate::action::Actor::Peer(_) => "may change its providers",
+            _ => "Only this computer's user may check a provider",
+        };
         assert!(
-            format!("{refused:#}").contains("Only this computer's user may check a provider"),
+            format!("{refused:#}").contains(why),
             "{actor:?}: {refused:#}"
         );
         // Refused before anything was sent anywhere.
