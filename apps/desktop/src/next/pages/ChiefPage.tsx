@@ -8,7 +8,7 @@ import { BrowserPane } from '../browser/BrowserPane';
 import { LocalPages } from '../browser/LocalPages';
 import { Composer } from '../conversation/Composer';
 import { Conversation } from '../conversation/Conversation';
-import { isWorking, projectThreads, type Project } from '../data/model';
+import { workingIn, type Project } from '../data/model';
 import { go, type ChiefTab } from '../data/route';
 import { useApp } from '../data/store';
 import { ChiefAvatar } from '../ui/brand';
@@ -69,10 +69,7 @@ export function ChiefPage({
   const chiefId = chief?.id;
   const talk = useMemo(() => (chiefId ? <TalkButton threadId={chiefId} /> : null), [chiefId]);
   const waiting = needs.filter((need) => !need.dismissed).length;
-  const working = projects.reduce(
-    (total, project) => total + projectThreads(project).filter(isWorking).length,
-    0,
-  );
+  const working = workingIn(projects);
   const state = waiting
     ? ({ tone: 'warn', text: `${waiting} need you` } as const)
     : working

@@ -344,6 +344,10 @@ export function shapeOf(thread: Thread, alerts: number, parentTitle?: string): S
 export const isWorking = (thread: Thread) =>
   thread.status === 'running' || (thread.status === 'waiting' && !thread.sleep);
 
+/** How many of the projects' threads are working now. */
+export const workingIn = (projects: readonly Project[]) =>
+  projects.reduce((total, project) => total + projectThreads(project).filter(isWorking).length, 0);
+
 /** A thread's title as the app shows it. */
 export const titleOf = (thread: Pick<Thread, 'title' | 'untitled'>) =>
   thread.untitled || !thread.title.trim() ? 'New thread' : thread.title;

@@ -18,11 +18,12 @@ import { justDecided } from '../data/decisions';
 import { ApprovalBar, ApprovalEvidence, QuestionForm } from './AskForms';
 import { CardTalk, Outcome, TalkBox } from './CardTalk';
 import { QuickPick, quickOptions } from './QuickPick';
-import { projectOfThread, titleOf, type Project } from '../data/model';
+import { projectOfThread, titleOf, workingIn, type Project } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { Head } from '../ui/Head';
 import { Icon, type IconName } from '../ui/icons';
+import { AllClear } from './AllClear';
 import { ago } from '../ui/time';
 import { KIND_WORD, nameOf, scopeWords, useMemoryNotes } from './MemoryPage';
 
@@ -65,6 +66,9 @@ export function NeedsPage({
   const index = current ? keys.indexOf(current) : -1;
   const next = () => setOpen(keys[index + 1] ?? keys[index - 1]);
   const total = notices.length + waiting.length;
+  // Something waited here since the page opened: the last of it going is worth a tick.
+  const [had, setHad] = useState(false);
+  if (keys.length && !had) setHad(true);
 
   const need = listed.find((each) => each.id === current);
   const notice = notices.find((each) => `notice:${each.id}` === current);
@@ -146,18 +150,7 @@ export function NeedsPage({
           </section>
         </div>
       ) : (
-        <div className="th-body">
-          <div className="empty-state">
-            <span className="es-i">
-              <Icon name="check" size={22} stroke={2.2} />
-            </span>
-            <b>Nothing needs you</b>
-            <p>
-              What your orders keep for you lands here: decisions, approvals and questions, each
-              with what it takes to decide.
-            </p>
-          </div>
-        </div>
+        <AllClear working={workingIn(projects)} cleared={had} />
       )}
     </>
   );
