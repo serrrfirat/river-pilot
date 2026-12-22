@@ -1249,8 +1249,8 @@
   box-shadow: 0 0 0 1px var(--field);
 }
 .rp .composer-mention.composer-brief {
-  background: var(--okbg);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 35%, transparent);
+  background: var(--live-bg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--live) 35%, transparent);
 }
 .rp .composer-chip-thumbnail {
   position: absolute;
@@ -2361,5 +2361,5 @@
 .rp .left-off::after {
   content: '';
   flex: 1;
-  border-top: 1.5px solid var(--ok);
+  border-top: 1.5px solid var(--chief-ink);
 }

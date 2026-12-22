@@ -8,10 +8,14 @@
 :root[data-surface='next'] body {
   --brand-ink: #000;
   --chief-ink: color-mix(in srgb, var(--brand) 62%, #000);
+  /* what is at work or new, in words and on a ground of its own: --ok is for what went well */
+  --live: color-mix(in srgb, var(--brand) 48%, #000);
+  --live-bg: color-mix(in srgb, var(--brand) 16%, transparent);
 }
 :root[data-theme='dark'] .rp,
 :root[data-theme='dark'][data-surface='next'] body {
   --chief-ink: var(--brand);
+  --live: var(--brand);
 }
 :root[data-accent='sky'] .rp,
 :root[data-accent='sky'][data-surface='next'] body {

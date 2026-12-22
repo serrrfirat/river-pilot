@@ -1072,8 +1072,8 @@
   font-size: 12.5px;
   font-weight: 600;
   white-space: nowrap;
-  background: var(--okbg);
-  color: var(--ok);
+  background: var(--live-bg);
+  color: var(--live);
   font-variant-numeric: tabular-nums;
 }
 .rp .state.is-idle {
@@ -1221,7 +1221,7 @@
 }
 .rp .step.is-now .step-node {
   background: var(--brand);
-  box-shadow: 0 0 0 3px var(--okbg);
+  box-shadow: 0 0 0 3px var(--live-bg);
 }
 .rp .step .i {
   color: var(--mute);
@@ -4736,7 +4736,7 @@
   background: rgb(245 165 36 / 0.13);
 }
 .rp .srow.is-new {
-  background: var(--okbg);
+  background: var(--live-bg);
 }
 .rp .srow.is-open {
   flex-direction: column;
@@ -5737,8 +5737,8 @@
   color: var(--ok);
 }
 .rp .hc-st.is-run {
-  background: var(--okbg);
-  color: var(--ok);
+  background: var(--live-bg);
+  color: var(--live);
 }
 .rp .hc-st.is-merged {
   background: var(--mergedbg);
