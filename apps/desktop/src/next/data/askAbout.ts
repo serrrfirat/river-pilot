@@ -43,12 +43,15 @@ export function aboutNeed(
     headline,
     project,
     shown,
+    pr,
   }: {
     kind: string;
     headline: string;
     project?: string;
     /** What the card shows in place of its own words, such as a proposed memory as it stands. */
     shown?: string;
+    /** The pull request it is about, linked so the Chief can read it, or merge it when told to. */
+    pr?: string;
   },
 ): string {
   const from = `[${linkWords(need.threadTitle || 'its thread')}](thread:${need.threadId})`;
@@ -59,6 +62,7 @@ export function aboutNeed(
       `**${headline}**`,
       need.blockedOn && !words.includes(need.blockedOn) ? need.blockedOn : '',
       words,
+      pr && !words.includes(pr) ? pr : '',
     ].filter(Boolean),
   );
 }

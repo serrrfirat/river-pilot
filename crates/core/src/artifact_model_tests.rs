@@ -19,7 +19,7 @@ use crate::{
 
 /// A Responses endpoint that answers every request with `reply` and keeps
 /// each request's body.
-fn text_model(reply: &'static str) -> Result<(ModelServer, Arc<Mutex<Vec<Value>>>)> {
+pub(crate) fn text_model(reply: &'static str) -> Result<(ModelServer, Arc<Mutex<Vec<Value>>>)> {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let recorded = requests.clone();
     let server = ModelServer::start("page-model", move |mut stream| {

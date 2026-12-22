@@ -10984,6 +10984,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "read_artifact_file"
             | "ask_artifact_model"
             | "artifact_tool"
+            | "pr_rundown"
             | "start_voice_call"
             | "voice_talk"
             | "voice_transcribe"

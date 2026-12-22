@@ -155,9 +155,11 @@ struct DeclaredNeedInput {
     /// Required for a decision: one sentence naming what the user must do or provide.
     #[serde(default)]
     blocked_on: Option<String>,
-    /// For a decision, always: a short paragraph the user can decide from
-    /// without opening the thread: the situation, the problem, and the fix
-    /// you propose. Show what the decision turns on here, as a Markdown
+    /// Always: a short paragraph the user can decide from without opening
+    /// the thread or GitHub, in plain words. For a decision, the situation,
+    /// the problem, and the fix you propose; for a pull request, what
+    /// changes for the people who use the product, what was wrong before,
+    /// and why it needs the user now. Show what the decision turns on here, as a Markdown
     /// image or a link, instead of saying where in the thread it is.
     /// Optional only so callers from before it keep working.
     #[serde(default)]
@@ -241,9 +243,11 @@ pub struct DeclaredNeed {
     /// Required for a decision: one sentence naming what the user must do or provide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked_on: Option<String>,
-    /// For a decision, always: a short paragraph the user can decide from
-    /// without opening the thread: the situation, the problem, and the fix
-    /// you propose. Show what the decision turns on here, as a Markdown
+    /// Always: a short paragraph the user can decide from without opening
+    /// the thread or GitHub, in plain words. For a decision, the situation,
+    /// the problem, and the fix you propose; for a pull request, what
+    /// changes for the people who use the product, what was wrong before,
+    /// and why it needs the user now. Show what the decision turns on here, as a Markdown
     /// image or a link, instead of saying where in the thread it is.
     /// Optional only so callers from before it keep working.
     #[serde(default, skip_serializing_if = "Option::is_none")]

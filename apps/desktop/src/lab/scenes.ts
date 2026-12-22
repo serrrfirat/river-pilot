@@ -54,6 +54,7 @@ import {
 import { claudeAccountLab } from './fixtures/claudeAccount';
 import { claudeArtifactsLab } from './fixtures/claudeArtifacts';
 import { dailyLab } from './fixtures/daily';
+import { pullNeeds, pullReads } from './fixtures/pullRequests';
 import { memoryLab } from './fixtures/memory';
 import { decisionsLab } from './fixtures/decisions';
 import { usageAnalytics, usageProviders } from './fixtures/usage';
@@ -1239,6 +1240,22 @@ function dailyScene(): Scene {
       },
       act: lab.act,
     },
+  };
+}
+
+/** Needs you with only pull requests waiting, each told on its card. */
+function needsPullsScene(): Scene {
+  const base = populated();
+  const snapshot = base.commands.snapshot as StartupSnapshot;
+  const owner =
+    snapshot.threads.find((thread) => !thread.delegate && !thread.parent) ?? snapshot.threads[0];
+  return {
+    ...base,
+    about:
+      'Pull requests in Needs you (open with &app=next): one with a rundown written from its description, one that leads with the description itself, one its thread explained, and one that came with no description.',
+    destination: 'inbox',
+    threads: { ...base.threads, '': { ...base.threads[''], ...pullReads } },
+    commands: { ...base.commands, snapshot: { ...snapshot, needsHuman: pullNeeds(owner) } },
   };
 }
 
@@ -2609,6 +2626,7 @@ export const scenes = {
       },
     },
   ),
+  'needs-pulls': needsPullsScene(),
   'needs-fixes': scene(
     'Two cards only the user can act on: a sign-in that ran out, and a used-up limit that stopped a thread.',
     {

@@ -30,8 +30,11 @@ pub struct Board {
     /// decision: one sentence naming what the user must do or provide.
     #[serde(default)]
     pub blocked_on: Option<String>,
-    /// decision: a short paragraph the user can decide from without opening the thread: the
-    /// situation, the problem, and the fix you propose. Show what the decision turns on here, as
+    /// Always: a short paragraph the user can decide from without opening the thread or GitHub.
+    /// decision: the situation, the problem, and the fix you propose. merge: what changes for the
+    /// people who use the product, what was wrong before, and why it needs the user now. Plain
+    /// words for someone who has not followed the work: no plan, thread or commit IDs, no names
+    /// of tests, jobs, files or branches, and no shorthand from the thread. Show what the decision turns on here, as
     /// a Markdown image or a link, instead of saying where in the thread it is.
     #[serde(default)]
     pub context: Option<String>,

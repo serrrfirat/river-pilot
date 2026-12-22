@@ -157,6 +157,7 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("attach_pr", Replay::Unsafe),
     ("detach_pr", Replay::Unsafe),
     ("pr_preview", Replay::Safe),
+    ("pr_rundown", Replay::Safe),
     ("github_repositories", Replay::Safe),
     ("github_commits", Replay::Safe),
     ("pr_status", Replay::Unsafe),
@@ -3602,6 +3603,10 @@ async fn execute_inner(
             let classify_not_pr = input["classifyNotPr"].as_bool().unwrap_or(false);
             crate::pr_mentions::preview_with_cache(core, url, force, classify_not_pr).await?
         }
+        "pr_rundown" if agent || peer_policy.is_some() => {
+            bail!("Only a Needs-you card asks for a pull request's rundown")
+        }
+        "pr_rundown" => crate::pr_rundown::pr_rundown(core, required(&input, "url")?).await?,
         "github_repositories" => {
             let owner = crate::github_repositories::owner(required(&input, "owner")?)?;
             let cwd = state.root.to_string_lossy().into_owned();
@@ -3818,6 +3823,7 @@ async fn execute_inner(
         "read_brief",
         "pr_index",
         "pr_preview",
+        "pr_rundown",
         "github_repositories",
         "github_commits",
         "revisions",

@@ -1341,6 +1341,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS milestone_revisions(id TEXT REFERENCES milestones(id), revision INTEGER, body TEXT NOT NULL, PRIMARY KEY(id,revision));
             CREATE TABLE IF NOT EXISTS prs(id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id), body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pr_preview_cache(url TEXT PRIMARY KEY, kind TEXT NOT NULL, body TEXT NOT NULL, checked_at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pr_rundowns(url TEXT PRIMARY KEY, source TEXT NOT NULL, text TEXT NOT NULL, written_at TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS pr_preview_cache_checked ON pr_preview_cache(checked_at);
             CREATE TABLE IF NOT EXISTS human_decisions(id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id), body TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS human_decisions_url ON human_decisions(json_extract(body,'$.url'));

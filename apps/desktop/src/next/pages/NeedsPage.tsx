@@ -18,6 +18,7 @@ import { justDecided } from '../data/decisions';
 import { ApprovalBar, ApprovalEvidence, QuestionForm } from './AskForms';
 import { CardTalk, Outcome, TalkBox } from './CardTalk';
 import { QuickPick, quickOptions } from './QuickPick';
+import { PrBar, PrBrief, usePrWords } from './PrCard';
 import { projectOfThread, titleOf, workingIn, type Project } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { transcripts, useApp } from '../data/store';
@@ -199,11 +200,13 @@ function NeedDecision({
   // A decision with a few short options is a row of buttons, unless the user wants the whole form.
   const [inWords, setInWords] = useState(false);
   const quick = question && !approval && !inWords ? quickOptions(need, question) : undefined;
+  const pull = usePrWords(need);
   const about = aboutNeed(need, {
     kind,
     headline: headline(need, proposal),
     project: project?.name,
-    shown: proposal?.text,
+    shown: proposal?.text ?? pull?.lead,
+    pr: pull?.url,
   });
   return (
     <FileThread value={need.threadId}>
@@ -251,7 +254,7 @@ function NeedDecision({
             </div>
           )
         )}
-        {need.pr && <PrEvidence need={need} />}
+        {pull && <PrBrief need={need} words={pull} />}
         {question && approval && <ApprovalEvidence item={question} />}
         {question && quick && (
           <>
@@ -300,10 +303,19 @@ function NeedDecision({
         <MemoryBar note={proposal} onDone={onDone} />
       ) : question && approval ? (
         <ApprovalBar item={question} to={need.threadTitle} onDone={onDone} />
-      ) : question ? null : (
+      ) : question ? null : need.kind === 'pr_approval' && pull ? (
+        <PrBar need={need} url={pull.url} onDone={onDone} />
+      ) : (
         <PlainBar need={need} onDone={onDone} />
       )}
-      <TalkBox about={about} />
+      <TalkBox
+        about={about}
+        placeholder={
+          need.kind === 'pr_approval' && need.action === 'merge'
+            ? 'Say “merge it”, or ask your Chief of Staff'
+            : undefined
+        }
+      />
     </FileThread>
   );
 }
@@ -389,39 +401,7 @@ function MemoryBar({ note, onDone }: { note: MemoryNote; onDone(): void }) {
   );
 }
 
-function PrEvidence({ need }: { need: HumanNeed }) {
-  const pr = need.pr!;
-  const url = safeWebUrl(pr.url);
-  return (
-    <div className="ev-grid">
-      <div className="box ev">
-        <header>
-          <Icon name="pr" size={14} />
-          Pull request
-          {need.action && <span>{need.action}</span>}
-        </header>
-        <div className="bx">
-          <div className="ev-row">
-            <span>
-              #{pr.number} {pr.title}
-            </span>
-            {url && (
-              <button
-                className="link"
-                type="button"
-                onClick={() => void openWebUrl(url).catch(reportUnscoped)}
-              >
-                Open on GitHub
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** A decision with no question, an action to do, or a pull request: open it, or say it's done. */
+/** A decision with no question, or an action to do: open it, or say it's done. */
 function PlainBar({ need, onDone }: { need: HumanNeed; onDone(): void }) {
   const url = safeWebUrl(need.url, { httpsOnly: true }) ?? (need.pr && safeWebUrl(need.pr.url));
   const action = need.declaredKind === 'action';

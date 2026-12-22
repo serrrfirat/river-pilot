@@ -99,8 +99,11 @@ waits on the answer, note it in the scratchpad, and keep working.
 
 `notify_user` accepts `priority: "fyi"`, `"normal"`, or `"urgent"`
 according to the user's policy. Use `needs` with `kind: "pr_approval"`, a
-title, and the PR URL for approval or merge handoffs; attach the owned PR
-for verified chips. PR approval needs clear when the PR closes or merges;
+title, a `context` and the PR URL for approval or merge handoffs; attach
+the owned PR for verified chips. The user decides from the card, not from
+GitHub: `context` says in two to four plain sentences what changes for the
+people who use the product, what was wrong before, and why it needs the
+user now. PR approval needs clear when the PR closes or merges;
 decisions clear when answered.
 
 A completed thread-called request needs a final reply. River Pilot routes it to

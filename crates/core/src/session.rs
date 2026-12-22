@@ -575,6 +575,10 @@ impl Request {
             Self::Workflow { operation, .. } if operation == "ask_artifact_model" => {
                 crate::artifact_model::TIMEOUT.as_secs() + 15
             }
+            // GitHub's read first, then the model's writing.
+            Self::Workflow { operation, .. } if operation == "pr_rundown" => {
+                crate::pr_rundown::TIMEOUT.as_secs() + 30
+            }
             Self::Workflow { operation, .. } if operation == "start_voice_call" => {
                 crate::voice_call::TIMEOUT.as_secs() + 15
             }

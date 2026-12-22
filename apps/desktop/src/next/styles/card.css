@@ -219,3 +219,97 @@
     transition: none;
   }
 }
+
+/* A pull request told in words: what changes, how it stands, its own description folded */
+.rp .prb {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  max-width: 66ch;
+  margin-top: 12px;
+}
+.rp .prb-lead {
+  font-size: 15px;
+  line-height: 1.6;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+.rp .prb-lead.is-none {
+  color: var(--mid);
+}
+.rp .prb > .ic-sk {
+  align-self: stretch;
+}
+.rp .prb-now {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.rp .prb-now > .i {
+  margin-top: 3px;
+  color: var(--mute);
+}
+.rp .prb-now.is-ok > .i {
+  color: var(--ok);
+}
+.rp .prb-now.is-bad > .i {
+  color: var(--bad);
+}
+.rp .prb-now small {
+  font-size: inherit;
+  color: var(--mute);
+}
+.rp .prb-own {
+  align-self: stretch;
+}
+.rp .prb-own > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  margin-left: -4px;
+  padding: 0 8px 0 4px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  color: var(--mid);
+}
+.rp .prb-own > button:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+.rp .prb-own > button > .i {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rp .prb-own.is-open > button > .i {
+  transform: rotate(90deg);
+}
+.rp .prb-own > .md-body {
+  margin-top: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.rp .prb-own > .md-body :is(h1, h2, h3, h4) {
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .prb-own > button > .i {
+    transition: none;
+  }
+}
+/* What the thread wrote about its pull request reads as the rundown does. */
+.rp .dec-ctx:has(+ .prb) {
+  margin-top: 12px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--ink);
+}

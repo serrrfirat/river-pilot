@@ -318,6 +318,9 @@ mod pr_poller_tests;
 pub mod pr_report;
 #[cfg(test)]
 mod pr_report_tests;
+pub mod pr_rundown;
+#[cfg(test)]
+mod pr_rundown_tests;
 #[cfg(test)]
 mod pr_tests;
 pub(crate) mod private_file;

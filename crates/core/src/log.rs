@@ -178,6 +178,9 @@ pub const LOCAL: &[&str] = &[
     // Per-host cache of GitHub PR previews and non-PR misses for the thread PRs
     // side panel (`crate::pr_mentions`); never replicated.
     "pr_preview_cache",
+    // What each pull request changes in plain words, written on this host for
+    // its Needs-you cards (`crate::pr_rundown`).
+    "pr_rundowns",
     // The phones paired with this daemon (`crate::phone_pairing`): each
     // pairs with one daemon, never with its peers.
     "paired_phones",

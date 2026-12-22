@@ -203,7 +203,15 @@ that warp in your conversation.
 Something only the user can do is a decision too: ask it as a question the
 user answers once it is done.
 `resolve_need` withdraws a decision that no longer applies. Use
-`kind: "pr_approval"` with the PR URL for merge handoffs.
+`kind: "pr_approval"` with the PR URL for merge handoffs, and say in its
+`context` what changes for the people who use the product, what was wrong
+before, and why it needs the user now.
+
+The user decides from the card alone, so write each one for someone who has
+not followed the work: no plan, thread or commit IDs, no names of tests, jobs,
+files or branches, and no shorthand from the thread. Not "May I rerun the
+failed emulated-journey jobs on #2119?" but "May I run the failed sign-up
+checks once more?", with what they check and why they failed in `context`.
 
 Answer another thread's question with `answer_question` only within a grant
 the user delegated; otherwise ask the user and tell the worker that item is
