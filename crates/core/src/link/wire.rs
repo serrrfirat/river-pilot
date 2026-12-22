@@ -291,6 +291,15 @@ pub const NEXT_MESSAGE_DEBUG: &str = "next_message_debug";
 /// Can toggle automatic background next-message prefetch on the daemon.
 pub const NEXT_MESSAGE_PREFETCH: &str = "next_message_prefetch";
 
+/// A daemon capability: it runs the `schedule` workflow, work its threads
+/// start by themselves at set times (`crate::schedules`).
+pub const SCHEDULES: &str = "schedules";
+
+/// Starts a capability that names the time zone a daemon's computer is in,
+/// as `timezone:Europe/Berlin`: "at 9" said on that computer to a thread of
+/// a server it links to means 9 there (`crate::schedules::user_timezone`).
+pub const TIMEZONE_CAPABILITY_PREFIX: &str = "timezone:";
+
 /// A daemon capability: it runs the `thread_diff` workflow, so a window may
 /// show a thread's Changes tab.
 pub const THREAD_DIFF: &str = "thread_diff";

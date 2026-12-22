@@ -782,6 +782,7 @@ impl Store {
             "setup": thread.setup,
             "sleep": thread.sleep,
             "reminder": thread.reminder,
+            "schedules": thread.schedules,
             "retry": thread.retry,
             "unresolvedWork": self.unresolved_work_for(id, threads, caller, restricted_remote)?,
             "requests": requests,

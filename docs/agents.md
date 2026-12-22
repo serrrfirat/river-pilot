@@ -191,6 +191,29 @@ a thread that acts for you can see whether a sleeping worker will
 wake on its own. **Wake now** on an idle thread with an open task delivers
 the reminder at once; on a pure reminder it cancels the sleep.
 
+### Schedules
+
+The `schedule` tool saves work a thread starts by itself: once, on days of
+the week or month, or every so many minutes (5 at least). A thread holds up to
+20, idle or persistent. The user asks for one in words; the agent saves it,
+and `op: "list"`, `update`, `pause`, `resume`, `remove` and `run` (now) do the
+rest. A thread that acts for the user lists and changes every thread's, on
+every linked computer; another thread only its own.
+
+A schedule is part of its thread's row, so the host that runs the thread keeps
+the time and starts the turn, whether or not any other computer is on
+([Hosts](hosts.md#schedules-on-other-hosts)). Each run is a scheduled request
+(`Reminder: <prompt>`), once per time:
+
+- A time that passed while the host was off or asleep runs once when it is
+  back, and the request says it is late.
+- A run is skipped while the thread is still on the last one, so a paused or
+  slow thread never piles them up.
+- A closed thread keeps its schedules and runs none until it is reopened. A
+  fork starts without them, and a worktree with schedules is not cleaned up.
+- Times are read in the user's time zone, which a linked computer tells a
+  server, and follow daylight saving.
+
 ## Briefs
 
 A brief is a Markdown document an agent writes for the user to keep and

@@ -2094,6 +2094,7 @@ pub const DIAL_CAPABILITIES: &[&str] = &[
     link::DATA_CALLS,
     link::KEEP_AWAKE_STATE,
     link::CLOSE_IF_UNTITLED,
+    link::SCHEDULES,
     link::THREAD_DIFF,
     link::THREAD_PRS,
     link::RESOLVED_DECISIONS,
@@ -2135,6 +2136,10 @@ pub fn dial_capabilities() -> Vec<String> {
             crate::modules::supported_thread_flags()
                 .into_iter()
                 .map(|flag| crate::link::thread_flag_capability(&flag)),
+        )
+        .chain(
+            crate::schedules::own_timezone()
+                .map(|zone| format!("{}{zone}", link::TIMEZONE_CAPABILITY_PREFIX)),
         )
         .collect()
 }

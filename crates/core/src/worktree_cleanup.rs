@@ -423,6 +423,10 @@ pub(crate) fn busy(store: &Store, thread: &Thread) -> Result<Option<String>> {
             "its thread's workspace setup has not finished"
         } else if thread.sleep.is_some() || thread.reminder.is_some() {
             "its thread is asleep until a set time"
+        } else if !thread.schedules.is_empty()
+            && thread.placement != crate::model::Placement::Retired
+        {
+            "its thread has scheduled work"
         } else if !store.queued(Some(id))?.is_empty() {
             "its thread has queued messages"
         } else if !store.requests(id, RequestState::Active)?.is_empty()

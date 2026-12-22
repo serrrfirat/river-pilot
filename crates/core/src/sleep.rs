@@ -928,6 +928,10 @@ pub fn check_due(core: &Core) {
     if let Err(error) = crate::memory_agent::dream_if_due(core) {
         tracing::warn!(error = %format!("{error:#}"), "asking the memory agent to dream");
     }
+    // Work the user asked for at set times.
+    if let Err(error) = crate::schedules::run_due(core) {
+        tracing::warn!(error = %format!("{error:#}"), "starting scheduled work");
+    }
     // The thread acting for the user writes each morning's Daily inbox.
     if let Err(error) = crate::daily_inbox::inbox_if_due(core) {
         tracing::warn!(error = %format!("{error:#}"), "asking for the Daily inbox");

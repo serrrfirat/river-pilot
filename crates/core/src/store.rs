@@ -1407,6 +1407,7 @@ impl Store {
             CREATE INDEX IF NOT EXISTS thread_sleep_deadline ON threads(json_extract(body,'$.sleep.until')) WHERE json_extract(body,'$.sleep.pending')=0 AND json_extract(body,'$.status')='idle';
             CREATE INDEX IF NOT EXISTS threads_sleep_until ON threads(json_extract(body,'$.sleep.until')) WHERE json_extract(body,'$.sleep.until') IS NOT NULL;
             CREATE INDEX IF NOT EXISTS threads_reminder_until ON threads(json_extract(body,'$.reminder.until')) WHERE json_extract(body,'$.reminder.until') IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS threads_schedule_due ON threads(json_extract(body,'$.scheduleDue')) WHERE json_extract(body,'$.scheduleDue') IS NOT NULL;
             CREATE INDEX IF NOT EXISTS threads_nudge_due ON threads(json_extract(body,'$.nudge.due')) WHERE json_extract(body,'$.nudge.due') IS NOT NULL;
             CREATE INDEX IF NOT EXISTS threads_deleted ON threads(id) WHERE json_extract(body,'$.deleted')=1;
             CREATE INDEX IF NOT EXISTS threads_unread ON threads(id) WHERE json_extract(body,'$.unread')=1 AND json_extract(body,'$.placement')!='retired';
@@ -3626,6 +3627,8 @@ impl Store {
             retire_on_idle: false,
             sleep: None,
             reminder: None,
+            schedules: Vec::new(),
+            schedule_due: None,
             style: crate::style::ThreadStyle::default(),
             publication: None,
             published: None,
@@ -3915,6 +3918,8 @@ impl Store {
         thread.draft.clear();
         thread.document.clear();
         thread.scratchpad.clear();
+        thread.schedules.clear();
+        thread.schedule_due = None;
         let body = serde_json::to_string(&thread)?;
         let flagged = !thread.flags.is_empty();
         let has_shares =
@@ -4517,6 +4522,7 @@ impl Store {
                     && thread.instructions_file.is_none()
                     && thread.sleep.is_none()
                     && thread.reminder.is_none()
+                    && thread.schedules.is_empty()
                     && [
                         &thread.draft,
                         &thread.instructions,

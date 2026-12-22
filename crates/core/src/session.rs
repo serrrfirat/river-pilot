@@ -754,6 +754,9 @@ impl Request {
             Request::Workflow { operation, .. } if operation == "pr_preview" => {
                 Some(crate::link::PR_PREVIEW)
             }
+            Request::Workflow { operation, .. } if operation == "schedule" => {
+                Some(crate::link::SCHEDULES)
+            }
             Request::Workflow { operation, .. } if operation == "thread_diff" => {
                 Some(crate::link::THREAD_DIFF)
             }
@@ -1898,7 +1901,7 @@ struct PeerErrorContext<'a> {
 /// ownership, central filter, root, and UUID backstop checks.
 fn is_mutating_workflow_op(operation: &str, input: &Value) -> bool {
     match operation {
-        "board" | "watch" => input["op"].as_str() != Some("list"),
+        "board" | "watch" | "schedule" => input["op"].as_str() != Some("list"),
         "warp" => !matches!(input["op"].as_str(), Some("list" | "wait")),
         "answer_question" => input["action"].as_str() != Some("read"),
         crate::tools::SHARE_ARTIFACT | crate::tools::TEAM_SHARE => input["op"] != "list",

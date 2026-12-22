@@ -378,6 +378,18 @@ thread titled `<title> (from <host>)`, forked at the common prefix so
 neither history is lost. A thread running locally refuses imports until it
 stops.
 
+### Schedules on other hosts
+
+Work scheduled on a thread (the `schedule` tool,
+[Agents](agents.md#schedules)) runs on the thread's own host, so a server
+keeps to its times while your laptop is closed. Any linked computer lists it
+from its copy of the thread. A change made elsewhere is passed on to the
+thread's host, which must be linked and on a build with the `schedules`
+capability; an older one refuses and says to update. "At 9" means 9 in the
+time zone of the computer the user works on, which the link tells the server.
+The host has to be on at that time; otherwise the work starts once when it is
+back.
+
 ## Moving a store to a new machine
 
 `river-pilot-daemon snapshot <out>` writes a checkpointed, vacuumed, zstd

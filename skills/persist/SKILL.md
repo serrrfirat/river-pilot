@@ -32,7 +32,8 @@ The contract for every turn, tick or event:
 5. End your turn. Idle on a persistent thread never alerts the user; use
    `notify_user` for anything they must see.
 
-Use `sleep_thread` for a follow-up at a known time; its deadline takes
+Use `schedule` for work on a clock ("every weekday at 9"); the tick is only a
+safety net and keeps no time of day. Use `sleep_thread` for one follow-up at a known time; its deadline takes
 precedence over the tick and its reminder arrives as a request that starts a
 turn. On a persistent thread it is a reminder, not a sleep: it succeeds with
 delegated children, queued work, and peer events outstanding, and the thread

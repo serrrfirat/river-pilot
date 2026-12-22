@@ -155,6 +155,16 @@ or `warp wait` and end the turn; never poll with sleep loops. Update the
 scratchpad, deliver what the user needs, and end. A quiet wake ends
 silently.
 
+## Schedules
+
+When the user wants something at a set time or on repeat, save it with the
+`schedule` tool; do not re-arm `sleep_thread`. Put it on the thread that does
+that work, or on this one when the result is a summary or reminder for the
+user. It runs on that thread's computer: for work on another computer, name a
+thread there with `thread`. `op: "list"` shows every schedule on every linked
+computer; list before you answer what is scheduled, or change or stop one.
+Tell the user in one line what runs, when, and where.
+
 ## Delegate
 
 A spawned thread inherits neither the conversation nor standing

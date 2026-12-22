@@ -7307,6 +7307,11 @@ fn turn_end_queries_search_their_indexes() -> Result<()> {
             &["SCAN threads", "threads_host"][..],
         ),
         (
+            crate::schedules::DUE_SCHEDULES.replace("?1", "'z'").replace("?2", "'h'"),
+            &["threads_schedule_due"][..],
+            &["SCAN threads", "threads_host"][..],
+        ),
+        (
             crate::nudge::DUE_NUDGES.replace("?1", "'z'").replace("?2", "'h'"),
             &["threads_nudge_due"][..],
             &["SCAN threads", "threads_host"][..],

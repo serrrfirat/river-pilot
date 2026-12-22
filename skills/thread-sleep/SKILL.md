@@ -15,6 +15,10 @@ Without one, River Pilot shows the reminder, marks the thread unread, and uses i
 normal notification settings; no agent turn starts, no tools run, no queued
 work is dispatched, and no peer event is sent.
 
+For work that should run by itself at a set time, or that repeats ("every
+Monday", "each morning", "every two hours"), use the `schedule` tool instead:
+River Pilot keeps the repeat and starts a turn each time.
+
 1. Call `read_thread` and read `localTime`. Interpret relative dates in that
    local timezone, not UTC. “Tomorrow morning” means tomorrow at 9:00 AM.
    For another unclear time, ask the user. Respect timezone changes and daylight

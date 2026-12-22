@@ -973,6 +973,8 @@ pub(crate) fn fresh_identity(thread: &mut Thread) {
     // Nothing armed for the source wakes the copy.
     thread.sleep = None;
     thread.reminder = None;
+    thread.schedules.clear();
+    thread.schedule_due = None;
     thread.retry = None;
     thread.nudge = None;
     thread.persistent = None;

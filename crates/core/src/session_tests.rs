@@ -10901,6 +10901,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "share_byo"
             | "share_artifact"
             | "sleep_thread"
+            | "schedule"
             | "thread_instructions"
             | "set_thread_instructions"
             | "scratchpad"

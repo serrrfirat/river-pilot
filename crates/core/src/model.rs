@@ -117,6 +117,13 @@ pub struct Thread {
     /// keep waking the thread until it fires.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminder: Option<ThreadReminder>,
+    /// Work this thread starts by itself at set times (`schedules.rs`). Kept
+    /// while the thread is retired, when none of it runs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schedules: Vec<crate::schedules::Schedule>,
+    /// When the first of `schedules` that is not paused is due.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule_due: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<ThreadRetry>,
     /// Why the last turn failed, when River Pilot can recover from it on its own

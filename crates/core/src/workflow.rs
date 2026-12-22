@@ -61,6 +61,7 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("set_thread_instructions", Replay::Unsafe),
     ("scratchpad", Replay::Unsafe),
     ("wake_thread", Replay::Unsafe),
+    ("schedule", Replay::Unsafe),
     ("persist", Replay::Unsafe),
     ("delegate", Replay::Unsafe),
     ("warp", Replay::Unsafe),
@@ -263,6 +264,7 @@ const AGENT_OPERATIONS: &[&str] = &[
     "switch_workspace",
     "sleep_thread",
     "wake_thread",
+    "schedule",
     "persist",
     "chatgpt",
     "create_plan",
@@ -1503,6 +1505,9 @@ async fn execute_inner(
                 crate::queue::advance(core, id, None, crate::queue::Delivery::Queue, epochs);
             }
             json!(thread)
+        }
+        "schedule" => {
+            crate::schedules::execute(core, id, input, agent, peer_policy.is_some()).await?
         }
         "persist" => {
             let persist: crate::tools::Persist =
@@ -3822,6 +3827,8 @@ async fn execute_inner(
         "thread_prs",
         "resolved_decisions",
         "decisions",
+        // It publishes the thread whose schedules it changed itself.
+        "schedule",
         "share_providers",
         "share_list",
         "share_create",
