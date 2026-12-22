@@ -4711,6 +4711,7 @@ async fn shared_client_policy_refuses_host_admin_and_peer_only_rpcs() -> Result<
         "open_image",
         "open_project",
         "worktree_cleanup_run",
+        "github_cli_status",
         "check_provider",
         "web_search_set_key",
         "web_search_remove_key",
@@ -4834,6 +4835,31 @@ async fn shared_client_policy_refuses_host_admin_and_peer_only_rpcs() -> Result<
         "shared_client should permit SetConfig prLinks.defaultBrowser: {pr_links_ok:?}"
     );
     assert!(core.state.config.lock().pr_links.default_browser);
+
+    for (raw, expected) in [
+        ("rtl", crate::config::ChatTextDirection::Rtl),
+        ("auto", crate::config::ChatTextDirection::Auto),
+        ("ltr", crate::config::ChatTextDirection::Ltr),
+    ] {
+        let chat_direction_ok = crate::session::handle_in_with_session_policy(
+            &core,
+            Actor::User,
+            Request::Act {
+                action: crate::action::Action::SetConfig {
+                    patch: json!({"chatDirection": {"mode": raw}}),
+                },
+            },
+            None,
+            shared_policy.clone(),
+            true,
+        )
+        .await;
+        assert!(
+            chat_direction_ok.is_ok(),
+            "shared_client should permit SetConfig chatDirection.mode={raw}: {chat_direction_ok:?}"
+        );
+        assert_eq!(core.state.config.lock().chat_direction.mode, expected);
+    }
 
     for patch in [
         json!({"sharedDaemon": {"enabled": false}}),
@@ -10725,6 +10751,15 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
                         .is_err()
                 );
             }
+            "thread_answers" => {
+                let reply = call_peer(&fx.public_id, "thread_answers", json!({})).await?;
+                check_clean("thread_answers(public_id)", &reply);
+                assert!(
+                    call_peer(&fx.private_owner, "thread_answers", json!({}))
+                        .await
+                        .is_err()
+                );
+            }
             "warp" => {
                 let reply = call_peer(&fx.public_id, "warp", json!({"op": "list"})).await?;
                 check_clean("warp(list)", &reply);
@@ -10924,6 +10959,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "update_brief"
             | "set_brief_state"
             | "set_brief_states"
+            | "set_answer_acks"
             | "export_artifact"
             | "update_plan"
             | "update_note"

@@ -1,7 +1,7 @@
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, HashMap},
-    path::PathBuf,
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -256,7 +256,7 @@ pub struct CatalogState {
     listings: Mutex<HashMap<Listing, Arc<Slot>>>,
     /// Every listed model reference across providers, for nickname
     /// resolution, and the providers it was listed for.
-    listed: tokio::sync::Mutex<Option<Listed>>,
+    listed: Mutex<Option<Listed>>,
     /// The model the last connection check that passed answered on, as a
     /// reference (`check_connection`).
     answered: Mutex<Option<String>>,
@@ -272,6 +272,9 @@ pub struct CatalogState {
     /// takes.
     flights: Mutex<Vec<Flight>>,
     flight_ids: AtomicU64,
+    /// Captured in Config before callers clone it. The flights lock serializes
+    /// key changes with registration, publication and delivery.
+    key_generation: AtomicU64,
     /// Explicit per-account / per-provider epochs and shared backoff gates.
     /// Shared with `EpochSession` so active retries check the current epoch
     /// in memory without secret I/O.
@@ -619,7 +622,8 @@ pub(crate) type Landed = tokio::sync::watch::Receiver<Option<Arc<Result<Value, S
 struct Flight {
     id: u64,
     providers: Vec<(Provider, bool)>,
-    fresh: bool,
+    mode: ListMode,
+    key_generation: u64,
     done: Landed,
     abort: tokio::task::AbortHandle,
 }
@@ -642,6 +646,9 @@ struct Listed {
     /// change to either makes the references stale.
     providers: Vec<(Provider, bool)>,
     ids: Vec<String>,
+    /// The picker rows published with these exact references. Individual
+    /// provider slots can advance before the whole listing is ready.
+    rows: Option<Vec<Value>>,
 }
 
 /// What one listing request reads: the same listing serves every provider
@@ -680,9 +687,45 @@ struct Failed {
     at: Instant,
     error: String,
     timed_out: bool,
+    background: bool,
 }
 
 const LISTING_TTL: Duration = Duration::from_secs(900);
+
+// A picker can discover a new model sooner than routing needs to list again.
+// Match the window's cache, so repeated opens across clients cost at most one
+// background request per listing and minute, even when the provider fails.
+const PICKER_AGE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ListMode {
+    Cached,
+    Fresh,
+    /// Serve each unexpired slot immediately. Cold and expired slots list inline.
+    Picker,
+    /// Check only those warm slots due for another look.
+    Recheck,
+}
+
+impl ListMode {
+    pub(crate) fn requested(fresh: bool) -> Self {
+        if fresh { Self::Fresh } else { Self::Cached }
+    }
+}
+
+impl Slot {
+    fn needs_check(&self) -> bool {
+        self.cached
+            .read()
+            .as_ref()
+            .is_some_and(|entry| entry.loaded.elapsed() >= PICKER_AGE)
+            && self.refresh.try_lock().is_ok_and(|failure| {
+                failure
+                    .as_ref()
+                    .is_none_or(|failed| failed.at.elapsed() >= PICKER_AGE)
+            })
+    }
+}
 
 /// How long one provider's listing may take before it fails
 /// (`Catalog::listing`). Providers list side by side, so a model list
@@ -755,6 +798,57 @@ impl Catalog {
         self
     }
 
+    /// A saved key changes behind a stable session handle. Detach its slots so
+    /// writers already holding one can only fill the old slot. Serialize with
+    /// publication as well: abort alone cannot stop a task between awaits.
+    pub(crate) fn forget_keys(&self, path: &Path, accounts: &BTreeSet<&str>) -> u64 {
+        if accounts.is_empty() {
+            return self.key_generation.load(Ordering::Relaxed);
+        }
+        // Before the first save the same provider may have used an environment
+        // variable or a file. That listing has no session handle to compare.
+        let affected = |provider: &Provider| {
+            provider.account().is_some_and(|a| accounts.contains(a))
+                || accounts.contains(crate::api_keys::account_for(path, &provider.id).as_str())
+        };
+        let pending = {
+            let mut flights = self.flights.lock();
+            self.key_generation.fetch_add(1, Ordering::Relaxed);
+            flights.retain(|flight| {
+                let cancel = flight.providers.iter().any(|(p, _)| affected(p));
+                if cancel {
+                    flight.abort.abort();
+                }
+                !cancel
+            });
+            self.listings.lock().retain(|key, _| {
+                !matches!(&key.endpoint.credential, river_pilot_harness::Credential::Session(account) if accounts.contains(account.as_str()))
+            });
+            if let Some(listed) = self.listed.lock().as_mut() {
+                listed.providers.retain(|(provider, _)| {
+                    if !affected(provider) {
+                        return true;
+                    }
+                    listed.rows = None;
+                    let prefix = format!("{}/", provider.id);
+                    listed.ids.retain(|id| !id.starts_with(&prefix));
+                    false
+                });
+            }
+            self.saved.lock().as_mut().and_then(|(generation, saved)| {
+                if !saved.forget_keys(path, accounts) {
+                    return None;
+                }
+                *generation += 1;
+                Some((*generation, saved.clone()))
+            })
+        };
+        if let Some((generation, newest)) = pending {
+            self.write_listing(generation, newest);
+        }
+        self.key_generation.load(Ordering::Relaxed)
+    }
+
     /// The listing of every provider in `config` (`crate::app::list_models`)
     /// that answers this ask, and whether it started now: the one in flight
     /// that serves it (the same providers, fresh when this asks for fresh),
@@ -764,13 +858,20 @@ impl Catalog {
     /// answers the others and is kept. A caller none serves never waits on
     /// another's listing; each provider's request is still shared (`listing`).
     /// It spawns: call it with no store lock held.
-    pub(crate) fn flight(&self, config: &Config, fresh: bool) -> (Landed, bool) {
+    pub(crate) fn flight(&self, config: &Config, mode: ListMode) -> (Landed, bool) {
         let providers = self.listed_for(config);
         let mut flights = self.flights.lock();
-        if let Some(flight) = flights
-            .iter()
-            .find(|flight| flight.providers == providers && (flight.fresh || !fresh))
-        {
+        if config.key_generation != self.key_generation.load(Ordering::Relaxed) {
+            let stale = Err("Provider keys changed before listing models".to_owned());
+            return (tokio::sync::watch::channel(Some(Arc::new(stale))).1, false);
+        }
+        if let Some(flight) = flights.iter().find(|flight| {
+            flight.key_generation == config.key_generation
+                && flight.providers == providers
+                && (flight.mode == mode
+                    || (flight.mode == ListMode::Fresh
+                        && matches!(mode, ListMode::Cached | ListMode::Recheck)))
+        }) {
             #[cfg(test)]
             self.joined.fetch_add(1, Ordering::AcqRel);
             return (flight.done.clone(), false);
@@ -778,20 +879,27 @@ impl Catalog {
         let (sender, done) = tokio::sync::watch::channel(None);
         let id = self.flight_ids.fetch_add(1, Ordering::AcqRel);
         let catalog = self.handle();
+        let key_generation = config.key_generation;
         let config = config.clone();
         let task = tokio::spawn(async move {
             let landing = Landing {
                 flights: &catalog.flights,
                 id,
             };
-            let result = crate::app::list_models(&config, &catalog, fresh).await;
+            let result = crate::app::list_models(&config, &catalog, mode).await;
+            let result = Arc::new(result.map_err(|error| format!("{error:#}")));
+            let flights = catalog.flights.lock();
+            if flights.iter().any(|flight| flight.id == id) {
+                sender.send_replace(Some(result));
+            }
+            drop(flights);
             drop(landing);
-            sender.send_replace(Some(Arc::new(result.map_err(|error| format!("{error:#}")))));
         });
         flights.push(Flight {
             id,
             providers,
-            fresh,
+            mode,
+            key_generation,
             done: done.clone(),
             abort: task.abort_handle(),
         });
@@ -804,7 +912,71 @@ impl Catalog {
     /// listing in flight that serves it rather than starting another, so
     /// repeated ⌘N never stacks listings: whether it started one.
     pub fn refresh_listing(&self, config: &Config) -> bool {
-        self.flight(config, false).1
+        self.flight(config, ListMode::Cached).1
+    }
+
+    /// A cold picker can share the normal startup flight and publish its
+    /// results. A warm picker only reads: it must not give old rows another
+    /// fifteen minutes of routing life or overwrite a concurrent refresh.
+    pub(crate) fn picker_mode(&self, config: &Config) -> ListMode {
+        let listings = self.listings.lock();
+        if config.providers.iter().any(|provider| {
+            listings
+                .get(&listing_key(provider))
+                .is_some_and(|slot| slot.cached.read().is_some())
+        }) {
+            ListMode::Picker
+        } else {
+            ListMode::Cached
+        }
+    }
+
+    /// A picker must not offer a reference before nickname resolution knows
+    /// it. Use one complete publication until all providers finish checking.
+    pub(crate) fn warm_picker(&self, config: &Config, mode: ListMode) -> Option<Vec<Value>> {
+        let current = self.listed_for(config);
+        let checking = self.flights.lock().iter().any(|flight| {
+            flight.providers == current
+                && matches!(flight.mode, ListMode::Fresh | ListMode::Recheck)
+        });
+        if mode == ListMode::Cached && !checking {
+            return None;
+        }
+        let mut newest = None;
+        let listings = self.listings.lock();
+        for (provider, signed_out) in &current {
+            if !signed_out && (provider.models.listed() || seat_listing_url(provider).is_some()) {
+                let slot = listings.get(&listing_key(provider))?;
+                let loaded = slot.cached.read().as_ref()?.loaded;
+                if loaded.elapsed() >= LISTING_TTL {
+                    return None;
+                }
+                newest = newest.max(Some(loaded));
+            }
+        }
+        drop(listings);
+        let listed = self.listed.lock();
+        let list = listed.as_ref()?;
+        if list.providers != current
+            || list.loaded.elapsed() >= LISTING_TTL
+            || (!checking && newest.is_some_and(|at| at > list.loaded))
+        {
+            return None;
+        }
+        list.rows.clone()
+    }
+
+    pub(crate) fn recheck_picker(&self, config: &Config) {
+        if config.providers.iter().any(|provider| {
+            !self.accounts.signed_out(provider)
+                && self
+                    .listings
+                    .lock()
+                    .get(&listing_key(provider))
+                    .is_some_and(|slot| slot.needs_check())
+        }) {
+            self.flight(config, ListMode::Recheck);
+        }
     }
 
     /// Whether the last successful listing, kept across starts, named
@@ -845,14 +1017,18 @@ impl Catalog {
         fresh: bool,
         deadline: tokio::time::Instant,
     ) -> Result<Vec<ModelEntry>> {
-        self.models_until(provider, fresh, &Deadline::At(deadline))
-            .await
+        self.models_until(
+            provider,
+            ListMode::requested(fresh),
+            &Deadline::At(deadline),
+        )
+        .await
     }
 
     pub(crate) async fn models_until(
         &self,
         provider: &Provider,
-        fresh: bool,
+        mode: ListMode,
         deadline: &Deadline,
     ) -> Result<Vec<ModelEntry>> {
         self.accounts.require_ready(provider)?;
@@ -860,11 +1036,11 @@ impl Catalog {
             crate::claude_code::require_installed(provider).await?;
         }
         let listing = if provider.models.listed() {
-            self.listing_until(provider, fresh, deadline).await?
+            self.listing_until(provider, mode, deadline).await?
         } else if provider.lists_codex_models() || seat_listing_url(provider).is_some() {
             // What the sign-in lists only adds to the fixed models, so a
             // listing that fails takes none of them away.
-            match self.listing_until(provider, fresh, deadline).await {
+            match self.listing_until(provider, mode, deadline).await {
                 Ok(listing) => listing,
                 Err(error) => {
                     warn!(provider = %provider.id, error = %format!("{error:#}"), "listing the sign-in's models failed; offering its fixed models");
@@ -990,11 +1166,20 @@ impl Catalog {
     async fn listing_until(
         &self,
         provider: &Provider,
-        fresh: bool,
+        mode: ListMode,
         deadline: &Deadline,
     ) -> Result<Vec<ModelEntry>> {
         let key = listing_key(provider);
         let slot = self.listings.lock().entry(key).or_default().clone();
+        // A background check holds the refresh lock across the network
+        // request. Neither a picker nor a turn with valid metadata waits.
+        if matches!(mode, ListMode::Cached | ListMode::Picker)
+            && let Some(entry) = slot.cached.read().as_ref()
+            && entry.loaded.elapsed() < LISTING_TTL
+        {
+            return Ok(entry.models.clone());
+        }
+        let fresh = mode == ListMode::Fresh;
         let asked = Instant::now();
         // Kept under the no-artificial-limits rule (confirmed by the
         // maintainer, 2026-11-24): a hung listing fails and is asked again
@@ -1003,26 +1188,48 @@ impl Catalog {
         // budget, so a call ends within it however long it waited.
         let timed_out =
             || anyhow::anyhow!("Timed out listing {}'s models", provider.display_name());
-        let mut failure = deadline
-            .run(slot.refresh.lock())
-            .await
-            .map_err(|()| timed_out())?;
-        // A listing made since this call asked serves it, fresh or not:
-        // providers sharing a listing share one refresh.
-        if let Some(entry) = slot.cached.read().as_ref()
+        let fallback = |error, timeout: bool| {
+            if (matches!(mode, ListMode::Picker | ListMode::Recheck) || (!fresh && !timeout))
+                && let Some(stale) = slot.cached.read().as_ref()
+            {
+                warn!(provider = %provider.id, error = %format!("{error:#}"), "listing models failed; using the last listing");
+                return Ok(stale.models.clone());
+            }
+            Err(error)
+        };
+        let Ok(mut failure) = deadline.run(slot.refresh.lock()).await else {
+            return fallback(timed_out(), true);
+        };
+        // Check again under the slot lock: another client or another wire
+        // API sharing the same endpoint may have just made the request.
+        if mode == ListMode::Recheck {
+            let cached = slot.cached.read();
+            let entry = cached.as_ref().context("No listing to recheck")?;
+            if entry.loaded.elapsed() < PICKER_AGE
+                || failure
+                    .as_ref()
+                    .is_some_and(|failed| failed.at.elapsed() < PICKER_AGE)
+            {
+                return Ok(entry.models.clone());
+            }
+        } else if let Some(entry) = slot.cached.read().as_ref()
             && (entry.loaded >= asked || (!fresh && entry.loaded.elapsed() < LISTING_TTL))
         {
             return Ok(entry.models.clone());
         }
-        // So does a request that failed since this call asked, out of time
-        // included: a call that waited on it takes its failure as its own
-        // answer and never asks the provider again.
+        // Share foreground failures with waiters. A background check can
+        // reject even a successful empty response. It must not answer an
+        // explicit refresh or a routing lookup with that failure.
         let (error, timed_out) = match failure.as_ref() {
-            Some(failed) if failed.at >= asked => {
+            Some(failed) if failed.at >= asked && !failed.background => {
                 (anyhow::anyhow!("{}", failed.error), failed.timed_out)
             }
             _ => {
                 let (error, timed_out) = match deadline.run(self.fetch(provider)).await {
+                    Ok(Ok(models)) if mode == ListMode::Recheck && models.is_empty() => (
+                        anyhow::anyhow!("The provider returned an empty model list"),
+                        false,
+                    ),
                     Ok(Ok(models)) => {
                         *slot.cached.write() = Some(CachedModels {
                             loaded: Instant::now(),
@@ -1038,17 +1245,12 @@ impl Catalog {
                     at: Instant::now(),
                     error: format!("{error:#}"),
                     timed_out,
+                    background: mode == ListMode::Recheck,
                 });
                 (error, timed_out)
             }
         };
-        match slot.cached.read().as_ref().filter(|_| !fresh && !timed_out) {
-            Some(stale) => {
-                warn!(provider = %provider.id, error = %format!("{error:#}"), "listing models failed; using the last listing");
-                Ok(stale.models.clone())
-            }
-            None => Err(error),
-        }
+        fallback(error, timed_out)
     }
 
     async fn fetch(&self, provider: &Provider) -> Result<Vec<ModelEntry>> {
@@ -1112,7 +1314,7 @@ impl Catalog {
     /// `resolve` answers from without listing. Never lists or waits on one.
     pub async fn listing_is_fresh(&self, config: &Config) -> bool {
         let current = self.listed_for(config);
-        self.listed.lock().await.as_ref().is_some_and(|listed| {
+        self.listed.lock().as_ref().is_some_and(|listed| {
             listed.providers == current && listed.loaded.elapsed() < LISTING_TTL
         })
     }
@@ -1179,7 +1381,7 @@ impl Catalog {
             bail!("Model name must not be empty");
         }
         let current = self.listed_for(config);
-        if self.listed.lock().await.as_ref().is_some_and(|listed| {
+        if self.listed.lock().as_ref().is_some_and(|listed| {
             listed.providers == current
                 && listed.loaded.elapsed() < LISTING_TTL
                 && listed.ids.iter().any(|id| id == name)
@@ -1225,11 +1427,35 @@ impl Catalog {
     /// itself changed since.
     pub async fn relist(&self, config: &Config, models: &[Value], failed: &[&str]) {
         let providers = self.listed_for(config);
+        let pending = {
+            let flights = self.flights.lock();
+            if config.key_generation != self.key_generation.load(Ordering::Relaxed) {
+                return;
+            }
+            let pending = self.record_listing(config, providers, models, failed);
+            drop(flights);
+            pending
+        };
+        if let Some((generation, newest)) = pending
+            && let Some(task) = self.write_listing(generation, newest)
+            && let Err(error) = task.await
+        {
+            warn!(%error, "saving the model listing");
+        }
+    }
+
+    fn record_listing(
+        &self,
+        config: &Config,
+        providers: Vec<(Provider, bool)>,
+        models: &[Value],
+        failed: &[&str],
+    ) -> Option<(u64, crate::saved_listing::SavedListing)> {
         let mut ids: Vec<String> = models
             .iter()
             .filter_map(|model| model["id"].as_str().map(str::to_owned))
             .collect();
-        let mut listed = self.listed.lock().await;
+        let mut listed = self.listed.lock();
         if let Some(previous) = listed.as_ref() {
             let unchanged_failure = |id: &str| {
                 providers.iter().any(|entry| {
@@ -1250,29 +1476,20 @@ impl Catalog {
         }
         ids.sort();
         ids.dedup();
-        let named = ids.clone();
         *listed = Some(Listed {
             loaded: Instant::now(),
             providers,
-            ids,
+            ids: ids.clone(),
+            rows: failed.is_empty().then(|| models.to_vec()),
         });
         drop(listed);
-        self.save_listing(config, &named, failed).await;
-    }
-
-    /// Keeps what a listing named across starts, when this catalog keeps a
-    /// listing and it names something new. Written off the async runtime,
-    /// with no lock of this catalog's or the store's held.
-    async fn save_listing(&self, config: &Config, named: &[String], failed: &[&str]) {
-        let Some(file) = self.saved_file.clone() else {
-            return;
-        };
-        let (generation, newest) = {
+        self.saved_file.as_ref()?;
+        Some({
             let mut saved = self.saved.lock();
             let next = crate::saved_listing::SavedListing::relisted(
                 saved.as_ref().map(|(_, saved)| saved),
                 &config.providers,
-                named,
+                &ids,
                 failed,
                 crate::store::utc_now(),
             );
@@ -1285,26 +1502,36 @@ impl Catalog {
                 *saved = Some((generation, next.clone()));
                 (generation, next)
             })
-        };
+        })
+    }
+
+    fn write_listing(
+        &self,
+        generation: u64,
+        newest: crate::saved_listing::SavedListing,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let file = self.saved_file.clone()?;
         if self
             .written
             .try_lock()
             .is_some_and(|written| *written >= generation)
         {
-            return;
+            return None;
         }
-        // The blocking task owns the write and its order: a caller that goes
-        // away leaves it running, and an older generation never lands last.
         let written = self.written.clone();
-        let task = tokio::task::spawn_blocking(move || {
-            crate::saved_listing::save_in_order(&file, &written, generation, &newest)
-        });
-        match task.await {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => {
+        let write = move || {
+            if let Err(error) =
+                crate::saved_listing::save_in_order(&file, &written, generation, &newest)
+            {
                 warn!(error = %format!("{error:#}"), "saving the model listing");
             }
-            Err(error) => warn!(%error, "saving the model listing"),
+        };
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => Some(runtime.spawn_blocking(write)),
+            Err(_) => {
+                write();
+                None
+            }
         }
     }
 
@@ -1705,17 +1932,26 @@ impl Catalog {
         let cached = |listed: &Option<Listed>| {
             listed
                 .as_ref()
-                .filter(|listed| listed.providers == current)
-                .map(|listed| (listed.loaded.elapsed() < LISTING_TTL, listed.ids.clone()))
+                .filter(|listed| {
+                    listed.providers == current && listed.loaded.elapsed() < LISTING_TTL
+                })
+                .map(|listed| listed.ids.clone())
         };
-        if let Some((true, ids)) = cached(&*self.listed.lock().await) {
+        if let Some(ids) = cached(&self.listed.lock()) {
             return Ok(ids);
         }
         // Listing relists (`crate::app::models`), outside the lock.
         let catalog = crate::app::models(config, self, false).await?;
-        let ids = cached(&*self.listed.lock().await)
-            .map(|(_, ids)| ids)
-            .unwrap_or_default();
+        // An earlier subset may finish after a key change. Its result is for
+        // this caller alone, not the current nickname or on-disk cache.
+        let ids = cached(&self.listed.lock()).unwrap_or_else(|| {
+            catalog["models"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|m| m["id"].as_str().map(str::to_owned))
+                .collect()
+        });
         if ids.is_empty() {
             warn!(errors = %catalog["errors"], "no provider listed models");
         }

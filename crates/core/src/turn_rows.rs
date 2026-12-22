@@ -151,6 +151,26 @@ pub(crate) fn stale(
     let Some(position) = position(conn, thread)?.filter(|_| in_place) else {
         return Ok(Some((i64::MIN, moves)));
     };
+    // Visibility/deletion/host changes and materializations invalidate turns
+    // transactionally via `invalidate_inherited_turns_conn` (clearing
+    // `turns_through`, bumping `items_moved.moves`, and recording
+    // `fork_inheritance_cleared`). Only check durable invalidation watermarks
+    // and pre-cutoff ancestor item edits/deletions here so routine parent
+    // activity never triggers full inherited refolds.
+    if crate::fork::inheritance_cleared_after_conn(conn, thread, position)? {
+        return Ok(Some((i64::MIN, moves)));
+    }
+    for (ancestor_id, cutoff, _) in crate::fork::inherited_chain_conn(conn, thread)? {
+        if crate::fork::ancestor_inherited_item_changed_conn(
+            conn,
+            &ancestor_id,
+            position,
+            through.0,
+            cutoff,
+        )? {
+            return Ok(Some((i64::MIN, moves)));
+        }
+    }
     let (changed, found, first): (i64, i64, Option<i64>) = conn.query_row(
         "SELECT count(*), count(items.seq), min(items.seq) FROM (
                 SELECT DISTINCT json_extract(key,'$[1]') AS id FROM log
@@ -178,6 +198,43 @@ pub(crate) fn stale(
 fn refold(conn: &Connection, thread: &str, from: i64) -> Result<Vec<Change>> {
     let mut fold = Fold::default();
     let mut rows = Vec::new();
+    for (ancestor_id, upper, nearer_ids) in crate::fork::inherited_chain_conn(conn, thread)? {
+        if upper <= from {
+            continue;
+        }
+        let nearer_json = serde_json::to_string(&nearer_ids)?;
+        let mut read = conn.prepare_cached(
+            "SELECT seq, id, iif(
+                json_valid(body),
+                json_set(
+                    json_remove(body,'$.request','$.tool.output'),
+                    '$.threadId',?4,
+                    '$.originThreadId',coalesce(json_extract(body,'$.originThreadId'),?1),
+                    '$.state',CASE WHEN json_extract(body,'$.state') IN ('running','pending')
+                        THEN 'resolved' ELSE json_extract(body,'$.state') END
+                ),
+                'null'
+             )
+             FROM items
+             WHERE thread_id=?1 AND seq>=?2 AND seq<?3
+               AND (json_extract(body,'$.kind') IN ('user','assistant','reasoning','tool','compaction')
+                 OR json_extract(body,'$.notification')=1)
+               AND NOT EXISTS(
+                   SELECT 1 FROM json_each(?5) AS n
+                   JOIN items own ON own.thread_id=json_extract(n.value,'$[0]')
+                     AND own.id=items.id
+                     AND own.seq<json_extract(n.value,'$[1]')
+               )
+             ORDER BY seq",
+        )?;
+        let mut items = read.query(params![&ancestor_id, from, upper, thread, nearer_json])?;
+        while let Some(row) = items.next()? {
+            let (seq, id, body): (i64, String, String) = (row.get(0)?, row.get(1)?, row.get(2)?);
+            let item = serde_json::from_str(&body)
+                .with_context(|| format!("decoding inherited item {id} of thread {thread}"))?;
+            rows.extend(fold.push(seq, item));
+        }
+    }
     {
         let mut read = conn.prepare_cached(
             "SELECT seq, id, iif(json_valid(body),json_remove(body,'$.tool.output'),'null')
@@ -233,7 +290,16 @@ fn write(
     loop {
         let chunk = chunks.next().unwrap_or_default();
         let last = chunks.peek().is_none();
-        hold(core, thread, chunk, clear, last.then_some(at))?;
+        if !hold_guarded(
+            core,
+            thread,
+            chunk,
+            clear,
+            last.then_some(at),
+            Some(at.moves),
+        )? {
+            return Ok(());
+        }
         if last {
             return Ok(());
         }
@@ -243,6 +309,7 @@ fn write(
 }
 
 /// One hold of the store lock: `chunk`, and the position cleared or set.
+#[cfg(test)]
 pub(crate) fn hold(
     core: &Core,
     thread: &str,
@@ -250,10 +317,38 @@ pub(crate) fn hold(
     clear: bool,
     set: Option<At>,
 ) -> Result<()> {
+    let expected = set.map(|at| at.moves);
+    let _ = hold_guarded(core, thread, chunk, clear, set, expected)?;
+    Ok(())
+}
+
+fn hold_guarded(
+    core: &Core,
+    thread: &str,
+    chunk: &[Change],
+    clear: bool,
+    set: Option<At>,
+    expected_moves: Option<i64>,
+) -> Result<bool> {
     core.state
         .store
-        .lock_fair(|store| -> Result<()> {
+        .lock_fair(|store| -> Result<bool> {
             let tx = store.conn.transaction()?;
+            if let Some(expected) = expected_moves {
+                let current_moves: i64 = tx.query_row(
+                    "SELECT coalesce((SELECT moves FROM items_moved WHERE thread_id=?1), 0)",
+                    [thread],
+                    |row| row.get(0),
+                )?;
+                if current_moves != expected {
+                    // An item move or inheritance invalidation ran while this
+                    // fold was in flight; discard stale rows and leave
+                    // `turns_through` cleared so the next fold starts fresh.
+                    tx.execute("DELETE FROM turns_through WHERE thread_id=?1", [thread])?;
+                    tx.commit()?;
+                    return Ok(false);
+                }
+            }
             for change in chunk {
                 match change {
                     Change::Put(row) => tx
@@ -290,7 +385,7 @@ pub(crate) fn hold(
                 )?;
             }
             tx.commit()?;
-            Ok(())
+            Ok(true)
         })
         .with_context(|| format!("writing the turns of thread {thread}"))
 }
@@ -344,7 +439,7 @@ pub(crate) fn orphans(conn: &Connection, host: &str) -> Result<Vec<String>> {
 /// with rows and no position of any generation, retired or not: a write
 /// of its rows was cut short between two holds.
 pub(crate) fn behind(conn: &Connection, host: &str) -> Result<Vec<String>> {
-    Ok(conn
+    let mut out: Vec<String> = conn
         .prepare(&format!(
             "SELECT id FROM (
                 SELECT id, coalesce(json_extract(body,'$.placement')='retired',0) AS retired, (
@@ -358,7 +453,53 @@ pub(crate) fn behind(conn: &Connection, host: &str) -> Result<Vec<String>> {
             ORDER BY retired"
         ))?
         .query_map([host], |row| row.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    // Also recover any owned inherited fork whose own thread row or any raw
+    // ancestor had a logged change after its `turns_through` cursor.
+    let has_inheritance: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='fork_inheritance')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_inheritance {
+        let mut seen: std::collections::HashSet<String> = out.iter().cloned().collect();
+        let candidates: Vec<(String, i64)> = conn
+            .prepare(&format!(
+                "SELECT f.thread_id, tt.through
+                 FROM fork_inheritance f
+                 JOIN turns_through tt ON tt.thread_id=f.thread_id
+                   AND tt.generation=(SELECT generation FROM log_self)
+                 WHERE f.thread_id IN ({OURS})"
+            ))?
+            .query_map([host], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let head = log::head(conn)?.0;
+        for (tid, through) in candidates {
+            if seen.contains(&tid) {
+                continue;
+            }
+            let mut needs_refold =
+                crate::fork::inheritance_cleared_after_conn(conn, &tid, through)?;
+            if !needs_refold {
+                for (ancestor_id, cutoff, _) in crate::fork::inherited_chain_conn(conn, &tid)? {
+                    if crate::fork::ancestor_inherited_item_changed_conn(
+                        conn,
+                        &ancestor_id,
+                        through,
+                        head,
+                        cutoff,
+                    )? {
+                        needs_refold = true;
+                        break;
+                    }
+                }
+            }
+            if needs_refold && seen.insert(tid.clone()) {
+                out.push(tid);
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The bytes of text a thread list shows of an entry.

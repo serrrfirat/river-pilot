@@ -1180,28 +1180,40 @@ impl Store {
             } else {
                 serde_json::to_string(thread)?
             };
+            let (old_flags_json, old_deleted, old_host): (Option<String>, bool, String) = conn
+                .query_row(
+                    "SELECT json_extract(body, '$.flags'),
+                            coalesce(json_extract(body, '$.deleted'), 0) != 0,
+                            coalesce(json_extract(body, '$.host'), '')
+                     FROM threads WHERE id=?1",
+                    params![thread.id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?
+                .unwrap_or((None, false, String::new()));
             let (was_flagged, flags_changed) = if now_flagged {
-                let old: std::collections::BTreeSet<String> = conn
-                    .query_row(
-                        "SELECT json_extract(body, '$.flags') FROM threads WHERE id=?1",
-                        params![thread.id],
-                        |row| row.get::<_, Option<String>>(0),
-                    )
-                    .optional()?
-                    .flatten()
+                let old: std::collections::BTreeSet<String> = old_flags_json
                     .and_then(|json| serde_json::from_str(&json).ok())
                     .unwrap_or_default();
                 (!old.is_empty(), old != thread.flags)
             } else {
-                let had = crate::store::row_has_flags(conn, &thread.id)?;
+                let had = old_flags_json
+                    .as_deref()
+                    .and_then(|json| serde_json::from_str::<Vec<serde_json::Value>>(json).ok())
+                    .is_some_and(|flags| !flags.is_empty());
                 (had, had)
             };
+            let visibility_changed =
+                flags_changed || old_deleted != thread.deleted || old_host != thread.host;
             conn.execute(
                 "UPDATE threads SET body=?2 WHERE id=?1",
                 params![thread.id, body],
             )?;
             if flags_changed {
                 relog_owned_requests_for_flag_change(conn, &thread.id, &self.host)?;
+            }
+            if visibility_changed {
+                crate::fork::invalidate_inherited_turns_conn(conn, &thread.id)?;
             }
             let marked = if blocked_for_sharing {
                 crate::artifact_shares::mark_thread_shares_pending_revoke_conn(conn, &thread.id)?
@@ -2580,6 +2592,8 @@ impl PeerEvent {
             answers: None,
             needs: Vec::new(),
             reply: false,
+            reply_to: None,
+            unacked: None,
             scheduled: false,
             to: None,
             peer: Some(PeerDelivery {

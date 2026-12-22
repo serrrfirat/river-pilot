@@ -424,7 +424,8 @@ pub(crate) fn allow_share_event(shared: bool, line: &str) -> bool {
 pub(crate) fn filter_hello_capabilities(mut hello: Hello, shared_client: bool) -> Hello {
     if shared_client || hello.shared {
         hello.capabilities.retain(|c| {
-            c != super::TEAM_SHARING
+            c != crate::github_cli::METHOD
+                && c != super::TEAM_SHARING
                 && c != super::TEAM_SHARING_HUMAN_APPROVAL
                 && c != super::TEAM_SHARING_MANAGEMENT
                 && c != super::TEAM_SHARING_PEERS
@@ -997,6 +998,10 @@ pub struct Inbound {
     /// Whether the far end negotiated `link::wire::DELTA_TOOL`, permitting
     /// running `"tool"` items to travel as deltas.
     pub delta_tool: bool,
+    /// Whether the attached window negotiated `link::TRANSCRIPT_STALE_RESET`,
+    /// allowing surgical `river-pilot-transcript-stale` invalidations for
+    /// inherited fork history instead of falling back to `DataMsg::Rebase`.
+    pub stale_reset: bool,
     /// Whether an incoming peer advertised `link::WINDOWS_PATHS` in its hello
     /// (populated for both bidirectional peers and `one_way_peer` shared links).
     pub peer_supports_windows_paths: bool,
@@ -1029,6 +1034,7 @@ impl Inbound {
             shared_client: false,
             delta_rev: false,
             delta_tool: false,
+            stale_reset: false,
             peer_supports_windows_paths: true,
             peer_supports_thread_flags: false,
             peer_supported_flags: std::collections::BTreeSet::new(),
@@ -1058,6 +1064,7 @@ impl Inbound {
             shared_client: false,
             delta_rev: false,
             delta_tool: false,
+            stale_reset: false,
             peer_supports_windows_paths,
             peer_supports_thread_flags,
             peer_supported_flags,
@@ -1840,6 +1847,12 @@ where
                 forward_events(events, frames, selected, move |line| {
                     let suppress_share = shared_client || (is_peer && core.state.peers.is_shared());
                     if !wanted(&line, audience)
+                        || (crate::github_cli::health_frame(&line)
+                            && (suppress_share
+                                || !is_peer
+                                || !calls
+                                    .as_ref()
+                                    .is_some_and(|peer| peer.can(crate::github_cli::METHOD))))
                         || !allow_platform_frame(core.state.peers.is_shared(), &line)
                         || !allow_share_event(suppress_share, &line)
                         || (peer_tail
@@ -1887,6 +1900,7 @@ where
             skip_fork_items,
             inbound.delta_rev,
             inbound.delta_tool,
+            inbound.stale_reset,
             inbound.shared_client,
         )),
     };

@@ -18,6 +18,16 @@ enum class NeedPriority {
     P3,
 }
 
+private fun Need.category(): NeedFilter =
+    when {
+        kind == "approval" -> NeedFilter.Approvals
+        kind == "question" -> NeedFilter.Questions
+        isPullRequest || (kind != "decision" && (declaredKind == "pr_approval" || pr != null)) ->
+            NeedFilter.PullRequests
+        isAction || !action.isNullOrBlank() -> NeedFilter.Actions
+        else -> NeedFilter.Questions
+    }
+
 /** One request. A decision can supply context for a question, not another way to answer it. */
 class InboxNeed internal constructor(val question: InboxQuestion?, val card: NeedCard?) {
     val id = question?.id ?: checkNotNull(card).id
@@ -39,12 +49,7 @@ class InboxNeed internal constructor(val question: InboxQuestion?, val card: Nee
         when {
             item?.kind == ItemKind.Approval -> NeedFilter.Approvals
             item != null -> NeedFilter.Questions
-            need?.isPullRequest == true ||
-                (need?.kind != "decision" &&
-                    (need?.declaredKind == "pr_approval" || need?.pr != null)) ->
-                NeedFilter.PullRequests
-            need?.isAction == true || !need?.action.isNullOrBlank() -> NeedFilter.Actions
-            else -> NeedFilter.Questions
+            else -> checkNotNull(need).category()
         }
     val priority =
         when (need?.priority) {
@@ -61,12 +66,17 @@ class InboxNeed internal constructor(val question: InboxQuestion?, val card: Nee
         }
 }
 
-class NeedsInbox private constructor(val requests: List<InboxNeed>, val dismissed: List<NeedCard>) {
+class NeedsInbox
+private constructor(
+    val requests: List<InboxNeed>,
+    val dismissed: List<NeedCard>,
+    val snoozed: List<InboxNeed> = emptyList(),
+) {
     val openCount
         get() = requests.size
 
     val isEmpty
-        get() = requests.isEmpty() && dismissed.isEmpty()
+        get() = requests.isEmpty() && snoozed.isEmpty() && dismissed.isEmpty()
 
     private val counts = requests.groupingBy { it.filter }.eachCount()
 
@@ -75,25 +85,90 @@ class NeedsInbox private constructor(val requests: List<InboxNeed>, val dismisse
     fun filtered(filter: NeedFilter) =
         if (filter == NeedFilter.All) requests else requests.filter { it.filter == filter }
 
+    fun dismissedFor(filter: NeedFilter) =
+        if (filter == NeedFilter.All) dismissed
+        else dismissed.filter { it.need.category() == filter }
+
     companion object {
         /** The shell uses the same join without parsing dates or sorting the results. */
-        fun openCount(hosts: List<HostState>, needs: Map<String, NeedsList>): Int {
+        fun openCount(
+            hosts: List<HostState>,
+            needs: Map<String, NeedsList>,
+            snoozed: SnoozedRequests = SnoozedRequests(),
+            nowMillis: Long = System.currentTimeMillis(),
+        ): Int {
             var count = 0
-            visit(hosts, needs, open = { _, _ -> count++ }, dismissed = {})
+            visit(
+                hosts,
+                needs,
+                open = { row, _ ->
+                    if (
+                        row == null ||
+                            !snoozed.isSnoozed(
+                                row.threadKey.host,
+                                row.threadKey.thread,
+                                row.item.id,
+                                nowMillis,
+                            )
+                    ) {
+                        count++
+                    }
+                },
+                dismissed = {},
+            )
             return count
         }
 
-        fun of(hosts: List<HostState>, needs: Map<String, NeedsList>): NeedsInbox {
+        fun of(
+            hosts: List<HostState>,
+            needs: Map<String, NeedsList>,
+            snoozed: SnoozedRequests = SnoozedRequests(),
+            nowMillis: Long = System.currentTimeMillis(),
+        ): NeedsInbox {
             val open = mutableListOf<InboxNeed>()
+            val snoozedRows = mutableListOf<InboxNeed>()
             val dismissed = mutableListOf<NeedCard>()
-            visit(hosts, needs, { row, card -> open.add(InboxNeed(row, card)) }, dismissed::add)
-            open.sortWith(
+            visit(
+                hosts,
+                needs,
+                { row, card ->
+                    val entry = InboxNeed(row, card)
+                    if (
+                        row != null &&
+                            snoozed.isSnoozed(
+                                row.threadKey.host,
+                                row.threadKey.thread,
+                                row.item.id,
+                                nowMillis,
+                            )
+                    ) {
+                        snoozedRows.add(entry)
+                    } else {
+                        open.add(entry)
+                    }
+                },
+                dismissed::add,
+            )
+            val comparator =
                 compareBy<InboxNeed> { it.priority }
                     .thenBy(nullsLast()) { it.time }
                     .thenBy { it.id }
+            open.sortWith(comparator)
+            snoozedRows.sortWith(
+                compareBy<InboxNeed> { row ->
+                        row.item?.let {
+                            snoozed.untilMillis(
+                                row.threadKey.host,
+                                row.threadKey.thread,
+                                it.id,
+                                nowMillis,
+                            )
+                        } ?: Long.MAX_VALUE
+                    }
+                    .then(comparator)
             )
             dismissed.sortWith(compareBy({ it.need.since }, { it.id }))
-            return NeedsInbox(open, dismissed)
+            return NeedsInbox(open, dismissed, snoozedRows)
         }
 
         private fun visit(
@@ -126,7 +201,7 @@ class NeedsInbox private constructor(val requests: List<InboxNeed>, val dismisse
                     val card = NeedCard(host.id, host.name, need)
                     when {
                         need.dismissed -> {
-                            if (!need.isRequest) dismissed(card)
+                            if (!need.legacy) dismissed(card)
                             if (row != null) hidden.add(row.id)
                         }
                         row != null -> {

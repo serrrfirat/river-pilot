@@ -217,6 +217,13 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         known: Option<String>,
     },
+    /// Original bytes of a saved attachment. The phone selects the owner
+    /// before this call; neither a workspace nor a further hop is allowed.
+    ReadAttachmentSlice {
+        path: String,
+        offset: u64,
+        length: usize,
+    },
     /// Bounded byte-range slice of a magic-byte-verified MP4/MOV/WebM video (`files::read_media_slice`).
     /// Needs `link::MEDIA_SLICE`.
     ReadMediaSlice {
@@ -618,6 +625,7 @@ impl Request {
             | Request::ReadDocument { .. }
             | Request::ReadImage { .. }
             | Request::ReadAttachmentPreview { .. }
+            | Request::ReadAttachmentSlice { .. }
             | Request::ReadMediaSlice { .. }
             | Request::ReadPdfSlice { .. }
             | Request::WriteDocument { .. }
@@ -637,6 +645,7 @@ impl Request {
                         | "model_route"
                         | "model_availability"
                         | "check_provider"
+                        | "github_cli_status"
                         | "welcome_connectivity"
                         // These ask the sign-in server.
                         | "provider_limits"
@@ -679,6 +688,7 @@ impl Request {
                         | "import_candidates"
                         | "thread_diff"
                         | "thread_prs"
+                        | "thread_answers"
                         | "resolved_decisions"
                         | "decisions"
                 ) =>
@@ -762,6 +772,11 @@ impl Request {
             }
             Request::Workflow { operation, .. } if operation == "thread_prs" => {
                 Some(crate::link::THREAD_PRS)
+            }
+            Request::Workflow { operation, .. }
+                if matches!(operation.as_str(), "thread_answers" | "set_answer_acks") =>
+            {
+                Some(crate::link::THREAD_ANSWERS)
             }
             Request::Workflow { operation, .. } if operation == "resolved_decisions" => {
                 Some(crate::link::RESOLVED_DECISIONS)
@@ -893,6 +908,9 @@ impl Request {
             {
                 Some(crate::link::HOST_PROVIDERS)
             }
+            Request::Backend { method, .. } if method == crate::github_cli::METHOD => {
+                Some(crate::github_cli::METHOD)
+            }
             Request::Backend { method, .. } if method == "check_provider" => {
                 Some(crate::link::CHECK_PROVIDER)
             }
@@ -934,6 +952,7 @@ impl Request {
             }
             Request::FileRemoteUrl { .. } => Some(crate::link::FILE_REMOTE_URL),
             Request::ReadAttachmentPreview { .. } => Some(crate::link::ATTACHMENT_PREVIEW),
+            Request::ReadAttachmentSlice { .. } => Some(crate::link::ATTACHMENT_SLICE),
             Request::ReadMediaSlice { .. } => Some(crate::link::MEDIA_SLICE),
             Request::ReadPdfSlice { .. } => Some(crate::link::PDF_SLICE),
             Request::Act {
@@ -974,6 +993,16 @@ impl Request {
             Request::Act {
                 action: crate::action::Action::SetFlag { .. },
             } => Some(crate::link::THREAD_FLAGS),
+            // A peer may have rolled back since the window saw its hello.
+            Request::Workflow {
+                operation,
+                input: Some(input),
+                ..
+            } if matches!(operation.as_str(), "create" | "import")
+                && input["pinnedProvider"] == true =>
+            {
+                Some(crate::link::wire::PINNED_PROVIDER)
+            }
             Request::Workflow {
                 operation,
                 input: Some(input),
@@ -1108,6 +1137,7 @@ impl Request {
             | Request::ReadDocument { .. }
             | Request::ReadImage { .. }
             | Request::ReadAttachmentPreview { .. }
+            | Request::ReadAttachmentSlice { .. }
             | Request::ReadMediaSlice { .. }
             | Request::ReadPdfSlice { .. }
             | Request::Focus { .. }
@@ -1189,6 +1219,7 @@ impl Request {
             Request::ReadDocument { .. } => "read_document",
             Request::ReadImage { .. } => "read_image",
             Request::ReadAttachmentPreview { .. } => "read_attachment_preview",
+            Request::ReadAttachmentSlice { .. } => "read_attachment_slice",
             Request::ReadMediaSlice { .. } => "read_media_slice",
             Request::ReadPdfSlice { .. } => "read_pdf_slice",
             Request::WriteDocument { .. } => "write_document",
@@ -1917,6 +1948,7 @@ fn is_mutating_workflow_op(operation: &str, input: &Value) -> bool {
         | "update_brief"
         | "set_brief_state"
         | "set_brief_states"
+        | "set_answer_acks"
         | "update_note"
         | "trash_plan"
         | "restore_plan"
@@ -2901,6 +2933,7 @@ const SHARED_CLIENT_CONFIG_KEYS: &[&str] = &[
     "layout",
     "editor",
     "chat",
+    "chatDirection",
     "chatTables",
     "titleBar",
     "sidebar",
@@ -3018,6 +3051,7 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "open_project"
                     | "list_dir"
                     | "worktree_cleanup_run"
+                    | "github_cli_status"
                     | "check_provider"
                     | "host_providers"
                     | "host_providers_save"
@@ -3642,12 +3676,13 @@ pub(crate) async fn handle_in_with_session_policy(
                             | "state"
                             | "activity"
                             | "set_brief_states"
+                            | "set_answer_acks"
                     ) {
                         obj.insert("local".into(), json!(true));
                     }
                 }
             }
-            if operation == "set_brief_states"
+            if matches!(operation.as_str(), "set_brief_states" | "set_answer_acks")
                 && (shared_client || !matches!(actor, Actor::User))
                 && let Some(obj) = input.as_object_mut()
             {
@@ -4415,6 +4450,29 @@ pub(crate) async fn handle_in_with_session_policy(
             }
             Ok(value)
         }
+        Request::ReadAttachmentSlice {
+            path,
+            offset,
+            length,
+        } => {
+            ensure!(
+                !shared_client
+                    && matches!(actor, Actor::RemoteControl | Actor::Peer(_))
+                    && !crate::remote_control::is_shared_hub(core),
+                "Only a paired phone or personal peer may read attachment slices"
+            );
+            let root = core.state.root.clone();
+            let slice = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    read_saved_attachment_slice(&root, &path, offset, length)
+                }),
+            )
+            .await
+            .context("Reading the attachment exceeded 10 seconds")?
+            .context("Joining the attachment slice read")??;
+            Ok(serde_json::to_value(slice)?)
+        }
         Request::ReadMediaSlice {
             path,
             cwd,
@@ -5109,6 +5167,20 @@ fn routed_to(core: &Core, request: Request) -> Result<Option<(String, Request)>>
                 }
                 return Ok(None);
             }
+            if operation == "thread_answers" {
+                if !thread_id.is_empty()
+                    && let crate::peers::Owner::Peer(host) = crate::peers::owner(core, thread_id)
+                {
+                    let asks = peers.get(&host).is_some_and(|peer| {
+                        peer.session.connected() && peer.runs(crate::link::THREAD_ANSWERS)
+                    });
+                    return Ok(asks.then(|| (host, request.clone())));
+                }
+                return Ok(None);
+            }
+            if operation == "set_answer_acks" {
+                return Ok(None);
+            }
             if matches!(operation.as_str(), "details" | "activity")
                 && let crate::peers::Owner::Peer(host) = crate::peers::owner(core, thread_id)
             {
@@ -5477,7 +5549,7 @@ async fn snapshot(core: &Core, requester: &Actor, policy: &CallPolicy) -> Result
         drop(_snapshot);
         drop(reader);
         snapshot["view"] = serde_json::to_value(&*state.view.lock())?;
-        snapshot["config"] = state.config.lock().for_clients()?;
+        snapshot["config"] = state.config.lock().for_window(state)?;
         snapshot["configPath"] = json!(crate::config::file());
         {
             let project = state.launch_project.lock();
@@ -5639,7 +5711,8 @@ async fn transcript_page_for_session(
         #[cfg(test)]
         run_test_mid_tx_hook(&core.state.host, &thread_id);
         let started = std::time::Instant::now();
-        let page = store.transcript_page(&thread_id, before);
+        let allow_fork_preview = before.is_none() && matches!(actor, Actor::User | Actor::Peer(_));
+        let page = store.transcript_page_with_preview(&thread_id, before, allow_fork_preview);
         drop(_snapshot);
         drop(store);
         debug!(
@@ -5705,6 +5778,7 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("host_providers", Replay::Safe),
     // Saves this host's provider list, or a linked host's.
     ("host_providers_save", Replay::Unsafe),
+    ("github_cli_status", Replay::Safe),
     // Lists the presets compiled into this build.
     ("provider_presets", Replay::Safe),
     // Asks a preset's service whether its launch offer shows now; only reads.
@@ -5877,6 +5951,7 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("welcome_connectivity", &[]),
     ("chief_home", &[]),
     ("models", &["refresh", "host", "threadId"]),
+    ("github_cli_status", &["host"]),
     ("list_dir", &["path"]),
     ("model_route", &["model", "host"]),
     ("model_availability", &["model", "host"]),
@@ -6075,6 +6150,7 @@ fn forwardable(request: &Request) -> Result<()> {
 /// `peers::backend`, `peers::search`). Every other backend method requires
 /// `Actor::User`, and every other non-user actor may call no backend method.
 pub(crate) const PEER_BACKEND_ALLOWLIST: &[&str] = &[
+    "github_cli_status",
     "models",
     "list_dir",
     "model_route",
@@ -6443,6 +6519,33 @@ async fn backend_method(
                 tracing::warn!(error = %format!("{error:#}"), "welcome connection check failed");
             },
         ),
+        "github_cli_status" => {
+            ensure!(
+                !shared_client
+                    && !state.peers.is_shared()
+                    && !state.config.lock().shared_daemon.enabled,
+                "GitHub status is private to personal computers"
+            );
+            if let Actor::Peer(peer) = actor {
+                ensure!(
+                    !crate::peers::is_shared_host(core, peer),
+                    "GitHub status is not available on shared links"
+                );
+            }
+            if let Some(host) = model_host(core, &params) {
+                ensure!(
+                    *actor == Actor::User && !crate::peers::is_shared_host(core, &host),
+                    "Only this computer’s user may check a personal linked host"
+                );
+                let status =
+                    crate::peers::backend(core, &host, crate::github_cli::METHOD, method, params)
+                        .await?;
+                // The remedy may have changed while this link was offline.
+                crate::github_cli::peer_health(core, &host, &status["state"], false);
+                return Ok(status);
+            }
+            crate::github_cli::read(core).await
+        }
         "models" => {
             if let Some(host) = model_host(core, &params) {
                 ensure!(
@@ -6460,7 +6563,7 @@ async fn backend_method(
             }
             let config = state.config.lock().clone();
             let fresh = params["refresh"].as_bool().unwrap_or(false);
-            let list = crate::app::models(&config, &state.catalog, fresh).await?;
+            let list = crate::app::picker_models(&config, &state.catalog, fresh).await?;
             if matches!(actor, Actor::Peer(_)) {
                 return Ok(crate::remote_control::phone_models(&config, list));
             }
@@ -7583,16 +7686,28 @@ pub(crate) fn open_verified_subdir(parent: &Path, name: &std::ffi::OsStr) -> Opt
 }
 
 #[cfg(windows)]
+fn file_information(
+    file: &std::fs::File,
+) -> Option<windows_sys::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandle;
+
+    // SAFETY: `file` owns the live handle and the output is a plain Win32 struct.
+    let mut info = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle().cast(), &raw mut info) };
+    (ok != 0).then_some(info)
+}
+
+#[cfg(windows)]
 pub(crate) fn open_verified_subdir(parent: &Path, name: &std::ffi::OsStr) -> Option<std::fs::File> {
     use std::os::windows::io::FromRawHandle as _;
 
     use windows_sys::Win32::{
         Foundation::INVALID_HANDLE_VALUE,
         Storage::FileSystem::{
-            BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
-            FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
-            FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-            GetFileInformationByHandle, OPEN_EXISTING,
+            CreateFileW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
+            FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
         },
     };
     let path = parent.join(name);
@@ -7616,11 +7731,7 @@ pub(crate) fn open_verified_subdir(parent: &Path, name: &std::ffi::OsStr) -> Opt
     }
     // SAFETY: `handle` is a valid, freshly opened OS handle owned exclusively here.
     let file = unsafe { std::fs::File::from_raw_handle(handle.cast()) };
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    // SAFETY: `handle` stays alive via `file` for the duration of this call.
-    if unsafe { GetFileInformationByHandle(handle, &raw mut info) } == 0 {
-        return None;
-    }
+    let info = file_information(&file)?;
     if (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0
         || (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0
     {
@@ -8371,6 +8482,73 @@ async fn confine_peer_image_path(
 pub(crate) fn has_git_metadata_component(path: &Path) -> bool {
     path.components()
         .any(|component| component.as_os_str().eq_ignore_ascii_case(".git"))
+}
+
+fn read_saved_attachment_slice(
+    root: &Path,
+    path: &str,
+    offset: u64,
+    length: usize,
+) -> Result<files::AttachmentSlice> {
+    ensure!(
+        (1..=files::MAX_ATTACHMENT_SLICE_BYTES).contains(&length),
+        "Attachment slice length must be between 1 byte and 2 MiB"
+    );
+    let target = PathBuf::from(crate::snapshot::current_attachment_path(path));
+    // SaveAttachment and thread handoff write direct children. Check this
+    // before resolving anything the caller names, even a workspace file.
+    ensure!(
+        target.is_absolute()
+            && target.parent() == Some(root.join("attachments").as_path())
+            && !has_git_metadata_component(&target),
+        "Only saved attachments can be downloaded"
+    );
+    let name = target.file_name().context("Missing attachment name")?;
+    #[cfg(windows)]
+    ensure!(
+        !name.to_string_lossy().contains(':'),
+        "Invalid attachment name"
+    );
+    let (strict, data) = river_pilot_protected_roots(root);
+    let ConfinedImageTarget::Anchored {
+        root_dir,
+        relative,
+        resolved,
+    } = check_peer_image_path_confinement(
+        &target,
+        &[],
+        &strict,
+        &data,
+        river_pilot_verified_attachment_roots(root),
+    )?
+    else {
+        bail!("Attachment is not in the verified store");
+    };
+    ensure!(
+        relative == Path::new(name) && !has_git_metadata_component(&resolved),
+        "The saved attachment path changed"
+    );
+    let (file, metadata) =
+        files::open_regular_anchored(&root_dir, &relative, &resolved, "Attachment")?;
+    #[cfg(unix)]
+    let links = std::os::unix::fs::MetadataExt::nlink(&metadata);
+    #[cfg(windows)]
+    let links = file_information(&file)
+        .context("Inspecting attachment links")?
+        .nNumberOfLinks;
+    ensure!(links == 1, "Refusing a hard-linked attachment");
+    ensure!(
+        metadata.len() <= ATTACHMENT_LIMIT as u64,
+        "Attachment exceeds 20 MiB"
+    );
+    files::read_revisioned_slice(
+        file,
+        &metadata,
+        Path::new(path),
+        offset,
+        length,
+        "Attachment",
+    )
 }
 
 async fn confine_peer_attachment_preview_path(

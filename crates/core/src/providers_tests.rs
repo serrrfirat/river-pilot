@@ -1622,6 +1622,194 @@ async fn a_model_list_cut_short_fails_that_provider_s_listing_alone() {
 }
 
 #[tokio::test]
+async fn saved_keys_relist_on_replace_and_readd_without_refreshing_other_providers() -> Result<()> {
+    let google = ModelServer::respond(|request| {
+        let mut models = vec!["argon", "carbon"];
+        if request.to_ascii_lowercase().contains("x-goog-api-key: second") {
+            models.push("neon");
+        }
+        let models: Vec<_> = models.into_iter().map(|name| json!({
+            "name": format!("models/gemini-4-{name}"), "supportedGenerationMethods": ["generateContent"]
+        })).collect();
+        answer("200 OK", "", &json!({"models": models}))
+    }).await;
+    let other = ModelServer::serving(&[("unrelated", "vendor")]).await;
+    let (root, core) = core_with(config_with(vec![]), None);
+    let path = root.path().join("config.toml");
+    let memory = Arc::new(crate::api_keys::MemorySecrets::default());
+    let catalog = &core.state.catalog;
+    let mut provider = crate::provider::preset("google").unwrap().providers[0].clone();
+    provider.base_url = format!("{}beta", google.base_url);
+    let mut other_provider = other.provider("other", Api::Chat);
+    other_provider.credential = Credential::None;
+    let save = |provider: Option<&Provider>| -> Result<Config> {
+        let mut providers = vec![&other_provider];
+        providers.extend(provider);
+        crate::config::patch_at_keeping_keys_in(
+            &core,
+            memory.clone(),
+            &path,
+            json!({"providers":providers}),
+        )?;
+        Ok(core.state.config.lock().clone())
+    };
+    let mut revisions = std::collections::BTreeSet::new();
+    for (key, neon) in [("first", false), ("second", true), ("first", false)] {
+        provider.credential = Credential::Token(key.into());
+        let config = save(Some(&provider))?;
+        assert!(!catalog.listed_before(&config, "google/gemini-4-argon"));
+        assert!(!catalog.listing_is_fresh(&config).await);
+        let list = crate::app::models(&config, catalog, false).await?;
+        assert_eq!(
+            listed(&list, "google").contains(&"gemini-4-neon"),
+            neon,
+            "{list}"
+        );
+        assert_eq!(listed(&list, "google").len(), if neon { 3 } else { 2 });
+        assert_eq!(other.listings(), 1);
+        assert_eq!(catalog.listed_before(&config, "google/gemini-4-neon"), neon);
+        let shown = config.for_window(&core.state)?;
+        let id = shown["providers"][1]["tokenId"].as_str().unwrap();
+        assert!(revisions.insert(id.to_owned()));
+        // Writing the window's provider array back must neither rotate the
+        // key again nor put the opaque revision in config.toml.
+        crate::config::patch_at_keeping_keys_in(
+            &core,
+            memory.clone(),
+            &path,
+            json!({"providers": shown["providers"]}),
+        )?;
+        let echoed = core.state.config.lock().for_window(&core.state)?;
+        assert_eq!(echoed["providers"][1]["tokenId"], id);
+        assert!(catalog.listing_is_fresh(&config).await);
+        assert!(!fs_err::read_to_string(&path)?.contains("tokenId"));
+    }
+    save(None)?;
+    provider.credential = Credential::Token("second".into());
+    let config = save(Some(&provider))?;
+    let list = crate::app::models(&config, catalog, false).await?;
+    assert_eq!(listed(&list, "google").len(), 3);
+    assert_eq!(other.listings(), 1);
+    assert_eq!(google.listings(), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_listing_cannot_restore_models_from_the_previous_key() -> Result<()> {
+    use tokio::sync::Notify;
+    let (root, core) = core_with(config_with(vec![]), None);
+    let path = root.path().join("config.toml");
+    let file = root.path().join("fixture-key");
+    fs_err::write(&file, "previous")?;
+    let secrets = Arc::new(crate::api_keys::MemorySecrets::default());
+    let save = |provider: &Provider| -> Result<Config> {
+        crate::config::patch_at_keeping_keys_in(
+            &core,
+            secrets.clone(),
+            &path,
+            json!({"providers":[provider]}),
+        )?;
+        Ok(core.state.config.lock().clone())
+    };
+    let catalog = &core.state.catalog;
+    for old in [
+        Credential::File(file.to_string_lossy().into_owned()),
+        Credential::Token("previous".into()),
+    ] {
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let app = axum::Router::new().route(
+            "/v1/models",
+            axum::routing::get({
+                let entered = entered.clone();
+                let release = release.clone();
+                move |headers: axum::http::HeaderMap| {
+                    let entered = entered.clone();
+                    let release = release.clone();
+                    async move {
+                        let model = if headers
+                            .get("authorization")
+                            .is_some_and(|v| v == "Bearer replacement")
+                        {
+                            "current"
+                        } else {
+                            entered.notify_one();
+                            release.notified().await;
+                            "obsolete"
+                        };
+                        axum::Json(json!({"data":[{"id":model}]}))
+                    }
+                }
+            }),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}/v1", listener.local_addr()?);
+        let held = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut provider = Provider::new("keyed", Api::Responses, &url, old);
+        let before = save(&provider)?;
+        let (mut first, started) = catalog.flight(&before, ListMode::Cached);
+        assert!(started);
+        timeout(Duration::from_secs(5), entered.notified()).await?;
+        provider.credential = Credential::Token("replacement".into());
+        let after = save(&provider)?;
+        let list = timeout(
+            Duration::from_secs(5),
+            crate::app::models(&after, catalog, false),
+        )
+        .await??;
+        assert_eq!(listed(&list, "keyed"), ["current"]);
+        release.notify_one();
+        assert!(first.wait_for(Option::is_some).await.is_err());
+        // The previous config may already be cloned but not yet registered.
+        assert!(crate::app::models(&before, catalog, false).await.is_err());
+        assert!(catalog.listed_before(&after, "keyed/current"));
+        let saved =
+            crate::saved_listing::load(&root.path().join(crate::saved_listing::FILE)).unwrap();
+        assert_eq!(saved.models(&after.providers[0]), ["current"]);
+        held.abort();
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn adding_a_key_does_not_lose_an_unrelated_nickname_lookup() -> Result<()> {
+    let (open, gate) = tokio::sync::watch::channel(false);
+    let (mut other, asked, held) = gated_provider("other", &["model-x"], gate).await?;
+    other.credential = Credential::None;
+    let before = config_with(vec![other.clone()]);
+    let (root, core) = core_with(before.clone(), None);
+    let state = core.state.clone();
+    // The completed lookup must beat an expired entry even when it can no
+    // longer publish into the cache shared with the new configuration.
+    state
+        .catalog
+        .relist(&before, &[json!({"id":"other/obsolete"})], &[])
+        .await;
+    state.catalog.listed.lock().as_mut().unwrap().loaded -= LISTING_TTL;
+    let lookup = tokio::spawn(async move { state.catalog.resolve(&before, "model-x").await });
+    eventually("nickname lookup started", || {
+        asked.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let keyed = Provider::new(
+        "keyed",
+        Api::Chat,
+        "http://127.0.0.1:1/v1",
+        Credential::Token("new".into()),
+    );
+    crate::config::patch_at_keeping_keys_in(
+        &core,
+        Arc::new(crate::api_keys::MemorySecrets::default()),
+        &root.path().join("config.toml"),
+        json!({"providers":[other, keyed]}),
+    )?;
+    open.send_replace(true);
+    assert_eq!(lookup.await??.as_deref(), Some("other/model-x"));
+    held.abort();
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_provider_is_checked_before_it_is_saved_with_the_key_typed_for_it() {
     let server =
         ModelServer::serving(&[("chat-1", "vendor"), ("text-embedding-3", "vendor")]).await;
@@ -2023,13 +2211,10 @@ async fn nicknames_follow_provider_changes_and_keep_only_unchanged_failures() {
     catalog
         .relist(&moved, &[json!({"id": "new/n-1"})], &["old"])
         .await;
-    assert_eq!(
-        catalog.listed.lock().await.as_ref().unwrap().ids,
-        ["new/n-1"]
-    );
+    assert_eq!(catalog.listed.lock().as_ref().unwrap().ids, ["new/n-1"]);
     // A listing that names nothing clears what resolution had.
     catalog.relist(&moved, &[], &[]).await;
-    assert!(catalog.listed.lock().await.as_ref().unwrap().ids.is_empty());
+    assert!(catalog.listed.lock().as_ref().unwrap().ids.is_empty());
 }
 
 #[tokio::test]
@@ -3697,6 +3882,89 @@ async fn create(core: &Core, cwd: &std::path::Path, model: &str) -> anyhow::Resu
     crate::workflow::execute(core, &id, "create", input, false).await
 }
 
+#[tokio::test]
+async fn the_window_knows_which_defaults_are_saved_choices() -> Result<()> {
+    let (root, core) = core_with(Config::default(), None);
+    let path = root.path().join("config.toml");
+    for (model, explicit) in [
+        ("gpt-5.5", false),
+        ("claude-opus-5-5", false),
+        ("direct/gpt-5.5", true),
+        ("custom", true),
+    ] {
+        let config = crate::config::patch_file(&path, json!({"defaultModel": model}))?;
+        assert_eq!(
+            config.for_window(&core.state)?["defaultModelExplicit"],
+            explicit
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_linked_host_accepts_older_desktop_creates_with_or_without_a_model() -> Result<()> {
+    let server = ModelServer::serving(&[("shared", "x")]).await;
+    let mut config = config_with(vec![
+        server.provider("gateway", Api::Chat),
+        server.provider("direct", Api::Chat),
+    ]);
+    config.default_model = "gateway/shared".into();
+    config.default_model_explicit = true;
+    let (root, core) = core_with(config, None);
+    for model in [None, Some("direct/shared")] {
+        let mut input = json!({"title": "New thread", "cwd": root.path(), "humanCreated": true});
+        if let Some(model) = model {
+            input["model"] = json!(model);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        let thread = crate::workflow::execute(&core, &id, "create", input, false).await?;
+        assert_eq!(thread["model"], model.unwrap_or("gateway/shared"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pin_requires_support_on_the_connection_used_to_create_or_import() {
+    for operation in ["create", "import"] {
+        let request = |input| crate::session::Request::Workflow {
+            thread_id: "thread".into(),
+            operation: operation.into(),
+            input: Some(input),
+        };
+        let mut input = json!({"model": "direct/shared"});
+        assert_eq!(request(input.clone()).requires(), None);
+        input["pinnedProvider"] = json!(true);
+        assert_eq!(
+            request(input).requires(),
+            Some(crate::link::wire::PINNED_PROVIDER)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_pinned_reference_is_never_a_nickname_or_a_bare_id_at_another_provider() -> Result<()> {
+    let server = ModelServer::serving(&[("direct/shared", "x"), ("shared-new", "x")]).await;
+    let (root, core) = core_with(
+        config_with(vec![server.provider("gateway", Api::Chat)]),
+        None,
+    );
+    let input = json!({"title": "New thread", "cwd": root.path(), "humanCreated": true,
+        "model": "direct/shared", "pinnedProvider": true});
+    let id = uuid::Uuid::new_v4().to_string();
+    let error = crate::workflow::execute(&core, &id, "create", input.clone(), false)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("direct"), "{error}");
+    core.state
+        .config
+        .lock()
+        .providers
+        .push(server.provider("direct", Api::Chat));
+    let thread = crate::workflow::execute(&core, &id, "create", input, false).await?;
+    assert_eq!(thread["model"], "direct/shared");
+    Ok(())
+}
+
 /// Whether creating a thread on `model` waits past a second: on the
 /// listing a silent provider never finishes.
 async fn create_waits(core: &Core, cwd: &std::path::Path, model: &str) -> bool {
@@ -4417,6 +4685,205 @@ fn ids(list: &Value) -> Vec<&str> {
         .collect()
 }
 
+fn seed_picker(catalog: &Catalog, provider: &Provider, age: Duration) {
+    let slot = Arc::new(Slot::default());
+    *slot.cached.write() = Some(CachedModels {
+        loaded: Instant::now() - age,
+        models: vec![ModelEntry {
+            id: "old".into(),
+            owned_by: Some("vendor".into()),
+            ..ModelEntry::default()
+        }],
+    });
+    catalog.listings.lock().insert(listing_key(provider), slot);
+}
+
+#[tokio::test]
+async fn a_picker_never_offers_a_model_that_resolves_to_its_sibling() -> Result<()> {
+    let (open, gate) = tokio::sync::watch::channel(false);
+    let (slow, asked, held) = gated_provider("slow", &["old"], gate).await?;
+    let fast = ModelServer::serving(&[("old", "vendor"), ("ol", "vendor")]).await;
+    let config = config_with(vec![fast.provider("fast", Api::Responses), slow]);
+    let (root, core) = core_with(config.clone(), None);
+    let catalog = &core.state.catalog;
+    for provider in &config.providers {
+        seed_picker(catalog, provider, Duration::from_secs(60));
+    }
+    crate::app::models(&config, catalog, false).await?;
+    let thread = create(&core, root.path(), "slow/old").await?;
+    let mut refresh = std::pin::pin!(crate::app::models(&config, catalog, true));
+    assert!(futures_util::poll!(&mut refresh).is_pending());
+    eventually("only the fast provider has answered", || {
+        asked.load(Ordering::SeqCst) == 1
+            && catalog.known_models(&config.providers[0]).unwrap().len() == 2
+    })
+    .await;
+    let read = || crate::remote_control::models(&core);
+    let before = timeout(Duration::from_secs(5), read()).await??;
+    assert_eq!(ids(&before), ["fast/old", "slow/old"]);
+    open.send_replace(true);
+    refresh.await?;
+    let after = read().await?;
+    assert_eq!(ids(&after), ["fast/ol", "fast/old", "slow/old"]);
+    let choice = ids(&after)[0];
+    let result = crate::action::dispatch(
+        &core,
+        crate::action::Actor::User,
+        crate::action::Action::SetModel {
+            id: thread["id"].as_str().unwrap().into(),
+            model: choice.into(),
+            effort: String::new(),
+            window: 0,
+            context_window: None,
+        },
+    )
+    .await?;
+    assert_eq!(result["model"], choice);
+    held.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_expired_picker_gets_the_provider_answer_on_the_same_read() -> Result<()> {
+    for (status, expected) in [("200 OK", "hosted/new"), ("403 Forbidden", "hosted/old")] {
+        let server = ModelServer::start(status, "", r#"{"data":[{"id":"new"}]}"#).await;
+        let provider = server.provider("hosted", Api::Responses);
+        let config = config_with(vec![provider.clone()]);
+        let catalog = Catalog::default();
+        seed_picker(&catalog, &provider, LISTING_TTL);
+        let list = crate::app::picker_models(&config, &catalog, false).await?;
+        assert_eq!(ids(&list), [expected]);
+        eventually("the listing finishes", || catalog.flights.lock().is_empty()).await;
+        assert_eq!(server.requests.lock().len(), 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn picker_rechecks_a_warm_owner_without_waiting_for_the_provider() -> Result<()> {
+    use crate::{action::Actor, session::Request};
+    let pair = crate::peers_tests::linked(&[crate::link::REFRESH_MODELS])?;
+    let (open, gate) = tokio::sync::watch::channel(false);
+    let (mut provider, requests, held) = gated_provider("hosted", &["old", "new"], gate).await?;
+    provider.owner_dialects.entry("vendor".into()).or_default();
+    pair.owner.state.config.lock().providers = vec![provider.clone()];
+    let catalog = &pair.owner.state.catalog;
+    seed_picker(catalog, &provider, PICKER_AGE);
+    let ask = || {
+        crate::session::handle(
+            &pair.hub,
+            Actor::User,
+            Request::Backend {
+                method: "models".into(),
+                params: json!({"host": pair.host}),
+            },
+        )
+    };
+    let config = pair.owner.state.config.lock().clone();
+    crate::app::models(&config, catalog, false).await?;
+    let published = catalog.listed.lock().as_ref().unwrap().loaded;
+    let limit = Duration::from_secs(5);
+    // Neither the linked picker nor a phone reading during the check waits on the provider.
+    assert_eq!(ids(&timeout(limit, ask()).await??), ["hosted/old"]);
+    eventually("the owner rechecks its listing", || {
+        requests.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let phone = || crate::remote_control::models(&pair.owner);
+    assert_eq!(ids(&timeout(limit, phone()).await??), ["hosted/old"]);
+    // A turn that needs owner metadata still has a valid routing cache.
+    let routed = timeout(limit, catalog.route(&config, "hosted/old")).await??;
+    assert_eq!(routed.owned_by.as_deref(), Some("vendor"));
+    // Serving stale rows must not give them a new routing lifetime.
+    assert_eq!(catalog.listed.lock().as_ref().unwrap().loaded, published);
+    open.send_replace(true);
+    eventually("the check finishes", || catalog.flights.lock().is_empty()).await;
+    assert!(catalog.listed_before(&config, "hosted/new"));
+    assert_eq!(ids(&ask().await?), ["hosted/new", "hosted/old"]);
+    assert_eq!(ids(&phone().await?), ["hosted/new", "hosted/old"]);
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+    held.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cold_provider_answering_beside_a_warm_one_is_remembered() -> Result<()> {
+    let first = ModelServer::serving(&[("old", "vendor")]).await;
+    let second = ModelServer::serving(&[("new", "vendor")]).await;
+    let config = config_with(vec![
+        first.provider("one", Api::Responses),
+        second.provider("two", Api::Responses),
+    ]);
+    let root = tempfile::tempdir()?;
+    let core = core_in(root.path(), config.clone(), None);
+    let catalog = &core.state.catalog;
+    catalog.models(&config.providers[0], false).await?;
+    catalog
+        .relist(&config, &[json!({"id":"one/old"})], &["two"])
+        .await;
+    assert_eq!(
+        ids(&crate::remote_control::models(&core).await?),
+        ["one/old", "two/new"]
+    );
+    eventually("the combined list is saved", || {
+        catalog.listed_before(&config, "two/new")
+    })
+    .await;
+    assert_eq!(first.requests.lock().len(), 1);
+    assert_eq!(second.requests.lock().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_background_check_does_not_answer_a_manual_refresh() -> Result<()> {
+    let (open, gate) = tokio::sync::watch::channel(false);
+    let (provider, requests, held) = gated_provider("hosted", &[], gate).await?;
+    let config = config_with(vec![provider.clone()]);
+    let catalog = Catalog::default();
+    seed_picker(&catalog, &provider, PICKER_AGE);
+    catalog.recheck_picker(&config);
+    eventually("the check reaches the provider", || {
+        requests.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    let mut refresh = std::pin::pin!(catalog.models(&provider, true));
+    assert!(futures_util::poll!(&mut refresh).is_pending());
+    open.send_replace(true);
+    assert!(refresh.await?.is_empty());
+    assert_eq!(requests.load(Ordering::SeqCst), 2);
+    held.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn picker_keeps_the_last_listing_and_backs_off_on_a_failed_or_empty_check() -> Result<()> {
+    for status in ["403 Forbidden", "200 OK"] {
+        let server = ModelServer::start(status, "", r#"{"data":[]}"#).await;
+        let provider = server.provider("hosted", Api::Responses);
+        let config = config_with(vec![provider.clone()]);
+        let root = tempfile::tempdir()?;
+        let core = core_in(root.path(), config.clone(), None);
+        let catalog = &core.state.catalog;
+        seed_picker(catalog, &provider, PICKER_AGE);
+        // Routing, unlike a picker read, still considers this listing fresh.
+        assert_eq!(
+            ids(&crate::app::models(&config, catalog, false).await?),
+            ["hosted/old"]
+        );
+        assert!(server.requests.lock().is_empty());
+        for _ in 0..2 {
+            assert_eq!(
+                ids(&crate::remote_control::models(&core).await?),
+                ["hosted/old"]
+            );
+            eventually("the check finishes", || catalog.flights.lock().is_empty()).await;
+            assert_eq!(server.requests.lock().len(), 1);
+            assert!(catalog.listed_before(&config, "hosted/old"));
+        }
+    }
+    Ok(())
+}
+
 /// A window asks its own daemon about a linked host's models
 /// (`link::HOST_MODELS`): the list and whether a model is served are that
 /// host's, from its own providers, so a thread there is never offered the
@@ -5034,7 +5501,7 @@ async fn a_catalog_that_goes_away_takes_its_listings_with_it() -> anyhow::Result
     let (silent, held) = silent_provider("silent").await?;
     let config = config_with(vec![silent]);
     let catalog = Catalog::default();
-    let (landed, started) = catalog.flight(&config, false);
+    let (landed, started) = catalog.flight(&config, ListMode::Cached);
     assert!(started);
     let shared = Arc::downgrade(&catalog.shared);
     drop(landed);
@@ -5509,7 +5976,7 @@ async fn fresh_model_listing_keeps_healthy_providers_when_recovery_stalls_and_de
         .shared(),
     );
 
-    let listing = crate::app::list_models_until(&config, &catalog, true, deadline);
+    let listing = crate::app::list_models_until(&config, &catalog, ListMode::Fresh, deadline);
     let coordinate = async {
         // Wait until the stalled recovery has started AND the healthy provider
         // has finished its real HTTP fetch and populated the catalog while
@@ -5613,7 +6080,7 @@ async fn fresh_model_listing_within_real_budget_bounds_stalled_recovery() {
     let started = tokio::time::Instant::now();
     let listed = timeout(
         Duration::from_secs(60),
-        crate::app::list_models_within(&config, &catalog, true, Duration::from_secs(30)),
+        crate::app::list_models_within(&config, &catalog, ListMode::Fresh, Duration::from_secs(30)),
     )
     .await
     .expect("real budget deadline must bound stalled recovery instead of hanging")
@@ -6002,7 +6469,7 @@ async fn availability_recovers_persisted_requires_reauth_session_before_blocking
         pending_auto: std::sync::atomic::AtomicBool::new(true),
     });
     catalog.accounts.register("chatgpt", healed_list.clone());
-    let listed = crate::app::list_models(&config, &catalog, false)
+    let listed = crate::app::list_models(&config, &catalog, ListMode::Cached)
         .await
         .unwrap();
     assert_eq!(ids(&listed), vec!["chatgpt/gpt-5.5"]);
@@ -8336,7 +8803,19 @@ async fn explicit_epoch_rejected_or_failed_patch_preserves_or_invalidates_secret
     let root = tempfile::tempdir().unwrap();
     let config_path = root.path().join("config.toml");
     let secrets = Arc::new(MemorySecrets(Mutex::new(std::collections::BTreeMap::new())));
-    let core = core_in(root.path(), config_with(Vec::new()), None);
+    let mut core = core_in(root.path(), config_with(Vec::new()), None);
+    #[derive(Default)]
+    struct Updates(Mutex<Vec<Value>>);
+    impl Events for Updates {
+        fn emit(&self, name: &str, payload: Value) -> Result<()> {
+            if name == "river-pilot-config" {
+                self.0.lock().push(payload);
+            }
+            Ok(())
+        }
+    }
+    let updates = Arc::new(Updates::default());
+    core.events = updates.clone();
 
     // Seed valid key A.
     crate::config::patch_at_keeping_keys_in(
@@ -8413,6 +8892,7 @@ async fn explicit_epoch_rejected_or_failed_patch_preserves_or_invalidates_secret
     let ro_account = crate::api_keys::account_for(&readonly_cfg, "keyed");
     let ro_scope = session_scope_key(&ro_account);
     let ro_epoch_before = core.state.catalog.current_epoch(&ro_scope);
+    let before = updates.0.lock().last().unwrap().clone();
     fs_err::set_permissions(readonly_dir.path(), std::fs::Permissions::from_mode(0o500)).unwrap();
     let io_err = crate::config::patch_at_keeping_keys_in(
         &core,
@@ -8421,7 +8901,7 @@ async fn explicit_epoch_rejected_or_failed_patch_preserves_or_invalidates_secret
         json!({
             "providers": [{
                 "id": "keyed",
-                "name": "Keyed",
+                "name": "Rejected edit",
                 "api": "responses",
                 "baseUrl": "http://127.0.0.1:1/v1",
                 "credential": "token:key-b",
@@ -8432,6 +8912,12 @@ async fn explicit_epoch_rejected_or_failed_patch_preserves_or_invalidates_secret
     assert!(
         io_err.is_err(),
         "expected replace_file to fail on read-only dir"
+    );
+    let applied = updates.0.lock().last().unwrap().clone();
+    assert_eq!(applied["providers"][0]["name"], "Keyed");
+    assert_ne!(
+        applied["providers"][0]["tokenId"],
+        before["providers"][0]["tokenId"]
     );
     assert_eq!(
         crate::api_keys::Secrets::read(&*secrets, &ro_account).unwrap(),

@@ -174,6 +174,34 @@ class PrReviewTest : RiverPilotJourneyBase() {
     }
 
     @Test
+    fun conflictsAndUnavailableStatusRevokeConfirmationEvenWithPassingChecks() {
+        dashboard()
+        openDetail()
+        val merge = compose.onNodeWithTag("pr-merge")
+        merge.performClick()
+        row = row.copy(mergeable = "CONFLICTING")
+        refreshChecks()
+        compose.onNodeWithTag("pr-merge-confirm").assertDoesNotExist()
+        compose.onNodeWithText("Conflicts").assertIsDisplayed()
+        merge.assertIsNotEnabled()
+        row =
+            row.copy(
+                mergeable = null,
+                checkUnavailable = true,
+                checkDetails = listOf(PullRequestCheck("Lint", "passed")),
+            )
+        refreshChecks()
+        compose.onNodeWithText("Status unavailable").assertIsDisplayed()
+        compose.onNodeWithTag("pr-check-0").assertDoesNotExist()
+        compose.onNodeWithTag("pr-check-summary").assertDoesNotExist()
+        merge.assertIsNotEnabled()
+        row = row.copy(checkUnavailable = false)
+        refreshChecks()
+        merge.assertIsEnabled()
+        assertTrue(merges.isEmpty())
+    }
+
+    @Test
     fun refreshPreservesLogAndSearchButNeverReusesConfirmation() {
         dashboard(listOf(PullRequestCheck("Lint", "failed", required = false)))
         openDetail()
@@ -208,7 +236,7 @@ class PrReviewTest : RiverPilotJourneyBase() {
         merge.assertIsDisplayed().performClick()
         compose.onNodeWithTag("pr-method-squash").assertIsSelected()
         compose.onNodeWithTag("pr-merge-cancel").performClick()
-        compose.onNodeWithTag("pr-detail-done").assertTextEquals("Close").performClick()
+        compose.onNodeWithTag("pr-detail-done").assertTextEquals("Done").performClick()
         compose.onNodeWithTag("pr-detail").assertDoesNotExist()
         compose.onNodeWithTag("pr-review").assertIsDisplayed()
         assertTrue(merges.isEmpty())
@@ -281,7 +309,10 @@ class PrReviewTest : RiverPilotJourneyBase() {
         compose.onNodeWithTag("pr-merge-confirm").assertIsDisplayed()
         host.publishOffline()
         waitFor("pr-merge-confirm", present = false)
-        compose.onNodeWithTag("pr-merge").assertIsNotEnabled()
+        val merge = compose.onNodeWithTag("pr-merge").assertIsNotEnabled().getBoundsInRoot()
+        val caption =
+            compose.onNodeWithTag("pr-merge-caption").assertIsDisplayed().getBoundsInRoot()
+        assertTrue(caption.top >= merge.bottom + 7.dp)
         compose.onNodeWithTag("pr-copy-link").assertIsEnabled()
         assertTrue(merges.isEmpty())
     }

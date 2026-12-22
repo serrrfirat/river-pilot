@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -33,6 +34,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -68,6 +70,31 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         accessibleTarget(compose.onNodeWithTag("new-message"))
         row.performClick()
 
+        fun checkQuestionActions() {
+            for (tag in listOf("answer", "snooze", "skip", "dismiss")) {
+                accessibleTarget(compose.onNodeWithTag(tag))
+            }
+        }
+
+        // A fast prefetch can skip the sync strip. Check the controls with it present, then
+        // measure the question only after the temporary “Up to date” line has gone.
+        host.holdSnapshots = true
+        compose.runOnIdle { model.store.resync(host.id) }
+        waitFor("sync-status")
+        checkQuestionActions()
+        accessibleTarget(compose.onNodeWithTag("send"))
+        host.releaseSnapshots()
+        waitFor("sync-status", present = false)
+
+        checkQuestionActions()
+        compose.onNodeWithTag("read-question").assertDoesNotExist()
+        val card = compose.onNodeWithTag("docked-question").getBoundsInRoot()
+        val cardHeight = card.bottom - card.top
+        assertTrue(
+            "Two choices with inline answer field took $cardHeight",
+            cardHeight.value in 260f..370f,
+        )
+
         val field = compose.onNodeWithTag("composer")
         fun height() = field.getBoundsInRoot().let { (it.bottom - it.top).value }
         field.performTextReplacement("First")
@@ -83,16 +110,6 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         field.performTextReplacement((1..12).joinToString("\n") { "Line $it" })
         assertEquals("Long drafts should scroll within the six-line field", six, height(), 1f)
         accessibleTarget(compose.onNodeWithTag("send"))
-        accessibleTarget(compose.onNodeWithTag("answer"))
-        accessibleTarget(compose.onNodeWithTag("skip"))
-        accessibleTarget(compose.onNodeWithTag("dismiss"))
-        compose.onNodeWithTag("read-question").assertDoesNotExist()
-        val card = compose.onNodeWithTag("docked-question").getBoundsInRoot()
-        val cardHeight = card.bottom - card.top
-        assertTrue(
-            "Two choices with the keyboard-sized viewport took $cardHeight",
-            cardHeight.value in 220f..250f,
-        )
     }
 
     @Test
@@ -152,7 +169,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         composer.performTextInput("Follow up")
         options.performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("settings-back").performClick()
         settled { model.messageDraft(key).ready }
         composer.assertTextContains("Follow up")
         age.assertIsDisplayed()
@@ -223,7 +240,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         row.performScrollTo()
         accessibleTarget(row)
         row.performClick()
-        for (tag in listOf("skip", "dismiss")) {
+        for (tag in listOf("skip", "snooze", "dismiss")) {
             val action = compose.onNodeWithTag(tag)
             action.performScrollTo()
             accessibleTarget(action)
@@ -234,7 +251,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         val send = compose.onNodeWithTag("send")
         accessibleTarget(send)
         send.performClick()
-        settled { host.answers.isNotEmpty() }
+        settled { host.sends.isNotEmpty() }
     }
 
     @Test
@@ -254,7 +271,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         val send = compose.onNodeWithTag("send")
         accessibleTarget(send)
         send.performClick()
-        settled { host.answers.isNotEmpty() }
+        settled { host.sends.isNotEmpty() }
     }
 
     @Test
@@ -267,8 +284,8 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         assertEquals(Role.RadioButton, option.fetchSemanticsNode().config[SemanticsProperties.Role])
         option.performClick()
         option.performClick()
-        compose.onNodeWithTag("composer").performTextInput("Use the roots")
-        compose.onNodeWithTag("send").performClick()
+        compose.onNodeWithTag("answer-text-q1").performScrollTo().performTextInput("Use the roots")
+        compose.onNodeWithTag("answer").performClick()
 
         settled { host.answers.isNotEmpty() }
         val frame = host.answers.element()
@@ -361,11 +378,12 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         accessibleTarget(compose.onNodeWithTag("needs-inbox-open"))
         compose.onNodeWithTag("thread-${host.waitingThread}").performScrollTo().performClick()
         compose
-            .onNodeWithTag("composer")
+            .onNodeWithTag("answer-text-q1")
+            .performScrollTo()
             .assertIsDisplayed()
             .performClick()
             .performTextInput("Readable")
-        compose.onNodeWithTag("send").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("answer").performScrollTo().assertIsDisplayed().performClick()
         settled { host.answers.isNotEmpty() }
         compose.runOnIdle { assertTrue(surfaceLuminance < 0.5f) }
     }
@@ -414,7 +432,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         openInbox()
         waitFor("inbox-q1")
         compose.onNodeWithTag("inbox-ap1").assertIsDisplayed()
-        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithTag("needs-close").performClick()
         compose.onNodeWithTag("sidebar-options").performClick()
         compose.onNodeWithTag("show-request-pill").performClick()
         recreateModel(MobileFixtureHost(true, null))
@@ -447,7 +465,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         )
         pill.performClick()
         compose.onNodeWithTag("needs-filter-all").assertTextContains("All 3")
-        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithTag("needs-close").performClick()
         host.publishNeeds(emptyList())
         settled { model.store.needs.value[host.id]?.needs?.isEmpty() == true }
         pill.assertTextContains("2 need you")
@@ -537,16 +555,13 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         connect()
         compose.onNodeWithTag("new-message").performClick()
         settled { model.messageDraft(null).ready }
-        compose.onNodeWithText("New thread").assertIsDisplayed()
-        val header = compose.onNodeWithText("New message").getBoundsInRoot()
+        val header = compose.onNodeWithText("New Thread").assertIsDisplayed().getBoundsInRoot()
         val cancel = compose.onNodeWithText("Cancel").getBoundsInRoot()
         val editor = compose.onNodeWithTag("new-message-text").getBoundsInRoot()
         assertTrue(cancel.right <= header.left)
-        assertEquals(
-            (editor.left.value + editor.right.value) / 2,
-            (header.left.value + header.right.value) / 2,
-            1f,
-        )
+        val list = compose.onNodeWithTag("new-message-list").getBoundsInRoot()
+        assertEquals((list.left + list.right).value, (header.left + header.right).value, 2f)
+        assertTrue(header.bottom <= editor.top)
         val prompt = "Review build timing"
         compose.onNodeWithTag("new-message-text").performTextInput(prompt)
         compose.onNodeWithTag("new-message-send").assertIsDisplayed().performClick()
@@ -667,7 +682,12 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         compose.onNodeWithText("Reviewed the Android layout").performClick()
         compose.onNodeWithTag("composer").assertIsDisplayed()
         compose.onNodeWithTag("back").performClick()
-        compose.onNodeWithTag("search-field").performTextInput("pinning")
+        val search = compose.onNodeWithTag("search-field")
+        search.performTextInput("p")
+        waitFor("search-results")
+        search.assertIsFocused().performTextClearance()
+        compose.onNodeWithTag("search-results").assertDoesNotExist()
+        search.assertIsFocused().performTextInput("pinning")
         compose.onNodeWithText(host.waitingTitle).performScrollTo().performClick()
         compose.onNodeWithTag("composer").assertIsDisplayed()
         compose.onNodeWithTag("back").performClick()
@@ -715,7 +735,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
             host.publishItem(key.thread, "win-$seq", "assistant", "Windowed reply $seq", seq)
         }
         settled { model.store.transcript(key).items.any { it.id == "win-350" } }
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("settings-back").performClick()
         compose.waitForIdle()
         val midTopAfter = midRow.assertIsDisplayed().getBoundsInRoot().top.value
         assertEquals(midTopBefore, midTopAfter, 4f)
@@ -726,7 +746,7 @@ class RiverPilotTranscriptAndNavigationJourneyTest : RiverPilotJourneyBase() {
         settled { model.store.transcript(key).shown.any { it.id == "win-51" } }
         compose.onNodeWithContentDescription("Thread options").performClick()
         compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("settings-back").performClick()
         settled { model.messageDraft(key).ready }
         assertTrue(model.store.transcript(key).shown.any { it.id == "win-51" })
 

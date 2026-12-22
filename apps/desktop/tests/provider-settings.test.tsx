@@ -5,13 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openUrl } from '@tauri-apps/plugin-opener';
 import { act as action, backend } from '../src/api';
 import type { ChatgptAccount, ChatgptStatus } from '../src/ChatgptControls';
-import { DaemonCapabilities } from '../src/hooks';
+import { DaemonCapabilities, OpenSettings } from '../src/hooks';
 import { problemOf, problemText } from '../src/providerCheck';
 import { search } from '../src/AddProvider';
 import { loadPresets } from '../src/ProviderSettings';
 import { resetProviderLimitsForTest } from '../src/providerLimits';
 import { resetProviderBillingForTests } from '../src/providerBilling';
 import { Settings } from '../src/Settings';
+import { SetupAddProvider } from '../src/SetupAddProvider';
 import {
   defaultConfig,
   type Config,
@@ -422,6 +423,111 @@ it('lists each provider as one row that says how it stands, and opens on its set
   expect(row('openai').querySelector('[role="alert"]')!.textContent).toBe(
     'OPENAI_API_KEY isn’t set in the environment River Pilot started from. Paste the key instead, or set the variable and restart River Pilot.',
   );
+});
+
+it('opens a Models dialog for just this provider, including grouped and legacy endpoints', async () => {
+  const providers = own([
+    hosted(),
+    { ...hosted('messages'), api: 'messages' },
+    keyed('other', 'Other'),
+  ]);
+  native.statuses.hosted = { ...signedOut(), signedIn: true, ready: true };
+  host.models.models = [
+    { id: 'hosted/shared', model: 'shared', provider: 'hosted', group: 'hosted', api: 'responses' },
+    {
+      id: 'messages/shared',
+      model: 'shared',
+      endpoint: 'messages',
+      group: 'hosted',
+      api: 'messages',
+    },
+    { id: 'hosted/legacy', model: 'legacy', endpoint: 'hosted', api: 'responses' },
+    { id: 'messages/legacy', model: 'legacy', endpoint: 'messages', api: 'messages' },
+    { id: 'other/shared', provider: 'other', api: 'chat' },
+  ];
+  await show({ providers, signIns: { hosted: signIn } });
+  expect(status('hosted')).toContain('4 models');
+  expect(container.querySelector('.provider-models')).toBeNull();
+  vi.mocked(backend).mockClear();
+  await act(async () => {
+    row('hosted')
+      .querySelector('.provider-chevron')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  const listed = () =>
+    [...container.querySelectorAll('.provider-models dialog[open] li')].map(
+      (item) => item.textContent,
+    );
+  const models = () => container.querySelector<HTMLButtonElement>('.provider-models > button')!;
+  expect(listed()).toEqual([]);
+  await click(models());
+  expect(listed().sort()).toEqual([
+    'hosted/legacy',
+    'hosted/shared',
+    'messages/legacy',
+    'messages/shared',
+  ]);
+  const dialog = row('hosted').querySelector<HTMLDialogElement>('dialog[open]')!;
+  expect(dialog.querySelector('h2')!.textContent).toBe('Hosted models');
+  await press(dialog, 'Escape');
+  await new Promise(requestAnimationFrame);
+  expect(document.activeElement).toBe(models());
+  expect(close).not.toHaveBeenCalled();
+  await openRow('other');
+  expect(listed()).toEqual([]);
+  await click(models());
+  expect(listed()).toEqual(['other/shared']);
+  await click(row('other').querySelector<HTMLButtonElement>('dialog [aria-label="Close"]')!);
+  expect(labelled('other name')).not.toBeNull();
+  expect(listed()).toEqual([]);
+  expect(vi.mocked(backend).mock.calls.some(([method]) => method === 'models')).toBe(false);
+  expect(patches()).toEqual([]);
+});
+
+it('uses the current listing in the read-only dialog and flags results retained after a failure', async () => {
+  const providers = own([keyed('google', 'Google')]);
+  const model = (name: string) => ({
+    id: `google/${name}`,
+    model: name,
+    provider: 'google',
+    endpoint: 'google',
+    api: 'interactions' as const,
+  });
+  const original = Array.from({ length: 24 }, (_, i) => model(`model-${i}`));
+  host.models = { models: original, errors: [] };
+  await show({ providers });
+  await openRow('google');
+  const trigger = row('google').querySelector<HTMLButtonElement>('.provider-models > button')!;
+  const sheet = () => row('google').querySelector<HTMLDialogElement>('dialog[open]')!;
+  expect(trigger.querySelector('.muted')!.textContent).toBe('24');
+  expect(sheet()).toBeNull();
+  await click(trigger);
+  expect(
+    sheet().querySelector('.provider-sheet-body input, .provider-sheet-body button'),
+  ).toBeNull();
+  expect(sheet().querySelectorAll('li')).toHaveLength(24);
+  await press(sheet(), 'Escape');
+  host.models = { models: [...original, model('gemini-4-neon')], errors: [] };
+  await click(labelled('Refresh providers'));
+  expect(status('google')).toContain('25 models');
+  expect(trigger.querySelector('.muted')!.textContent).toBe('25');
+  await click(trigger);
+  expect(sheet().querySelectorAll('li')).toHaveLength(25);
+  expect(sheet().querySelector('[title="google/gemini-4-neon"]')!.textContent).toBe(
+    'gemini-4-neon',
+  );
+  await press(sheet(), 'Escape');
+  host.models = { models: [], errors: [{ endpoint: 'google', error: 'connection refused' }] };
+  await click(labelled('Refresh providers'));
+  await click(trigger);
+  expect(sheet().textContent).toContain('may be out of date');
+  expect(sheet().querySelectorAll('li')).toHaveLength(25);
+  await press(sheet(), 'Escape');
+  host.models = { models: [], errors: [] };
+  await click(labelled('Refresh providers'));
+  expect(status('google')).toBe('No models listed');
+  expect(row('google').querySelector('.provider-models')).toBeNull();
+  expect(patches()).toEqual([]);
 });
 
 it('shows the current plan once and lets the user refresh it without opening a second disclosure', async () => {
@@ -1049,7 +1155,13 @@ it('says a local server is not running in its own words', async () => {
   expect(action).not.toHaveBeenCalled();
 });
 
-it('goes straight to sign-in for a sign-in preset, and takes it back when canceled', async () => {
+const pilot = {
+  ...PRESETS[0],
+  billing: { accountUrl: 'https://hosted.example/account', product: 'river_pilot' },
+};
+
+it('starts the first River Pilot sign-in and takes it back when canceled', async () => {
+  host.presets = [pilot];
   const providers = own([]);
   await show({ providers, signIns: {} });
   await openSheet();
@@ -1114,6 +1226,74 @@ it('adds another account of a sign-in in use, named apart from the first', async
       providers: [...providers, { ...hosted('hosted-2', account, 'Hosted 2') }],
     },
   ]);
+});
+
+it('opens the signed-in River Pilot account to switch without saving a second one', async () => {
+  host.presets = [pilot];
+  native.statuses.hosted = { ...signedOut(), signedIn: true, ready: true };
+  const provider = { ...hosted('primary'), preset: undefined };
+  await show({ providers: [provider], signIns: { hosted: signIn } });
+  await openSheet();
+  await choose('Hosted');
+  expect(sheet()).toBeNull();
+  expect(button('Sign out', row(provider.id)).disabled).toBe(false);
+  expect(native.calls.map(([command]) => command)).not.toContain('sign_in_begin');
+  expect(action).not.toHaveBeenCalled();
+});
+
+it('opens account settings from the setup picker after a canceled River Pilot sign-in', async () => {
+  const open = vi.fn();
+  const setUp = vi.fn();
+  await act(async () =>
+    root.render(
+      <OpenSettings value={open}>
+        <SetupAddProvider
+          config={{ ...defaultConfig, providers: [hosted('primary')], signIns: { hosted: signIn } }}
+          presets={[pilot]}
+          chatgpt={chatgptAccount()}
+          setUp={setUp}
+          close={close}
+          fail={fail}
+        />
+      </OpenSettings>,
+    ),
+  );
+  await choose('Hosted');
+  expect(close).toHaveBeenCalledOnce();
+  expect(open).toHaveBeenCalledExactlyOnceWith({ page: 'endpoints', providerId: 'primary' });
+  expect(setUp).not.toHaveBeenCalled();
+});
+
+it('keeps both older River Pilot accounts removable and reuses the remaining one', async () => {
+  host.presets = [pilot];
+  const first = hosted('primary');
+  const second = hosted('secondary', 'hosted-alt', 'Hosted 2');
+  const signIns = { hosted: signIn, 'hosted-alt': { ...signIn, name: 'Hosted 2' } };
+  await show({ providers: [first, second], signIns });
+  await openSheet();
+  await choose('Hosted');
+  expect(sheet()).toBeNull();
+  expect(action).not.toHaveBeenCalled();
+  await click(labelled('Remove primary'));
+  expect(patches()).toEqual([{ providers: [second] }]);
+  await remount({ providers: [second], signIns });
+  await openSheet();
+  await choose('Hosted');
+  expect(sheet()).toBeNull();
+  expect(action).not.toHaveBeenCalled();
+  await click(labelled('Remove secondary'));
+  expect(patches()).toEqual([{ providers: [] }]);
+});
+
+it('still connects a local gateway beside a River Pilot account', async () => {
+  const gateway = preset('gateway', 'local', 0);
+  host.presets = [pilot, gateway];
+  const providers = own([hosted()]);
+  await show({ providers, signIns: { hosted: signIn } });
+  await openSheet();
+  await choose('Gateway');
+  await click(button('Connect', sheet()!));
+  expect(patches()).toEqual([{ providers: [...providers, ...gateway.providers] }]);
 });
 
 it('opens the one ChatGPT account there is rather than adding another', async () => {

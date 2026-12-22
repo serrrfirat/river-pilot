@@ -21,6 +21,11 @@ River Pilot checks the provider by listing its models before it saves it, and th
 models appear in the model picker (`⌘/`). Any number of providers can stand
 side by side, and River Pilot works fully with nothing but your own keys.
 
+In **Settings → Providers**, expand a provider and click **Models** to see
+its list without changing your selection. Press Escape to return to the same
+provider. Use **Refresh providers** to check again. If a refresh fails, Pilot
+marks the previous list as possibly out of date.
+
 ### OpenRouter
 
 Choose **OpenRouter** under **Use an API key**, paste an [OpenRouter key](https://openrouter.ai/keys)
@@ -95,9 +100,10 @@ sit beside it in its preset file, and NOTICE lists them.
 Providers add up: each one adds its models to the model picker, under its
 own heading, and any number can stand side by side, more than one of a kind
 too. Adding a preset again names the new providers apart (**OpenAI 2**), and
-any provider can be renamed. Adding a sign-in preset again adds another
-account beside the first, with its own sign-in; ChatGPT's sign-in holds one
-account per host.
+any provider can be renamed. Adding a sign-in preset again normally adds
+another account. For ChatGPT and the River Pilot plan, **Add provider**
+opens the existing account on this computer instead. Sign out there to
+switch accounts. Accounts saved by earlier versions stay available.
 
 At first run, River Pilot offers **Use your own providers** beside a **Sign in to
 …** button for each sign-in preset marked `firstRun`, and chooses neither for
@@ -369,8 +375,9 @@ compact meter pill (`usage_limits`) whose popover lists each window's
 remaining percentage and reset time, and Settings → Providers shows the same
 meters inside that provider's row. Signed-out accounts, accounts with no
 windows (`{"windows": []}`), and services without the route (`404`) hide the
-widget completely. Only this computer's user may read its providers' usage
-limits (`provider_limits`).
+widget completely. Only this computer's user may call `provider_limits`.
+A [directly paired phone](phones.md#usage-on-android) can request a smaller,
+read-only summary through `account_limits` without account identifiers.
 
 ## When a provider refuses a request
 

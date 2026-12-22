@@ -38,7 +38,7 @@ export const SETTINGS_INDEX = [
     groups: ['Add a connector'],
     also: 'mcp linear github notion basecamp jira confluence sentry oauth',
   },
-  { page: 'hosts', label: 'Hosts', groups: [], also: 'connections' },
+  { page: 'hosts', label: 'Hosts', groups: [], also: 'connections GitHub CLI gh' },
   { page: 'phones', label: 'Phones', groups: [], also: 'connections' },
   {
     page: 'sharing',

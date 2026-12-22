@@ -699,6 +699,12 @@ export interface PullRequest {
   autoMerge?: { enabledAt: string; enabledBy: string; mergeMethod: string } | null;
   readyToMerge?: boolean;
   unresolvedReviews?: number;
+  /** Line additions in the PR diff; absent when returned by an older daemon or pre-upgrade cache. */
+  additions?: number;
+  /** Line deletions in the PR diff; absent when returned by an older daemon or pre-upgrade cache. */
+  deletions?: number;
+  /** Number of files changed in the PR diff; absent when returned by an older daemon or pre-upgrade cache. */
+  changedFiles?: number;
   mergedAt: string | null;
   lastCheckedAt: string;
   error: string | null;
@@ -889,6 +895,10 @@ export interface Item {
   needs?: { kind: 'decision' | 'pr_approval' | 'action'; url: string; title: string }[];
   /** The final reply to a human-addressed request. */
   reply?: boolean;
+  /** User message ID this reply or notification answered, when recorded by the daemon. */
+  replyTo?: string;
+  /** Whether this human-facing answer has not yet been acknowledged by the user. */
+  unacked?: boolean;
   /** Assistant display priority; omitted values default to reply. */
   display?: 'reply' | 'background';
   /** A prompt River Pilot's scheduler wrote (a tick or reminder), not the user. */
@@ -1021,6 +1031,7 @@ export interface NeedsYouNotice {
   signIn?: string;
   /** Offers a button to open Settings → Providers (e.g. quota or capacity spent). */
   openProviders?: boolean;
+  openHosts?: boolean;
   /** Overflow CTA metadata when a free/trace-shared provider exhausts its usage quota. */
   overflowTarget?: OverflowNotice;
   /** The sign-in account whose readiness or status supersedes this card. */
@@ -1415,6 +1426,8 @@ export interface Offer {
   headline?: string[];
   /** The models an account gets there; `free` marks those the offer gives at no cost. */
   models?: { name: string; free?: boolean }[];
+  /** Display names for IDs in the service's answer. Feature the first if offered. */
+  modelNames?: { id: string; name: string }[];
   /** Its service's logo, mark and name, for the picture's top: one SVG path. */
   logo?: { viewBox: string; path: string };
   /**
@@ -1515,6 +1528,8 @@ export interface Config {
     errors: string[];
   };
   defaultModel: string;
+  /** Absent on daemons that predate the distinction in window snapshots. */
+  defaultModelExplicit?: boolean;
   defaultEffort: string;
   defaultWorkspace: string;
   policy: Policy;
@@ -1532,6 +1547,8 @@ export interface Config {
   chat?: { fontSize: number };
   /** Absent on older daemons: keep tables in the text column and do not offer the setting. */
   chatTables?: { fullWidth: boolean };
+  /** Absent on older daemons: keep LTR chat prose and do not offer the setting. */
+  chatDirection?: { mode: 'ltr' | 'auto' | 'rtl' };
   /** Absent on older daemons: name the warp ahead of the title and do not offer the setting. */
   titleBar?: { warpName: boolean };
   /**
@@ -1920,6 +1937,7 @@ export const defaultConfig: Config = {
   editor: { fontSize: 11, lineHeight: 1.1 },
   chat: { fontSize: 14 },
   chatTables: { fullWidth: true },
+  chatDirection: { mode: 'ltr' },
   titleBar: { warpName: true },
   sidebar: { foldIdle: true },
   sidebarTabs: { needsYou: false },

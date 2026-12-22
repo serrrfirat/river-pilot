@@ -45,7 +45,9 @@ import { Activity } from './Activity';
 import { DocumentReader } from './DocumentReader';
 import { PlanPane } from './PlanPane';
 import { ThreadChanges } from './ThreadChanges';
+import { ThreadAnswersPane } from './ThreadAnswersPane';
 import { ThreadPrsPane } from './ThreadPrsPane';
+import { useThreadAnswerCount } from './threadAnswers';
 import { Scratchpad, ThreadInstructions } from './ThreadInstructions';
 import { briefHtmlSource, supportsRichHtmlPreview } from './briefHtml';
 import { BriefBar, findWarpCaptain, type BriefBarDocument } from './BriefBar';
@@ -167,7 +169,15 @@ import type {
   ThreadDetails,
   Warp,
 } from './types';
-import { imeKey, label as keyLabel, openPlace, pressed, resolve } from './keys';
+import {
+  hasOpenDialog,
+  imeKey,
+  label as keyLabel,
+  numberedLabel,
+  openPlace,
+  pressed,
+  resolve,
+} from './keys';
 import riverPilotIcon from '../icon.png';
 import { useSimulatorAvailable } from './simulatorAvailable';
 
@@ -215,6 +225,13 @@ const allViews = [
     action: null,
     label: 'PRs',
     path: 'M6 4a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6 M6 12.4a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6 M6 7.6v4.8 M14 12.4a1.8 1.8 0 1 0 0 3.6a1.8 1.8 0 1 0 0-3.6 M14 12.4V8a2 2 0 0 0-2-2h-1.8 M12 4.2 10.2 6l1.8 1.8',
+  },
+  {
+    kind: 'thread-answers',
+    // No key opens it yet.
+    action: null,
+    label: 'Answers',
+    path: 'M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v7A1.5 1.5 0 0 1 14.5 14H9l-3.5 2.5V14H5.5A1.5 1.5 0 0 1 4 12.5z M7.5 9l1.8 1.8L12.8 7.3',
   },
   {
     kind: 'plans',
@@ -503,6 +520,7 @@ export function RecordPane({
   warps,
   threads,
   reveal,
+  hide,
   thread,
   details,
   openPalette,
@@ -541,7 +559,8 @@ export function RecordPane({
   config: Config;
   warps: Warp[];
   threads: Thread[];
-  reveal(): void;
+  reveal(keyboard?: boolean): void;
+  hide?(): void;
   thread?: Thread;
   details?: ThreadDetails;
   openPalette(): void;
@@ -590,6 +609,8 @@ export function RecordPane({
           (view.kind !== 'changes' || capabilities.includes('thread_diff')) &&
           // A daemon from before `thread_prs` cannot list thread PRs, so it offers no PRs view.
           (view.kind !== 'thread-prs' || capabilities.includes('thread_prs')) &&
+          // A daemon from before `thread_answers` cannot list thread answers, so it offers no Answers view.
+          (view.kind !== 'thread-answers' || capabilities.includes('thread_answers')) &&
           // Simulators run where Xcode (macOS) or the Android SDK (macOS/Linux) is installed.
           (view.kind !== 'simulator' || simulators),
       ),
@@ -976,6 +997,13 @@ export function RecordPane({
     else if (tab.kind === 'briefs' && tab.briefId && tab.briefThreadId)
       planThreadHints.set(tab.briefId, tab.briefThreadId);
   }
+  const hasAnswersTab = Boolean(
+    visible &&
+    thread &&
+    capabilities.includes('thread_answers') &&
+    workspace.tabs.some((tab) => tab.kind === 'thread-answers'),
+  );
+  const answerCount = useThreadAnswerCount(thread?.id, thread?.host, hasAnswersTab);
   const openPlans = usePlans(planIds, planThreadHints);
   const knownPlans = planIds.flatMap((id) => openPlans.plan(id).plan ?? []);
   const plansIndex = usePlanIndex(
@@ -2379,30 +2407,56 @@ export function RecordPane({
     window.addEventListener(OPEN_WORKSPACE_VIEW, opened);
     return () => window.removeEventListener(OPEN_WORKSPACE_VIEW, opened);
   }, [views]);
-  /** Selects the n-th tab (1–9) in `.workspace-header`, counting the leading chat tab in takeover mode. */
+  /** Toggles the n-th tab (1–9) in `.workspace-header`, counting the leading chat tab in takeover mode. */
   const goToTab = useEffectEvent((n: number, event: KeyboardEvent) => {
+    if (hasOpenDialog()) return;
     const onDestination = !!destination?.location.destination;
     const open = orderedTabs.filter((tab) => !(tab.id in closingTabs));
     if (takeover) {
       if (n === 1) {
         if (!showChat) return;
-        openPlace(event, !visible && !onDestination, () => showChat());
+        if (event.repeat) {
+          event.preventDefault();
+          return;
+        }
+        openPlace(event, !visible && !onDestination, () => {
+          editors.get(latestWorkspace.current.active)?.current?.flushDraft?.();
+          showChat();
+        });
         return;
       }
       const tab = open[n - 2];
       if (!tab) return;
-      openPlace(event, visible && !onDestination && workspace.active === tab.id, () => {
-        if (!visible || onDestination) reveal();
-        change((state) => ({ ...state, active: tab.id }));
-      });
+      if (event.repeat) {
+        event.preventDefault();
+        return;
+      }
+      if (visible && !onDestination && workspace.active === tab.id) {
+        event.preventDefault();
+        editors.get(latestWorkspace.current.active)?.current?.flushDraft?.();
+        showChat?.();
+        return;
+      }
+      event.preventDefault();
+      if (!visible || onDestination) reveal(true);
+      change((state) => ({ ...state, active: tab.id }));
       return;
     }
     const tab = open[n - 1];
     if (!tab) return;
-    openPlace(event, visible && !onDestination && workspace.active === tab.id, () => {
-      if (!visible || onDestination) reveal();
-      change((state) => ({ ...state, active: tab.id }));
-    });
+    if (event.repeat) {
+      event.preventDefault();
+      return;
+    }
+    if (visible && !onDestination && workspace.active === tab.id) {
+      event.preventDefault();
+      editors.get(latestWorkspace.current.active)?.current?.flushDraft?.();
+      hide?.();
+      return;
+    }
+    event.preventDefault();
+    if (!visible || onDestination) reveal(true);
+    change((state) => ({ ...state, active: tab.id }));
   });
   /** Switches to the previous or next tab in `.workspace-header`, wrapping around and counting the leading chat tab in takeover mode. */
   const stepTab = useEffectEvent((delta: -1 | 1, event: KeyboardEvent) => {
@@ -2981,6 +3035,15 @@ export function RecordPane({
         .then((paths) => copyText(paths[property]))
         .catch(fail);
   };
+  const openTabSlots = new Map<string, number>();
+  orderedTabs
+    .filter((tab) => !(tab.id in closingTabs))
+    .forEach((tab, index) => {
+      const slot = takeover ? index + 2 : index + 1;
+      if (slot <= 9) openTabSlots.set(tab.id, slot);
+    });
+  const chatTabLabel = thread ? thread.title || 'New thread' : 'Chat';
+  const chatTabShortcut = takeover ? numberedLabel(config, 'go_to_tab', 1) : '';
   const renderTab = (tab: WorkspaceTab) => {
     // A view's tab leads with its icon, and a web page's with a globe.
     const icon =
@@ -2998,6 +3061,10 @@ export function RecordPane({
             : 'plan-tab'
           : '';
     const tabDirty = tabIsDirty(tab);
+    const baseTitle = tab.kind === 'file' ? tab.path : title(tab);
+    const slot = openTabSlots.get(tab.id);
+    const tabShortcut = slot ? numberedLabel(config, 'go_to_tab', slot) : '';
+    const tabTitle = tabShortcut ? `${baseTitle} (${tabShortcut})` : baseTitle;
     return (
       <div
         className={`editor-tab ${shownTab === tab.id ? 'active' : ''} ${tab.pinned ? 'pinned' : ''} ${docTabClass} ${icon ? 'view-tab' : ''} ${draggedTab === tab.id ? 'dragging' : ''} ${tab.id in closingTabs ? 'closing' : settledTabs.has(tab.id) ? '' : 'opening'}`}
@@ -3051,8 +3118,13 @@ export function RecordPane({
           id={`tab-${tab.id}`}
           aria-controls={`panel-${tab.id}`}
           aria-selected={shownTab === tab.id}
+          aria-label={
+            tab.kind === 'thread-answers' && answerCount.loaded && answerCount.unackedCount > 0
+              ? `${title(tab)}, ${answerCount.unackedCount}${answerCount.countsPartial ? '+' : ''} unacknowledged ${answerCount.unackedCount === 1 ? 'answer' : 'answers'}`
+              : undefined
+          }
           tabIndex={workspace.active === tab.id ? 0 : -1}
-          title={tab.kind === 'file' ? tab.path : title(tab)}
+          title={tabTitle}
           onClick={() => {
             if (tabMoved.current) return;
             // In the chat's place, choosing a tab brings the pane in front of the chat.
@@ -3070,6 +3142,22 @@ export function RecordPane({
             </svg>
           ) : null}
           <span className="editor-tab-title">{title(tab)}</span>
+          {tab.kind === 'thread-answers' &&
+            answerCount.loaded &&
+            (answerCount.unackedCount > 0 ? (
+              <span className="editor-tab-answers-badge" aria-hidden="true">
+                <span className="editor-tab-answers-dot" />
+                <span>
+                  {answerCount.unackedCount}
+                  {answerCount.countsPartial ? '+' : ''}
+                </span>
+              </span>
+            ) : answerCount.totalAnswers > 0 ? (
+              <span className="editor-tab-answers-count" aria-hidden="true">
+                {answerCount.totalAnswers}
+                {answerCount.countsPartial ? '+' : ''}
+              </span>
+            ) : null)}
         </button>
         {tab.pinned ? (
           tabDirty && (
@@ -3317,6 +3405,7 @@ export function RecordPane({
             <button
               className={`chat-tab ${visible ? '' : 'active'}`}
               aria-pressed={!visible}
+              title={chatTabShortcut ? `${chatTabLabel} (${chatTabShortcut})` : chatTabLabel}
               onClick={() => {
                 showChat?.();
               }}
@@ -3325,7 +3414,7 @@ export function RecordPane({
                 <path d="M4 4h12v9H9l-4 3v-3H4z" />
               </svg>
               {/* The conversation, under its thread's name. */}
-              <span>{thread ? thread.title || 'New thread' : 'Chat'}</span>
+              <span>{chatTabLabel}</span>
             </button>
           )}
           <div className="workspace-tab-area">
@@ -3676,12 +3765,20 @@ export function RecordPane({
                     />
                   </div>
                 )}
-                {!thread && ['plans', 'briefs', 'changes', 'thread-prs'].includes(tab.kind) && (
-                  <p className="document-body muted">
-                    Select a thread to view its{' '}
-                    {tab.kind === 'thread-prs' ? 'pull requests' : tab.kind}.
-                  </p>
-                )}
+                {!thread &&
+                  ['plans', 'briefs', 'changes', 'thread-prs', 'thread-answers'].includes(
+                    tab.kind,
+                  ) && (
+                    <p className="document-body muted">
+                      Select a thread to view its{' '}
+                      {tab.kind === 'thread-prs'
+                        ? 'pull requests'
+                        : tab.kind === 'thread-answers'
+                          ? 'answers'
+                          : tab.kind}
+                      .
+                    </p>
+                  )}
                 {tab.kind === 'changes' && thread && (
                   <ThreadChanges
                     key={thread.id}
@@ -3704,6 +3801,19 @@ export function RecordPane({
                       else if (inSheet) revealChat?.();
                     }}
                     fail={fail}
+                  />
+                )}
+                {tab.kind === 'thread-answers' && thread && (
+                  <ThreadAnswersPane
+                    key={thread.id}
+                    thread={thread}
+                    active={visible && workspace.active === tab.id}
+                    openDocument={(path) => void view(path).catch(fail)}
+                    onJumpToItem={(targetThreadId, itemId) => {
+                      openNeed(targetThreadId, itemId);
+                      if (takeover) showChat?.();
+                      else if (inSheet) revealChat?.();
+                    }}
                   />
                 )}
                 {tab.kind === 'briefs' && thread && (

@@ -78,6 +78,11 @@ pub struct Config {
     /// reads both.
     #[serde(skip_deserializing)]
     pub chat_tables: ChatTables,
+    /// Chat text direction from `chat-direction.toml`: kept apart from
+    /// `chat.toml` and `config.toml`, whose readers reject unknown keys, so
+    /// older builds remain readable after a rollback.
+    #[serde(skip_deserializing)]
+    pub chat_direction: ChatDirection,
     /// What the window's title bar shows, from `title-bar.toml`: its own
     /// file, so builds that reject unknown keys in `config.toml` still read
     /// the rest after a rollback.
@@ -238,6 +243,9 @@ pub struct Config {
     /// Where models run, in the order a model id with no provider is looked
     /// up (`crate::provider`).
     pub providers: Vec<Provider>,
+    /// The catalog revision this snapshot was applied with. Never persisted.
+    #[serde(skip)]
+    pub key_generation: u64,
     /// Whether `providers` are the file's or the defaults, which the core
     /// settles against the accounts signed in (`crate::provider::settle`).
     #[serde(skip)]
@@ -1204,6 +1212,25 @@ impl Default for ChatTables {
 
 impl_side_file!(ChatTables, "chat-tables.toml", "chat tables");
 
+/// Base direction of prose and editable text in chat, never application
+/// chrome. Technical runs keep LTR direction and their own bidi isolation.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ChatDirection {
+    pub mode: ChatTextDirection,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatTextDirection {
+    #[default]
+    Ltr,
+    Auto,
+    Rtl,
+}
+
+impl_side_file!(ChatDirection, "chat-direction.toml", "chat text direction");
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct TitleBar {
@@ -1589,7 +1616,7 @@ pub(crate) fn save_phones_fallback(
         let for_clients = {
             let mut config = core.state.config.lock();
             config.phones = provided;
-            config.for_clients()?
+            config.for_window(&core.state)?
         };
         core.emit("river-pilot-config", for_clients)?;
     }
@@ -1735,6 +1762,7 @@ impl Default for Config {
             keybindings: Keybindings::default(),
             default_model: "claude-opus-5-5".to_owned(),
             default_model_explicit: false,
+            key_generation: 0,
             default_effort: "high".to_owned(),
             default_workspace: String::new(),
             policy: Policy {
@@ -1794,6 +1822,7 @@ impl Default for Config {
             editor: Editor::default(),
             chat: Chat::default(),
             chat_tables: ChatTables::default(),
+            chat_direction: ChatDirection::default(),
             title_bar: TitleBar::default(),
             sidebar: Sidebar::default(),
             sidebar_tabs: SidebarTabs::default(),
@@ -2000,6 +2029,27 @@ impl Config {
     pub fn for_clients(&self) -> Result<Value> {
         let mut value = serde_json::to_value(self)?;
         redact(&mut value);
+        Ok(value)
+    }
+
+    /// Saved API keys keep their session handle across replacements. Give the
+    /// window's existing provider cache key a new tokenId without reading the key.
+    pub(crate) fn for_window(&self, state: &crate::app::State) -> Result<Value> {
+        let mut value = self.for_clients()?;
+        value["defaultModelExplicit"] = self.default_model_explicit.into();
+        for (provider, shown) in self
+            .providers
+            .iter()
+            .zip(value["providers"].as_array_mut().into_iter().flatten())
+        {
+            if let Some(account) = provider.account()
+                && state.api_keys.registered(account)
+            {
+                let scope = crate::providers::session_scope_key(account);
+                let revision = state.catalog.current_epoch(&scope);
+                shown["tokenId"] = format!("{:016x}", TOKEN_IDS.hash_one((scope, revision))).into();
+            }
+        }
         Ok(value)
     }
 
@@ -2334,6 +2384,7 @@ fn load_side_files(config: &mut Config, path: &Path) -> Result<()> {
     config.composer = Composer::load(path)?;
     config.chat = Chat::load(path)?;
     config.chat_tables = ChatTables::load(path)?;
+    config.chat_direction = ChatDirection::load(path)?;
     config.title_bar = TitleBar::load(path)?;
     config.sidebar = Sidebar::load(path)?;
     config.sidebar_tabs = SidebarTabs::load(path)?;
@@ -2419,6 +2470,7 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     root.remove("telemetry");
     root.remove("composer");
     root.remove("chat");
+    root.remove("chatDirection");
     root.remove("chatTables");
     root.remove("titleBar");
     root.remove("sidebar");
@@ -4435,6 +4487,7 @@ impl WatchedSettings {
                 Composer::path(path),
                 Chat::path(path),
                 ChatTables::path(path),
+                ChatDirection::path(path),
                 TitleBar::path(path),
                 Sidebar::path(path),
                 SidebarTabs::path(path),
@@ -4845,12 +4898,12 @@ pub(crate) fn patch_at(core: &Core, path: &Path, patch: Value) -> Result<()> {
     ) {
         Ok(config) => config,
         Err(error) => {
-            invalidate_written_api_keys(core, &stored_api_keys);
+            invalidate_written_api_keys(core, path, &stored_api_keys);
             return Err(error);
         }
     };
-    if let Err(error) = apply_published_with(core, &file(), config, &stored_api_keys) {
-        invalidate_written_api_keys(core, &stored_api_keys);
+    if let Err(error) = apply_published_with(core, path, config, &stored_api_keys) {
+        invalidate_written_api_keys(core, path, &stored_api_keys);
         return Err(error);
     }
     Ok(())
@@ -4873,14 +4926,14 @@ pub(crate) fn patch_at_keeping_keys_in(
     let config = match patch_locked(&*secrets, path, patch, save, &mut stored_api_keys) {
         Ok(config) => config,
         Err(error) => {
-            invalidate_written_api_keys(core, &stored_api_keys);
+            invalidate_written_api_keys(core, path, &stored_api_keys);
             return Err(error);
         }
     };
     if let Err(error) =
         apply_published_with_secrets(core, path, config, &stored_api_keys, Some(&secrets))
     {
-        invalidate_written_api_keys(core, &stored_api_keys);
+        invalidate_written_api_keys(core, path, &stored_api_keys);
         return Err(error);
     }
     Ok(())
@@ -4888,11 +4941,24 @@ pub(crate) fn patch_at_keeping_keys_in(
 
 /// Invalidates explicit epochs for any API-key accounts whose secrets were
 /// already persisted before a later step of a settings patch failed.
-fn invalidate_written_api_keys(core: &Core, stored_api_keys: &[String]) {
-    let unique: std::collections::BTreeSet<&str> =
-        stored_api_keys.iter().map(String::as_str).collect();
+fn invalidate_written_api_keys(core: &Core, path: &Path, stored_api_keys: &[String]) {
+    if stored_api_keys.is_empty() {
+        return;
+    }
+    let unique: BTreeSet<&str> = stored_api_keys.iter().map(String::as_str).collect();
+    let generation = core.state.catalog.forget_keys(path, &unique);
     for account in unique {
         crate::providers::credential_changed(core, account);
+    }
+    // The secret store may already have committed. Tell windows the new
+    // revision of the applied config, never the rejected patch.
+    let applied = {
+        let mut config = core.state.config.lock();
+        config.key_generation = generation;
+        config.for_window(&core.state)
+    };
+    if let Err(error) = applied.and_then(|value| core.emit("river-pilot-config", value)) {
+        tracing::warn!(%error, "publishing changed key revisions after a failed settings save");
     }
 }
 
@@ -4930,12 +4996,12 @@ pub(crate) fn patch_where_sync(
     ) {
         Ok(config) => config,
         Err(error) => {
-            invalidate_written_api_keys(core, &stored_api_keys);
+            invalidate_written_api_keys(core, &path, &stored_api_keys);
             return Err(error);
         }
     };
     if let Err(error) = apply_published_with(core, &path, config, &stored_api_keys) {
-        invalidate_written_api_keys(core, &stored_api_keys);
+        invalidate_written_api_keys(core, &path, &stored_api_keys);
         return Err(error);
     }
     Ok(true)
@@ -4967,12 +5033,12 @@ pub async fn patch_with(
         ) {
             Ok(config) => config,
             Err(error) => {
-                invalidate_written_api_keys(core, &stored_api_keys);
+                invalidate_written_api_keys(core, &path, &stored_api_keys);
                 return Err(error);
             }
         };
         if let Err(error) = apply_published_with(core, &path, config, &stored_api_keys) {
-            invalidate_written_api_keys(core, &stored_api_keys);
+            invalidate_written_api_keys(core, &path, &stored_api_keys);
             return Err(error);
         }
     }
@@ -5106,6 +5172,17 @@ fn apply_published_with_secrets(
     };
     crate::update_setting::set(config.updates.automatic);
     let claude_artifacts_changed = state.config.lock().claude_artifacts != config.claude_artifacts;
+    // Invalidate the old snapshot before exposing the new one. Never hold
+    // state.config while resetting account epochs, backoff gates or notices.
+    let changed_api_accounts: BTreeSet<&str> = stored_api_keys
+        .iter()
+        .chain(removed_api_keys.iter())
+        .chain(changed_endpoint_api_keys.iter())
+        .map(String::as_str)
+        .collect();
+    config.key_generation = state
+        .catalog
+        .forget_keys(config_path, &changed_api_accounts);
     *state.config.lock() = config.clone();
     // claude.ai is a place to share to only while Claude Code publishes there.
     if claude_artifacts_changed {
@@ -5114,14 +5191,6 @@ fn apply_published_with_secrets(
             crate::artifact_shares::notify_providers_changed(&shares);
         });
     }
-    // Bump explicit per-account epochs (resetting backoff gates and status
-    // notices atomically) strictly outside `state.config.lock()`.
-    let changed_api_accounts: std::collections::BTreeSet<&str> = stored_api_keys
-        .iter()
-        .chain(removed_api_keys.iter())
-        .chain(changed_endpoint_api_keys.iter())
-        .map(String::as_str)
-        .collect();
     for account in changed_api_accounts {
         crate::providers::credential_changed(core, account);
     }
@@ -5143,7 +5212,7 @@ fn apply_published_with_secrets(
     // Before the UI learns of the change, so a search it reruns already sees
     // the reindexing a new tool-output setting starts.
     crate::search::configure(core)?;
-    core.emit("river-pilot-config", config.for_clients()?)?;
+    core.emit("river-pilot-config", config.for_window(state)?)?;
     crate::phones::configure_locked(core);
     crate::peers::reconcile_iroh_dials(core);
     crate::keep_awake::refresh(core);
@@ -5334,6 +5403,7 @@ fn patch_locked(
         ),
         ("updates", Updates::path, Updates::patch),
         ("chat", Chat::path, Chat::patch),
+        ("chatDirection", ChatDirection::path, ChatDirection::patch),
         ("chatTables", ChatTables::path, ChatTables::patch),
         ("titleBar", TitleBar::path, TitleBar::patch),
         ("sidebar", Sidebar::path, Sidebar::patch),

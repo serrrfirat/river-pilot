@@ -2,12 +2,12 @@ package ai.river.pilot.ui
 
 import ai.river.pilot.R
 import ai.river.pilot.kit.HostState
-import ai.river.pilot.kit.ModelList
 import ai.river.pilot.kit.NewThreadOptions
 import ai.river.pilot.kit.QueuedThread
 import ai.river.pilot.kit.RemoteFolder
 import ai.river.pilot.kit.cleanHostDisplayName
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,20 +18,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -104,6 +107,44 @@ internal enum class ComputerAvailability {
 }
 
 @Composable
+internal fun DestinationPill(
+    title: String,
+    icon: ThreadGlyph,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    trailing: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.fillMaxWidth(),
+        shape = CircleShape,
+        color = RiverPilotPalette.card,
+        contentColor = if (enabled) RiverPilotPalette.ink else RiverPilotPalette.muted,
+        border = BorderStroke(0.5.dp, RiverPilotPalette.colors.border),
+    ) {
+        Row(
+            Modifier.heightIn(min = RiverPilotMetrics.touchTarget).padding(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(icon.image, label, Modifier.size(17.dp), tint = RiverPilotPalette.muted)
+            Text(
+                title,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = overflow,
+            )
+            trailing()
+        }
+    }
+}
+
+@Composable
 internal fun ComputerChoice(
     hosts: List<HostState>,
     options: NewThreadOptions?,
@@ -155,23 +196,26 @@ internal fun ComputerChoice(
         }
     }
     Box {
-        TextButton(
+        DestinationPill(
+            title =
+                cleanHostDisplayName(shown?.name)
+                    ?: id
+                    ?: stringResource(R.string.destination_choose_computer),
+            icon = ThreadGlyph.Computer,
+            label = stringResource(R.string.destination_computer),
             onClick = { expanded = true },
             enabled = enabled,
             modifier = Modifier.testTag("new-thread-computer"),
         ) {
-            Text(
-                cleanHostDisplayName(shown?.name) ?: id ?: "Choose a computer",
-                Modifier.weight(1f, false),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Computer")
+            if (shown != null) {
+                val tint = if (shown.online) RiverPilotPalette.success else RiverPilotPalette.error
+                Box(Modifier.size(7.dp).background(tint, CircleShape))
+            }
         }
         if (expanded)
             PilotSheet(onDismiss = { expanded = false }, expandable = true) {
                 SheetHeader(
-                    "Computer",
+                    stringResource(R.string.destination_computer),
                     { expanded = false },
                     label = stringResource(R.string.common_cancel),
                     navigationModifier = Modifier.testTag("new-thread-computer-cancel"),
@@ -180,12 +224,12 @@ internal fun ComputerChoice(
                     Modifier.verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    SheetGroup(Modifier.selectableGroup()) {
-                        hosts.forEachIndexed { index, host ->
-                            if (index > 0) SettingsDivider()
+                    Column(Modifier.selectableGroup()) {
+                        for (host in hosts) {
                             val state = availability(host)
                             val selected = host.id == id
-                            SettingsRow(
+                            SheetChoiceRow(
+                                selected,
                                 Modifier.testTag("new-thread-computer-${host.id}").selectable(
                                     selected,
                                     enabled = enabled && state != ComputerAvailability.Unavailable,
@@ -200,12 +244,18 @@ internal fun ComputerChoice(
                                             changing = host.id
                                         else onChoose(host.id)
                                     }
-                                }
+                                },
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_computer),
                                     null,
-                                    tint = RiverPilotPalette.muted,
+                                    Modifier.size(40.dp)
+                                        .background(
+                                            RiverPilotPalette.ink.copy(alpha = 0.06f),
+                                            CircleShape,
+                                        )
+                                        .padding(9.dp),
+                                    tint = RiverPilotPalette.ink,
                                 )
                                 Column(Modifier.weight(1f)) {
                                     Text(
@@ -224,14 +274,15 @@ internal fun ComputerChoice(
                                         )
                                     if (state != ComputerAvailability.Ready)
                                         Text(
-                                            if (state == ComputerAvailability.Queued)
-                                                "Starts when it reconnects"
-                                            else "Cannot start threads from the phone",
+                                            stringResource(
+                                                if (state == ComputerAvailability.Queued)
+                                                    R.string.destination_queued
+                                                else R.string.destination_unavailable
+                                            ),
                                             style = MaterialTheme.typography.bodySmall,
                                             color = RiverPilotPalette.muted,
                                         )
                                 }
-                                if (selected) Icon(Icons.Filled.Check, null)
                             }
                         }
                     }
@@ -264,21 +315,16 @@ internal fun FolderChoice(
             if (options.warp == null) R.string.destination_default_folder
             else R.string.destination_warp_folder
         )
-    TextButton(
+    DestinationPill(
+        title = options.cwd ?: fallback,
+        icon = ThreadGlyph.Folder,
+        label = stringResource(R.string.destination_folder),
         onClick = { folder = NewMessagePanel.Recent },
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth().testTag("new-thread-folder"),
+        modifier = Modifier.testTag("new-thread-folder"),
+        overflow = if (options.cwd == null) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
     ) {
-        Text(
-            stringResource(R.string.conversation_destination),
-            Modifier.padding(end = 8.dp),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Text(options.cwd ?: fallback, Modifier.weight(1f))
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            stringResource(R.string.destination_folder),
-        )
+        Icon(ThreadGlyph.Next.image, null, Modifier.size(14.dp), tint = RiverPilotPalette.muted)
     }
     if (folder != null)
         FolderPicker(
@@ -297,43 +343,14 @@ internal fun FolderChoice(
 
 @Composable
 internal fun CreationChoices(
-    modelPicker: @Composable (NewThreadOptions, () -> Unit) -> Unit,
-    initialPanel: NewMessagePanel?,
-    host: HostState,
     options: NewThreadOptions,
     enabled: Boolean,
-    online: Boolean,
     onChoose: (NewThreadOptions) -> Unit,
-    attach: @Composable () -> Unit,
 ) {
-    var models by remember(host.id) { mutableStateOf(initialPanel == NewMessagePanel.Models) }
-    val settings = options.settings
     Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            attach()
-            if (settings != null || online && host.snapshot?.capabilities?.modelSettings == true) {
-                TextButton(
-                    onClick = { models = true },
-                    enabled = enabled && online,
-                    modifier = Modifier.weight(1f, false).testTag("new-thread-model"),
-                ) {
-                    Text(
-                        settings?.let {
-                            listOfNotNull(
-                                    it.model,
-                                    it.effort.ifBlank { null },
-                                    it.contextWindow?.let(ModelList::windowLabel),
-                                )
-                                .joinToString(" · ")
-                        } ?: "Default model",
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (settings != null)
-                    TextButton(onClick = { onChoose(options.withModel(null)) }, enabled = enabled) {
-                        Text("Use default")
-                    }
+        if (options.settings != null) {
+            TextButton(onClick = { onChoose(options.withModel(null)) }, enabled = enabled) {
+                Text(stringResource(R.string.destination_use_default))
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -370,7 +387,6 @@ internal fun CreationChoices(
             )
         }
     }
-    if (models) modelPicker(options) { models = false }
 }
 
 /** Keep recency within each group, but put exact folder names ahead of path matches. */
@@ -447,23 +463,19 @@ private fun FolderPicker(
             LazyColumn(Modifier.fillMaxWidth().padding(bottom = 12.dp), state = list) {
                 if (query.isBlank()) {
                     item {
-                        SheetGroup {
-                            SettingsRow(
+                        Column {
+                            SheetChoiceRow(
+                                initial == null,
                                 Modifier.testTag("folder-reset").selectable(
                                     selected = initial == null,
                                     role = Role.RadioButton,
                                 ) {
                                     onChoose(null)
-                                }
+                                },
+                                selectionLabel = stringResource(R.string.destination_current),
                             ) {
                                 Text(fallback, Modifier.weight(1f))
-                                if (initial == null)
-                                    Icon(
-                                        Icons.Filled.Check,
-                                        stringResource(R.string.destination_current),
-                                    )
                             }
-                            SettingsDivider()
                             SettingsRow(
                                 Modifier.testTag("folder-browse").clickable(
                                     enabled = online,
@@ -494,20 +506,14 @@ private fun FolderPicker(
                     }
                 else if (query.isNotBlank())
                     item { Text(stringResource(R.string.folder_no_matches)) }
-                itemsIndexed(matches) { index, used ->
-                    Column(
-                        Modifier.clip(groupShape(index == 0, index == matches.lastIndex))
-                            .background(RiverPilotPalette.card)
+                items(matches) { used ->
+                    SheetChoiceRow(
+                        initial == used,
+                        Modifier.selectable(initial == used, role = Role.RadioButton) {
+                            onChoose(used)
+                        },
                     ) {
-                        if (index > 0) SettingsDivider()
-                        SettingsRow(
-                            Modifier.selectable(initial == used, role = Role.RadioButton) {
-                                onChoose(used)
-                            }
-                        ) {
-                            Text(used, Modifier.weight(1f))
-                            if (used == initial) Icon(Icons.Filled.Check, null)
-                        }
+                        Text(used, Modifier.weight(1f))
                     }
                 }
             }
@@ -581,7 +587,7 @@ private fun FolderBrowser(
     LazyColumn(
         Modifier.fillMaxWidth()
             .padding(bottom = 12.dp)
-            .clip(groupShape(true, true))
+            .clip(RoundedCornerShape(16.dp))
             .background(RiverPilotPalette.card)
             .testTag("folder-children"),
         state = rememberLazyListState(if (browser?.folder == current) browser.firstIndex else 0),

@@ -142,7 +142,8 @@ class ChatContextTest : RiverPilotJourneyBase() {
         compose.onNodeWithTag("docked-question").assertDoesNotExist()
         compose.onNodeWithTag("composer").assertTextContains(model.messageDraft(key).text)
         compose.onNodeWithTag("request-toggle-${question.id}").performClick()
-        compose.onNodeWithTag("composer").assertTextContains(pending.text)
+        compose.onNodeWithTag("answer-text-$id").assertTextContains(pending.text)
+        compose.onNodeWithTag("composer").assertTextContains(model.messageDraft(key).text)
         assertTrue(host.sends.isEmpty() && host.answers.isEmpty())
     }
 
@@ -275,7 +276,8 @@ class ChatContextTest : RiverPilotJourneyBase() {
         host.publishItem(key.thread, "reply", "assistant", "Further\n\n".repeat(120), 102)
         settled { model.store.transcript(key).items.last().text.length > 800 }
         compose.onNodeWithTag("jump-to-latest").assertIsDisplayed()
-        compose.onNodeWithTag("work-sheet-work-edit").performClick()
+        work.performScrollTo().performClick()
+        compose.onNodeWithTag("work-sheet-work-edit").performScrollTo().performClick()
         compose.onNodeWithTag("work-details").assertIsDisplayed()
     }
 }

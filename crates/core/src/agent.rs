@@ -5141,17 +5141,59 @@ fn await_read(core: &Core, thread_id: &str, id: &str) -> Result<()> {
     )
 }
 
+/// The user messages `mark_read` marks for message `?2` of thread `?1`: it
+/// and every earlier message still awaiting its read mark (`awaitsRead = true`,
+/// `readAt IS NULL`). Queries the trigger-maintained `thread_unread_items`
+/// table (plus a PK lookup for `?2` itself when `awaitsRead` was absent on an
+/// older daemon's message) so autonomous threads with thousands of tool items
+/// between human messages never scan `items_thread_seq`.
+pub(crate) const UNREAD_THROUGH: &str = "SELECT i.body
+    FROM thread_unread_items u
+    CROSS JOIN items i
+    WHERE u.thread_id=?1
+      AND u.seq<=(SELECT seq FROM items WHERE thread_id=?1 AND id=?2)
+      AND i.thread_id=u.thread_id
+      AND i.id=u.item_id
+      AND json_extract(i.body,'$.kind')='user'
+      AND json_extract(i.body,'$.readAt') IS NULL
+    UNION ALL
+    SELECT i.body
+    FROM items i
+    WHERE i.thread_id=?1
+      AND i.id=?2
+      AND json_extract(i.body,'$.kind')='user'
+      AND json_extract(i.body,'$.readAt') IS NULL
+      AND NOT EXISTS(SELECT 1 FROM thread_unread_items WHERE thread_id=?1 AND item_id=?2)";
+
+/// Fallback used while an upgraded store's online backfill of
+/// `thread_unread_items` is still in progress. A read mark covers every message
+/// before it, so none awaits before the newest read message (excluding a fork's
+/// `originThreadId` copies, which copy earlier messages as they were when the
+/// fork point was taken).
+pub(crate) const UNREAD_THROUGH_LEGACY: &str =
+    "WITH target(seq) AS (SELECT seq FROM items WHERE thread_id=?1 AND id=?2)
+    SELECT body FROM items INDEXED BY items_thread_seq
+    WHERE thread_id=?1 AND seq<=(SELECT seq FROM target)
+        AND seq>coalesce((SELECT seq FROM items INDEXED BY items_thread_seq
+            WHERE thread_id=?1 AND seq<(SELECT seq FROM target)
+                AND json_extract(body,'$.kind')='user' AND json_extract(body,'$.readAt') IS NOT NULL
+                AND json_extract(body,'$.originThreadId') IS NULL
+            ORDER BY seq DESC LIMIT 1),-1)
+        AND json_extract(body,'$.kind')='user' AND (json_extract(body,'$.awaitsRead') OR id=?2)
+        AND json_extract(body,'$.readAt') IS NULL";
+
 /// Records when the endpoint answered the first model request carrying user
 /// message `id` (`Item::read_at`) on it and on every earlier message awaiting
 /// it, since that request carried them too.
 fn mark_read(core: &Core, thread_id: &str, id: &str) -> Result<()> {
-    let unread: Vec<Value> = {
-        let store = core.state.store.lock();
-        crate::store::rows(
-            &store.conn,
-            "SELECT body FROM items WHERE thread_id=?1 AND json_extract(body,'$.kind')='user' AND (json_extract(body,'$.awaitsRead') OR id=?2) AND json_extract(body,'$.readAt') IS NULL AND seq<=(SELECT seq FROM items WHERE thread_id=?1 AND id=?2)",
-            rusqlite::params![thread_id, id],
-        )?
+    let unread = {
+        let reader = core.state.reader.lock();
+        let query = if reader.thread_unread_items_global_done()? {
+            UNREAD_THROUGH
+        } else {
+            UNREAD_THROUGH_LEGACY
+        };
+        crate::store::rows(&reader.conn, query, rusqlite::params![thread_id, id])?
     };
     let now = crate::store::utc_now();
     for stored in unread {
@@ -5291,6 +5333,8 @@ async fn finish_session(core: &Core, thread_id: &str, session: u64, epoch: u64, 
             answers: None,
             needs: Vec::new(),
             reply: false,
+            reply_to: None,
+            unacked: None,
             scheduled: false,
             to: None,
             peer: None,
@@ -5553,6 +5597,8 @@ fn transcript_items(
         answers: None,
         needs: Vec::new(),
         reply: false,
+        reply_to: None,
+        unacked: None,
         scheduled: false,
         to: None,
         peer: None,
@@ -5701,6 +5747,8 @@ fn plain_item(thread_id: &str, id: String, kind: ItemKind, text: String, state: 
         answers: None,
         needs: Vec::new(),
         reply: false,
+        reply_to: None,
+        unacked: None,
         scheduled: false,
         to: None,
         peer: None,
@@ -7020,6 +7068,8 @@ fn approval_item(
         answers: None,
         needs: Vec::new(),
         reply: false,
+        reply_to: None,
+        unacked: None,
         scheduled: false,
         to: None,
         peer: None,

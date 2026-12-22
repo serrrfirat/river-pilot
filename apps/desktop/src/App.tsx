@@ -261,6 +261,7 @@ import {
   KeyConfig,
   chords,
   hasCustomHeader,
+  hasOpenDialog,
   imeKey,
   isDisplacedMenuShortcut,
   isSentAction,
@@ -275,6 +276,8 @@ import {
   cachedComposerDraft,
   type ComposerDraft,
   hasComposerDraft,
+  clearFirstRoute,
+  confirmFirstRoute,
   seedComposerDraft,
   updateComposerDraft,
   useDraftPresence,
@@ -420,7 +423,7 @@ import { CustomMenuBar } from './CustomMenuBar';
 import { WindowControls, useWindowMaximized } from './WindowControls';
 import { WindowResizeEdges } from './WindowResizeEdges';
 import { useDetails } from './ThreadHeader';
-import { NewThread } from './NewThread';
+import { NewThread, runThreadWorkflow } from './NewThread';
 import { NewThreadBar, startThreadWith } from './NewThreadBar';
 import { SearchBox, SearchPane, type SearchPaneHandle } from './SearchPane';
 import { RenameDialog } from './RenameDialog';
@@ -1122,12 +1125,26 @@ export function App() {
    * place of its own in history, so it is still in front after a reload or a change of thread.
    */
   const showChat = useCallback(() => {
+    const active = document.activeElement;
+    const focusInPane =
+      !!active?.closest('.document-pane') || (chatCovered && (!active || active === document.body));
     setSurface('chat');
     setChatFront(true);
     const current = navigation.getState().current.location;
     if (current.destination || current.document)
       navigation.navigate({ ...current, destination: undefined, document: undefined });
-  }, [navigation, setSurface]);
+    if (focusInPane) {
+      requestAnimationFrame(() => {
+        if (hasOpenDialog()) return;
+        const now = document.activeElement;
+        if (!now || now === document.body || now.closest('.document-pane')) {
+          const composer = focusedComposer();
+          if (composer) composer.focus();
+          else if (now instanceof HTMLElement && now.closest('.document-pane')) now.blur();
+        }
+      });
+    }
+  }, [navigation, setSurface, chatCovered]);
   const rightVisible = rightColumn || sheet === 'workspace' || chatCovered;
   /** How many tabs the open thread's pane has. */
   const [paneTabs, setPaneTabs] = useState(0);
@@ -1177,7 +1194,7 @@ export function App() {
   );
   /** Shows `threadId`'s workspace pane: its column, or its sheet in a narrower window. */
   const revealWorkspace = useCallback(
-    (threadId: string) => {
+    (threadId: string, keyboard = false) => {
       if (
         !document.activeElement?.closest(
           '.conversation textarea, .conversation input, .conversation [contenteditable]:not([contenteditable="false"])',
@@ -1185,13 +1202,39 @@ export function App() {
       )
         setSurface('workspace');
       if (paneStored) {
-        workspacePanes.set(threadId, true);
-        // A document opened in the thread on screen comes in front of the chat.
-        if (threadId === selected) setChatFront(false);
-      } else showSheet('workspace', threadId, false);
+        const open = () => {
+          workspacePanes.set(threadId, true);
+          // A document opened in the thread on screen comes in front of the chat.
+          if (threadId === selected) setChatFront(false);
+        };
+        if (keyboard && !takeover) moving(open);
+        else open();
+      } else showSheet('workspace', threadId, keyboard);
     },
-    [paneStored, showSheet, workspacePanes, selected, setSurface],
+    [paneStored, showSheet, workspacePanes, selected, setSurface, takeover],
   );
+  /** Collapses the current thread's workspace pane (column or sheet) and restores focus if it was inside. */
+  const hideWorkspace = useCallback(() => {
+    const active = document.activeElement;
+    const focusInPane = !!active?.closest('.document-pane') || !active || active === document.body;
+    setSurface('chat');
+    if (paneStored) {
+      moving(() => workspacePanes.set(selected, false));
+    } else if (sheet === 'workspace') {
+      closeSheet('workspace');
+    }
+    if (paneStored && focusInPane) {
+      requestAnimationFrame(() => {
+        if (hasOpenDialog()) return;
+        const now = document.activeElement;
+        if (!now || now === document.body || now.closest('.document-pane')) {
+          const composer = focusedComposer();
+          if (composer) composer.focus();
+          else if (now instanceof HTMLElement && now.closest('.document-pane')) now.blur();
+        }
+      });
+    }
+  }, [paneStored, workspacePanes, selected, sheet, closeSheet, setSurface]);
   const activeNeeds = openNeeds(state.needsHuman ?? []).length;
   const roots = useMemo(
     () =>
@@ -1332,6 +1375,7 @@ export function App() {
   // A key pressed in an HTML preview or built-in browser tab, which the host hears (`frame_keys.rs`).
   const forwardFrameKey = useEffectEvent(
     (event: KeyboardEvent, context?: { fromBrowser: boolean }) =>
+      pressed(config, 'go_to_tab', event) ||
       pressed(config, 'previous_tab', event) ||
       pressed(config, 'next_tab', event) ||
       pressed(config, 'focus_left_pane', event) ||
@@ -1789,6 +1833,8 @@ export function App() {
             // The answer can beat the owner's row: the edit stays shown until
             // a row that includes it arrives.
             receiveAnswer(hostThreads.current, pendingIntents.current, intent, reply);
+            if (intent.action.action === 'set_model')
+              clearFirstRoute(threadId, intent.action.model);
             if (intent.follow) {
               intent.moveConfirmed = true;
               pendingFollows.current.set(intent.follow.id, intent);
@@ -2600,6 +2646,7 @@ export function App() {
         briefs: 'Artifacts',
         prs: 'PRs',
         'thread-prs': 'PRs',
+        'thread-answers': 'Answers',
         instructions: 'Instructions',
         scratchpad: 'Scratchpad',
         daily: 'Daily',
@@ -3161,6 +3208,7 @@ export function App() {
             {
               model: config.defaultModel,
               effort: config.defaultEffort,
+              explicit: config.defaultModelExplicit,
             },
             host ? hostIdOf(host) : undefined,
           );
@@ -3177,8 +3225,8 @@ export function App() {
               ? hostWorkspace(host)
               : config.defaultWorkspace,
         host: hostIdOf(host),
-        model: debug ? config.defaultModel : model.model,
-        effort: debug ? config.defaultEffort : model.effort,
+        model: debug || !model ? config.defaultModel : model.model,
+        effort: debug || !model ? config.defaultEffort : model.effort,
         window: 0,
         contextWindow,
         instructions: '',
@@ -3220,7 +3268,7 @@ export function App() {
         select(id, { replace: true });
       }
       const locationAtClick = navigation.getState().current.location;
-      const creation = workflow<Thread>(id, 'create', {
+      const creation = runThreadWorkflow(id, 'quick', settings ? undefined : config, {
         title,
         untitled: !debug,
         fromThread: warp ? current?.id : undefined,
@@ -3234,9 +3282,7 @@ export function App() {
               : config.defaultWorkspace,
         host,
         warp,
-        // A linked host has its own defaults and provider accounts. Only
-        // carry a model across hosts when the user chose one for this thread.
-        ...(debug || (host && !settings) ? {} : model),
+        ...(debug ? {} : model),
         contextWindow,
       });
       creations.current.set(id, creation);
@@ -3245,6 +3291,7 @@ export function App() {
         const deleted = !provisionalIds.current.has(id);
         provisionalIds.current.delete(id);
         openedFrom.current.delete(id);
+        confirmFirstRoute(hostThreads.current.get(id) ?? created);
         confirmCreated(id);
         transcripts.confirmed(id);
         // A host row that came first is newer than this reply.
@@ -3307,9 +3354,7 @@ export function App() {
     },
     [
       state.threads,
-      config.defaultModel,
-      config.defaultEffort,
-      config.defaultWorkspace,
+      config,
       workspaceRequired,
       loadViews,
       navigation,
@@ -3328,7 +3373,6 @@ export function App() {
         prepare: async (created) => {
           const { id } = created;
           if (delegate) await act({ action: 'set_delegate', id, delegate: true });
-          // Check the owner's actual choice, not the provisional row.
           const host = fileHost(created);
           const canAsk = canCheckFirstModel(attachRef.current, host);
           if (canAsk === undefined) return false;
@@ -3765,6 +3809,7 @@ export function App() {
       }
       // The host's row confirms a thread this window created: what waited for it goes.
       openedFrom.current.delete(thread.id);
+      confirmFirstRoute(thread);
       confirmCreated(thread.id);
       transcripts.confirmed(thread.id);
       receiveRow(hostThreads.current, pendingIntents.current, thread);
@@ -3879,7 +3924,7 @@ export function App() {
         await listen<{ host?: string; threads?: string[] }>(
           'river-pilot-transcript-stale',
           ({ payload }) => {
-            if (payload?.threads?.length) transcripts.reread(payload.threads, true);
+            if (payload?.threads?.length) transcripts.reread(payload.threads, true, true);
           },
         ),
         await listen('river-pilot-rebase', () => {
@@ -6236,6 +6281,7 @@ export function App() {
           settingUp={settingUp}
           config={config}
           openProviders={() => setSettings('endpoints')}
+          openHosts={() => setSettings('hosts')}
           checkUpdate={checkUpdate}
           dismissApp={(id) =>
             id === appNotice(SHORTCUTS_NOT_APPLIED).id
@@ -6394,7 +6440,12 @@ export function App() {
             />
           ) : (
             <div className="welcome" data-tauri-drag-region="deep">
-              <NewThreadBar start={startThread} fail={fail} autoFocus={autoFocusChat} />
+              <NewThreadBar
+                start={startThread}
+                fail={fail}
+                autoFocus={autoFocusChat}
+                direction={config.chatDirection?.mode ?? 'ltr'}
+              />
             </div>
           )}
         </RenderFailure>
@@ -6446,7 +6497,8 @@ export function App() {
                             statusEvent?.recordThreadId === thread?.id ? statusEvent : undefined
                           }
                           openStatusEvent={openStatusEvent}
-                          reveal={() => revealWorkspace(selected)}
+                          reveal={(keyboard) => revealWorkspace(selected, keyboard)}
+                          hide={hideWorkspace}
                           thread={thread}
                           details={details}
                           openPalette={() => {
@@ -6715,6 +6767,7 @@ export function App() {
                   contextWindow,
                 });
               })
+              .then(() => clearFirstRoute(thread.id, model))
               .catch((error: unknown) => {
                 // The palette closed while it waited: it says nothing.
                 if (cancelled(error)) throw error;

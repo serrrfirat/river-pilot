@@ -387,9 +387,13 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         settled {
             model.store.hosts.value.size == 2 && model.store.hosts.value.all { it.snapshot != null }
         }
+        compose.onNodeWithTag("settings-computers").performClick()
         val primary = compose.onNodeWithText("Ada's MacBook Pro")
         val second = compose.onNodeWithText("Mac mini")
-        primary.assertIsSelected()
+        // The unified sidebar has no single selected computer until the user picks one.
+        primary.assertIsNotSelected()
+        second.assertIsNotSelected()
+        primary.performClick().assertIsSelected()
         second.assertIsNotSelected()
         compose.onNodeWithTag("forget-computer-${host.id}").assertExists()
         assertTrue(
@@ -407,17 +411,22 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         }
         second.performClick().assertIsSelected()
         primary.assertIsNotSelected()
+        backOnTheSheet()
+        compose.onNodeWithTag("settings-computers").assertTextContains("Mac mini")
+        compose.onNodeWithTag("settings-appearance").performScrollTo().performClick()
         compose.onNodeWithText("Automatic").performScrollTo().performClick()
         compose.onNodeWithText("Dark").performClick()
         compose.onNodeWithText("Dark").assertHasClickAction()
-        compose.onNodeWithText("Advanced").performScrollTo().performClick()
+        compose.onNodeWithTag("settings-back").performClick()
+        compose.onNodeWithText("Storage & diagnostics").performScrollTo().performClick()
         compose.onNodeWithText("Saved conversations").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithTag("settings-back").performClick()
         compose.onNodeWithTag("sidebar-host").assertIsDisplayed().assertTextContains("Mac mini")
         compose.onNodeWithTag("settings").assertContentDescriptionEquals("Mac mini").performClick()
-        second.assertIsSelected()
         compose.onNodeWithText("Dark").assertHasClickAction()
+        compose.onNodeWithTag("settings-computers").performClick()
+        second.assertIsSelected()
         host.publishMacs(includeSecond = false)
         settled { model.store.hosts.value.any { it.name == "Mac mini" && !it.online } }
         second.assertIsSelected().assertTextContains("Last seen", substring = true)
@@ -513,11 +522,7 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
     fun composerModelPillOpensModelSheetUpdatesLabelAndDisablesOffline() {
         connect()
         val key = open(host.runningThread)
-        // Unfocused with an empty draft: collapsed single-row pill.
-        compose.onNodeWithTag("composer-model").assertDoesNotExist()
-        // Focusing the composer expands to two rows and reveals the inline model selector pill.
-        compose.onNodeWithTag("composer").performClick()
-        compose.waitForIdle()
+        // An empty draft can change model without summoning the keyboard.
         compose
             .onNodeWithTag("composer-model")
             .assertIsDisplayed()
@@ -560,13 +565,14 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
     }
 
     @Test
-    fun composerModelPillHidesWhileAnsweringDockedQuestion() {
+    fun composerModelPillStaysAvailableAndMinimizesDockedQuestion() {
         connect()
         open(host.waitingThread)
         compose.onNodeWithTag("docked-question").assertIsDisplayed()
         compose.onNodeWithTag("composer").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("composer-model").assertDoesNotExist()
+        compose.onNodeWithTag("docked-question").assertDoesNotExist()
+        compose.onNodeWithTag("composer-model").assertIsDisplayed().assertIsEnabled()
         compose.runOnIdle { model.back() }
         compose.waitForIdle()
     }
@@ -711,6 +717,8 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         restartInSettings(
             MobileFixtureHost(true, null).also { it.deliverQueued(key.thread, message.id) }
         )
+        waitFor("settings-drafts")
+        compose.onNodeWithTag("settings-drafts").performScrollTo().performClick()
         waitFor(recovered)
         compose.onNodeWithTag(recovered).performScrollTo().performClick()
         settled { compose.onAllNodesWithText(editedText).fetchSemanticsNodes().isNotEmpty() }
@@ -747,7 +755,8 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         settled { compose.onAllNodesWithText(prompt).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("discard-recovered-thread-${key.thread}").performClick()
         waitFor(recovered, present = false)
-        compose.runOnIdle { model.showSettings = false }
+        backOnTheSheet()
+        compose.onNodeWithTag("settings").assertIsDisplayed()
         compose.onNodeWithTag("open-saved-drafts").assertDoesNotExist()
         assertTrue(host.sends.isEmpty())
     }
@@ -775,6 +784,8 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
             MobileFixtureHost(true, null).also { it.removeThread(key.thread, announce = false) }
         )
         val recovered = "recovered-thread-${key.thread}"
+        waitFor("settings-drafts")
+        compose.onNodeWithTag("settings-drafts").performScrollTo().performClick()
         waitFor(recovered)
         compose.onNodeWithTag(recovered).performScrollTo().performClick()
         settled { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
@@ -793,6 +804,8 @@ class RiverPilotDraftAndSettingsJourneyTest : RiverPilotJourneyBase() {
         settled { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("discard-recovered-thread-${key.thread}").performClick()
         waitFor(recovered, present = false)
+        backOnTheSheet()
+        compose.onNodeWithTag("settings-drafts").assertDoesNotExist()
         assertTrue(host.sends.isEmpty())
     }
 }

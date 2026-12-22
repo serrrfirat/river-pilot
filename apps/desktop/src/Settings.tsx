@@ -55,6 +55,7 @@ import { EditorFontSetting } from './EditorFontSetting';
 import { FullScreenSetting } from './FullScreenSetting';
 import { setOpenDevServers, useOpenDevServers } from './devServer';
 import { setReportOverComposer, useReportOverComposer } from './reportPlacement';
+import { sendMessageMode, sendMessageOptions, type SendMessageMode } from './sendMessage';
 import { WebSearchSettings } from './WebSearchSettings';
 import { ConnectorsSettings } from './ConnectorsSettings';
 import { AppearanceSettings } from './AppearanceSettings';
@@ -492,6 +493,7 @@ export function Settings({
   const reportOverComposer = useReportOverComposer();
   const openDevServers = useOpenDevServers();
   const suggestNext = suggestMyNextMessage.use();
+  const sendMode = sendMessageMode.use();
   const check = (path: string[], current: boolean, label: string, badge?: string) => (
     <label className="check" data-search={path.join('.')}>
       <input
@@ -912,6 +914,33 @@ export function Settings({
                         <p className="muted">
                           Messages and the message box only; the rest of the window keeps its size.
                         </p>
+                        {config.chatDirection && (
+                          <>
+                            <label>
+                              <span>Chat text direction</span>
+                              <select
+                                aria-label="Chat text direction"
+                                data-search="chatDirection.mode auto ltr rtl right-to-left left-to-right bidirectional bidi"
+                                value={String(
+                                  edits.get('chatDirection.mode')?.value ??
+                                    config.chatDirection.mode,
+                                )}
+                                onChange={(event) => {
+                                  void set(['chatDirection', 'mode'], event.target.value);
+                                }}
+                              >
+                                <option value="ltr">Left to right</option>
+                                <option value="auto">Automatic</option>
+                                <option value="rtl">Right to left</option>
+                              </select>
+                            </label>
+                            <p className="muted">
+                              Messages and the message box only; Automatic follows each paragraph
+                              and input. Code, tables, and the rest of the window stay left to
+                              right.
+                            </p>
+                          </>
+                        )}
                         {config.chatTables && (
                           <ChoiceTiles
                             label="Tables in a reply"
@@ -1046,19 +1075,43 @@ export function Settings({
                   {auto(['policy', 'edits'], config.policy.edits, 'File edits')}
                   {auto(['policy', 'shell'], config.policy.shell, 'Shell commands')}
                 </SettingsGroup>
-                {config.sendAfterTurn && (
-                  <SettingsGroup title="Messages">
-                    {check(
-                      ['sendAfterTurn', 'enabled'],
-                      config.sendAfterTurn.enabled,
-                      'Tab queues a message until the turn ends',
-                    )}
-                    <p className="muted">
-                      Enter always steers: the message joins the running turn at its next model
-                      call.
-                    </p>
-                  </SettingsGroup>
-                )}
+                <SettingsGroup title="Messages">
+                  <label data-search="sendMessage composer enter newline multiline">
+                    <span className="settings-label-stack">
+                      <span>Send message</span>
+                      <span className="muted" id="send-message-help">
+                        Choose when Enter sends a prompt or inserts a new line
+                      </span>
+                    </span>
+                    <select
+                      aria-label="Send message"
+                      aria-describedby="send-message-help"
+                      value={sendMode}
+                      onChange={(event) =>
+                        sendMessageMode.set(event.target.value as SendMessageMode)
+                      }
+                    >
+                      {sendMessageOptions(mac).map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {config.sendAfterTurn && (
+                    <>
+                      {check(
+                        ['sendAfterTurn', 'enabled'],
+                        config.sendAfterTurn.enabled,
+                        'Tab queues a message until the turn ends',
+                      )}
+                      <p className="muted">
+                        Sending always steers: the message joins the running turn at its next model
+                        call.
+                      </p>
+                    </>
+                  )}
+                </SettingsGroup>
                 {config.webSearchMode && (
                   <SearchModeSettings
                     setting={config.webSearchMode}
@@ -1229,7 +1282,7 @@ export function Settings({
             )}
             {shown('hosts') && (
               <SettingsPage {...page('hosts')} reveal={reveal}>
-                <SettingsGroup data-search-also="connections">
+                <SettingsGroup data-search-also="connections GitHub CLI gh">
                   <HostsSettings
                     fail={fail}
                     sharedDaemon={config.sharedDaemon?.enabled}
@@ -1365,8 +1418,8 @@ export function Settings({
                 <SettingsGroup>
                   <p className="muted" id="shortcut-help">
                     Click a shortcut, then press the keys you want. Escape cancels; Delete or
-                    Backspace clears. For thread numbers, press your modifiers with any number 1–9.
-                    Shortcuts are saved to{' '}
+                    Backspace clears. For numbered shortcuts, press your modifiers with any number
+                    1–9. Shortcuts are saved to{' '}
                     <code>{configPath.replace(/config\.toml$/, 'keybindings.toml')}</code>, which
                     also takes several chords per action.
                   </p>

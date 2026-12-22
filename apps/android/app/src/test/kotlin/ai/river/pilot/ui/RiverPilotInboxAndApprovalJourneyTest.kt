@@ -123,7 +123,8 @@ class RiverPilotInboxAndApprovalJourneyTest : RiverPilotJourneyBase() {
         settled {
             model.store.transcript(key).items.any { it.id == item.id && it.tool?.outputBytes == 6L }
         }
-        compose.onNodeWithContentDescription("Open work details").performClick()
+        compose.onNodeWithTag("work-${item.id}").performClick()
+        compose.onNodeWithContentDescription("Open work details").performScrollTo().performClick()
         compose.onNodeWithTag("composer").assertExists()
         compose.onNodeWithContentDescription("Close work details").assertIsDisplayed()
         val details = compose.onNodeWithTag("work-details")
@@ -180,7 +181,8 @@ class RiverPilotInboxAndApprovalJourneyTest : RiverPilotJourneyBase() {
                     it.threadId == key.thread && it.isToolInFlight
                 }
             )
-        compose.onNodeWithContentDescription("Open work details").performClick()
+        compose.onNodeWithTag("work-${call.id}").performClick()
+        compose.onNodeWithContentDescription("Open work details").performScrollTo().performClick()
         compose.onNodeWithTag("cancel-tool-${call.id}").performScrollTo().performClick()
         assertEquals(
             key.thread to call.id,
@@ -324,10 +326,24 @@ class RiverPilotInboxAndApprovalJourneyTest : RiverPilotJourneyBase() {
         compose.onNodeWithTag("dismiss-need-pr").assertDoesNotExist()
         compose.onNodeWithTag("needs-all").performClick()
         reveal("needs-dismissed")
-        compose.onNodeWithTag("needs-dismissed").assertTextContains("Dismissed (1)").performClick()
+        val history = compose.onNodeWithTag("needs-dismissed")
+        val restore = compose.onNodeWithTag("restore-need-pr")
+        accessibleTarget(history)
+        restore.assertDoesNotExist()
+        history.assertTextContains("Dismissed (1)").performClick()
         reveal("restore-need-pr")
-        compose.onNodeWithTag("restore-need-pr").performClick()
-        acted("restore_need")
+        accessibleTarget(restore)
+        history.assertTextContains("Dismissed (1)").performClick()
+        restore.assertDoesNotExist()
+        assertNull(host.acted("restore_need"))
+        history.performClick()
+        reveal("restore-need-pr")
+        restore.performClick()
+        val restored = acted("restore_need")
+        assertEquals(
+            listOf(host.waitingThread, "pr", "v1"),
+            listOf("id", "need", "version").map { text(restored, it) },
+        )
         settled { listed("pr")?.dismissed == false }
         compose.waitForIdle()
         reveal("need-pr")

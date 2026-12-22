@@ -14,9 +14,15 @@ export interface ThreadBranch {
  * supports; otherwise the configured effort is preserved until the catalog loads.
  */
 export function defaultThreadModel(
-  defaults: { model: string; effort: string },
+  defaults: { model: string; effort: string; explicit?: boolean },
   host?: string,
-): { model: string; effort: string } {
+): { model: string; effort: string } | undefined {
+  // Older snapshots omit the flag. Match config.rs: only the two bare
+  // installer defaults are automatic, not a bare ID saved in config.toml.
+  const explicit =
+    defaults.explicit ??
+    (defaults.model.trim() !== '' && !['gpt-5.5', 'claude-opus-5-5'].includes(defaults.model));
+  if (host && !explicit) return;
   return {
     model: defaults.model,
     effort: hasListedEfforts(defaults.model, host)
@@ -285,23 +291,25 @@ export function delegatedCounts(branch: ThreadBranch): {
   let ready = 0;
   let blocked = 0;
   for (const child of branch.children) {
-    if (child.thread.role?.kind === 'reviewer') {
-      if (isRunning(child.thread.status) || child.thread.status === 'delegating') working++;
-      else if (child.thread.status !== 'idle') blocked++;
-    } else if (child.thread.delegation !== 'finished' && !child.thread.published) {
-      // Team conversations are records, not delegated work awaiting review.
-      // An idle result_ready child whose parent acknowledged its result is a
-      // standing child: its mission continues, nothing awaits review.
-      if (
-        isRunning(child.thread.status) ||
-        child.thread.status === 'delegating' ||
-        (child.thread.status === 'idle' &&
-          (child.thread.delegation === 'working' ||
-            (child.thread.delegation === 'result_ready' && Boolean(child.thread.acknowledged))))
-      )
-        working++;
-      else if (child.thread.status !== 'idle') blocked++;
-      else ready++;
+    if (child.thread.delegation !== 'finished' && child.thread.placement !== 'retired') {
+      if (child.thread.role?.kind === 'reviewer') {
+        if (isRunning(child.thread.status) || child.thread.status === 'delegating') working++;
+        else if (child.thread.status !== 'idle') blocked++;
+      } else if (!child.thread.published) {
+        // Team conversations are records, not delegated work awaiting review.
+        // An idle result_ready child whose parent acknowledged its result is a
+        // standing child: its mission continues, nothing awaits review.
+        if (
+          isRunning(child.thread.status) ||
+          child.thread.status === 'delegating' ||
+          (child.thread.status === 'idle' &&
+            (child.thread.delegation === 'working' ||
+              (child.thread.delegation === 'result_ready' && Boolean(child.thread.acknowledged))))
+        )
+          working++;
+        else if (child.thread.status !== 'idle') blocked++;
+        else ready++;
+      }
     }
     const nested = delegatedCounts(child);
     working += nested.working;

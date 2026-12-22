@@ -45,6 +45,8 @@ export interface TranscriptPage {
   before: number | null;
   latestReplyId?: string | null;
   stale?: TranscriptStale;
+  /** Served directly from the fork's source thread while history copies in the background. */
+  forkPreview?: boolean;
 }
 
 export interface TranscriptState {
@@ -54,6 +56,7 @@ export interface TranscriptState {
   before: number | null;
   latestReplyId?: string | null;
   stale?: TranscriptStale;
+  forkPreview?: boolean;
   error?: string;
 }
 
@@ -245,11 +248,69 @@ export function applyTranscriptEvent(items: Item[], event: RuntimeEvent): Item[]
 export interface TranscriptCacheBudget {
   /** Unsubscribed threads kept warm, most recently used first. */
   threads: number;
-  /** Rough text bytes those threads may hold together. */
+  /** Rough payload characters/bytes those threads may hold together. */
   bytes: number;
 }
 
-const DEFAULT_BUDGET: TranscriptCacheBudget = { threads: 64, bytes: 256 * 1024 * 1024 };
+export const DEFAULT_BUDGET: TranscriptCacheBudget = { threads: 16, bytes: 32 * 1024 * 1024 };
+
+const itemSizes = new WeakMap<Item, number>();
+
+function valueSize(value: unknown, seen?: Set<object>, depth = 0): number {
+  if (value === null || value === undefined) return 0;
+  if (typeof value === 'string') return value.length;
+  if (typeof value === 'number' || typeof value === 'boolean') return 8;
+  if (typeof value !== 'object' || depth > 16) return 0;
+  const visited = seen ?? new Set<object>();
+  if (visited.has(value)) return 0;
+  visited.add(value);
+  let total = 0;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) total += valueSize(value[i], visited, depth + 1);
+  } else {
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      total += k.length + valueSize(v, visited, depth + 1);
+    }
+  }
+  visited.delete(value);
+  return total;
+}
+
+/** Rough retained payload size of a transcript item, memoized per immutable item object. */
+export function itemSize(item: Item): number {
+  const cached = itemSizes.get(item);
+  if (cached !== undefined) return cached;
+  let total = item.text?.length ?? 0;
+  if (item.tool) {
+    total += (item.tool.name?.length ?? 0) + (item.tool.output?.length ?? 0);
+    if (item.tool.arguments !== undefined) total += valueSize(item.tool.arguments);
+  }
+  if (item.peer?.prStatus) total += item.peer.prStatus.length;
+  if (item.request) total += valueSize(item.request);
+  if (item.message) {
+    if (item.message.type === 'text' || item.message.type === 'request') {
+      if (item.message.text !== item.text) total += item.message.text.length;
+      if (item.message.type === 'text' && item.message.page) total += valueSize(item.message.page);
+    } else {
+      total += valueSize(item.message);
+    }
+  }
+  if (item.attachments?.length) {
+    for (const attachment of item.attachments) {
+      total +=
+        (attachment.path?.length ?? 0) +
+        (attachment.name?.length ?? 0) +
+        (attachment.mediaType?.length ?? 0);
+    }
+  }
+  if (item.needs?.length) {
+    for (const need of item.needs) {
+      total += (need.url?.length ?? 0) + (need.title?.length ?? 0);
+    }
+  }
+  itemSizes.set(item, total);
+  return total;
+}
 /**
  * Transcripts stay warm after the user leaves them, so coming back renders
  * on the next frame: an entry is dropped only when the budget of idle
@@ -291,6 +352,8 @@ export function createTranscriptCache(
     readThrough?: number;
     /** Monotonic tick of the last visit, for eviction order. */
     used: number;
+    /** Incremented on hard cache resets so any earlier in-flight read is discarded. */
+    epoch: number;
     /**
      * A thread this window created whose host has not confirmed it: empty
      * and loaded from the start, kept current by its rows, and never read
@@ -311,8 +374,8 @@ export function createTranscriptCache(
     if (entry.request) {
       entry.again = 'rebuild';
       entry.resetReadThrough = true;
-    } else if (entry.state.loaded) {
-      void load(threadId, [], false, undefined, 'rebuild');
+    } else if (entry.state.loaded || (entry.state.error && listeners.has(threadId))) {
+      void load(threadId, [], false, undefined, entry.state.loaded ? 'rebuild' : false);
     }
   };
   const markDeleted = (threadId: string, id: string) => {
@@ -334,7 +397,7 @@ export function createTranscriptCache(
     entry.used = ++clock;
   };
   const size = (entry: Entry) =>
-    entry.state.items.reduce((total, item) => total + (item.text?.length ?? 0), 0);
+    entry.state.items.reduce((total, item) => total + itemSize(item), 0);
 
   /** Drops idle entries, least recently visited first, until within budget. */
   let evictScheduled = false;
@@ -379,10 +442,12 @@ export function createTranscriptCache(
         state: { ...empty, items: mergeItems(initial, []) },
         updates: [],
         used: 0,
+        epoch: 0,
       };
       entries.set(threadId, entry);
     }
     const target = entry;
+    const epoch = target.epoch;
     const mode = replace === 'latest' && target.stale === 'rebuild' ? 'rebuild' : replace;
     const continuable = !!mode && !target.state.stale;
     touch(target);
@@ -392,7 +457,7 @@ export function createTranscriptCache(
     let reopened = false;
     target.request = fetchPage(threadId, before)
       .then((page) => {
-        if (entries.get(threadId) !== target) return;
+        if (entries.get(threadId) !== target || target.epoch !== epoch) return;
         if (page.threadId !== threadId)
           throw new Error(`Transcript page for ${page.threadId} does not belong to ${threadId}`);
         // An older page joins the range only at the cursor it was read from: a
@@ -446,6 +511,7 @@ export function createTranscriptCache(
           latestReplyId:
             page.latestReplyId === undefined ? target.state.latestReplyId : page.latestReplyId,
           stale: earlier ? target.state.stale : page.stale,
+          forkPreview: earlier ? target.state.forkPreview : page.forkPreview,
           loaded: true,
           loading: false,
         };
@@ -460,7 +526,7 @@ export function createTranscriptCache(
             if (!held.has(item.id) && item.seq !== undefined && through !== undefined)
               through = Math.min(through, item.seq);
           for (const seq of removed) if (through !== undefined) through = Math.min(through, seq);
-          target.readThrough = page.stale ? undefined : through;
+          target.readThrough = page.stale || page.forkPreview ? undefined : through;
         }
         if (!listeners.has(threadId)) scheduleEvict();
       })
@@ -513,6 +579,7 @@ export function createTranscriptCache(
       state: { items: [], loaded: true, loading: false, before: null },
       updates: [],
       used: ++clock,
+      epoch: 0,
       held: true,
       heldReread: reread,
     });
@@ -617,6 +684,10 @@ export function createTranscriptCache(
         if (entry.request) {
           entry.again = 'rebuild';
           return entry.request;
+        }
+        if (entry.resetReadThrough) {
+          entry.readThrough = undefined;
+          entry.resetReadThrough = false;
         }
         if (entry.state.loaded) return load(threadId, initial, false, undefined, 'rebuild');
       }
@@ -758,13 +829,27 @@ export function createTranscriptCache(
      * Unsubscribed warm entries are marked to refresh in the background on
      * their next visit so reconnects do not fire a burst of RPCs.
      */
-    reread(threadIds: Iterable<string> = entries.keys(), rebuild = false) {
+    reread(threadIds: Iterable<string> = entries.keys(), rebuild = false, resetCache = false) {
       for (const threadId of [...threadIds]) {
         const entry = entries.get(threadId);
         if (!entry) continue;
-        if (rebuild) entry.stale = 'rebuild';
+        if (rebuild || resetCache) entry.stale = 'rebuild';
+        if (resetCache) {
+          entry.epoch += 1;
+          entry.readThrough = undefined;
+          entry.resetReadThrough = true;
+          if (entry.state.loaded) {
+            entry.state = {
+              ...entry.state,
+              items: entry.state.items.filter(isActiveOffPage),
+              before: null,
+            };
+            notify(threadId);
+          }
+        }
         const staleGap =
           rebuild ||
+          resetCache ||
           entry.stale === 'rebuild' ||
           entry.state.stale?.state === 'fetching' ||
           (!!entry.state.stale && !entry.state.stale.state);
@@ -796,7 +881,9 @@ export function createTranscriptCache(
       for (const thread of threads) {
         seen.add(thread.id);
         if (isCopyingFork(thread)) copying.add(thread.id);
-        else if (copying.delete(thread.id)) rebuildFork(thread.id);
+        else if (copying.delete(thread.id) || entries.get(thread.id)?.state.forkPreview) {
+          rebuildFork(thread.id);
+        }
       }
       for (const threadId of [...copying]) {
         if (!seen.has(threadId) && isPeerThread(threadId)) copying.delete(threadId);
@@ -813,7 +900,9 @@ export function createTranscriptCache(
       const completedForks = new Set<string>();
       for (const thread of changes.threads) {
         if (isCopyingFork(thread)) copying.add(thread.id);
-        else if (copying.delete(thread.id)) completedForks.add(thread.id);
+        else if (copying.delete(thread.id) || entries.get(thread.id)?.state.forkPreview) {
+          completedForks.add(thread.id);
+        }
       }
       if (changes.everything) {
         const localIds = new Set(changes.threads.map((thread) => thread.id));
@@ -866,9 +955,14 @@ export function createTranscriptCache(
         if (entries.delete(event.threadId)) notify(event.threadId);
         return;
       }
+      let completedFork = false;
       if (event.kind === 'thread' && event.thread) {
         if (isCopyingFork(event.thread)) copying.add(event.threadId);
-        else copying.delete(event.threadId);
+        else {
+          completedFork =
+            copying.delete(event.threadId) ||
+            Boolean(entries.get(event.threadId)?.state.forkPreview);
+        }
       }
       if ((event.kind === 'item' || event.kind === 'notification') && copying.has(event.threadId)) {
         return;
@@ -889,10 +983,8 @@ export function createTranscriptCache(
         }
       }
       if (
-        event.kind === 'thread' &&
-        event.items &&
-        event.thread?.forkedFrom &&
-        !event.thread.setup
+        completedFork ||
+        (event.kind === 'thread' && event.items && event.thread?.forkedFrom && !event.thread.setup)
       ) {
         rebuildFork(event.threadId);
       }

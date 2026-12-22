@@ -11,6 +11,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -102,6 +104,7 @@ class PreferencesParityTest {
             .apply()
         val model = createModel()
         settings(model)
+        compose.onNodeWithTag("settings-appearance").performScrollTo().performClick()
         compose.onNodeWithTag("palette-Default").assertIsSelected()
         val initial = list
         compose
@@ -134,6 +137,7 @@ class PreferencesParityTest {
     fun eachSwatchAppliesItsLightAndDarkColors() {
         val model = createModel()
         settings(model)
+        compose.onNodeWithTag("settings-appearance").performScrollTo().performClick()
         val picker = compose.onNodeWithTag("palette-picker").performScrollTo()
         for (choice in PaletteChoice.entries.drop(1)) {
             picker.performScrollToIndex(choice.ordinal)
@@ -160,6 +164,7 @@ class PreferencesParityTest {
         systemScale.floatValue = 1.5f
         val model = createModel()
         settings(model)
+        compose.onNodeWithTag("settings-appearance").performScrollTo().performClick()
         fun sampleScale(): Float {
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithTag("reading-sample").performScrollTo().performSemanticsAction(
@@ -182,9 +187,34 @@ class PreferencesParityTest {
     }
 
     @Test
+    fun publisherPagesOpenOnlyOnTapAndMissingLinksAreOmitted() {
+        val opened = mutableListOf<String>()
+        val handler =
+            object : UriHandler {
+                override fun openUri(uri: String) {
+                    opened.add(uri)
+                }
+            }
+        compose.setContent {
+            CompositionLocalProvider(LocalUriHandler provides handler) {
+                RiverPilotTheme {
+                    SettingsSection {
+                        PublisherPage("Privacy", "", "privacy-policy")
+                        PublisherPage("Support", "https://example.org/support", "support")
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("privacy-policy").assertDoesNotExist()
+        assertTrue(opened.isEmpty())
+        compose.onNodeWithTag("support").performClick()
+        assertEquals(listOf("https://example.org/support"), opened)
+    }
+
+    @Test
     fun emptyCacheCannotBeCleared() {
         settings(createModel())
-        compose.onNodeWithText("Advanced").performScrollTo().performClick()
+        compose.onNodeWithText("Storage & diagnostics").performScrollTo().performClick()
         compose.onNodeWithTag("outbox-count").assertTextContains("0")
         compose.onNodeWithTag("clear-cache").assertIsNotEnabled()
         compose.onNodeWithTag("clear-cache-confirm").assertDoesNotExist()
@@ -211,7 +241,7 @@ class PreferencesParityCacheTest : RiverPilotJourneyBase() {
         val bytes = savedBytes()
         assertTrue(bytes > 0)
         compose.onNodeWithTag("settings").performClick()
-        compose.onNodeWithText("Advanced").performScrollTo().performClick()
+        compose.onNodeWithText("Storage & diagnostics").performScrollTo().performClick()
         val count = compose.onNodeWithTag("outbox-count").assertTextContains("0")
         fun queue(thread: String, request: String) {
             val write = compose.runOnIdle { model.store.send(host.id, thread, "Offline", request) }

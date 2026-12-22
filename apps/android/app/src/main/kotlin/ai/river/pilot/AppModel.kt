@@ -14,6 +14,7 @@ import ai.river.pilot.kit.DirectRoute
 import ai.river.pilot.kit.EndpointFate
 import ai.river.pilot.kit.HostState
 import ai.river.pilot.kit.HostedPR
+import ai.river.pilot.kit.ImportantThreads
 import ai.river.pilot.kit.MergeMethod
 import ai.river.pilot.kit.PlanBuild
 import ai.river.pilot.kit.PlanDetail
@@ -34,6 +35,7 @@ import ai.river.pilot.kit.PairingLinkProblem
 import ai.river.pilot.kit.PendingRemovals
 import ai.river.pilot.kit.PinnedRoute
 import ai.river.pilot.kit.QuestionDrafts
+import ai.river.pilot.kit.RequestSnoozes
 import ai.river.pilot.kit.RelayError
 import ai.river.pilot.kit.RelayRequest
 import ai.river.pilot.kit.RelayTiming
@@ -51,6 +53,7 @@ import ai.river.pilot.kit.displayPairingName
 import ai.river.pilot.kit.endpointAfter
 import ai.river.pilot.kit.sameRiverPilotAs
 import ai.river.pilot.kit.unpairOnce
+import ai.river.pilot.ui.SettingsPage
 import ai.river.pilot.ui.trimPictureCache
 import android.app.Application
 import android.content.Context
@@ -173,6 +176,8 @@ class AppModel(
     currentVersionCode: Int = BuildConfig.VERSION_CODE,
     /** Wall clock for update check throttling, injectable for deterministic tests. */
     updateNowMillis: () -> Long = System::currentTimeMillis,
+    /** Wall clock for question snoozes, injectable for deterministic tests. */
+    internal val snoozeNowMillis: () -> Long = System::currentTimeMillis,
     /** Whether eligible proxied computers automatically pair directly in the background. */
     private val autoDirectPair: Boolean = true,
 ) {
@@ -192,6 +197,11 @@ class AppModel(
     val docs = DocsStore(preferences.getString("brief-marks", null)) { marks ->
         preferences.edit { putString("brief-marks", marks) }
     }
+    val snoozes = RequestSnoozes(
+        saved = preferences.getString("request-snoozes", null),
+        save = { saved -> preferences.edit { putString("request-snoozes", saved) } },
+        nowMillis = snoozeNowMillis,
+    )
     var selectedPR by mutableStateOf<HostedPR?>(null)
 
     // Confirmed actions live beyond the screen that submitted them.
@@ -462,7 +472,10 @@ class AppModel(
     }
 
     /** Settings covers every other screen, so opening a thread closes it. */
-    var showSettings by mutableStateOf(false)
+    internal var settingsEntry by mutableStateOf<SettingsPage?>(null)
+    var showSettings: Boolean
+        get() = settingsEntry != null
+        set(value) { settingsEntry = if (value) SettingsPage.Overview else null }
     /** Whether the Add a computer pairing screen is shown (from Settings or an unpaired thread). */
     var showAddComputer by mutableStateOf(false)
         private set
@@ -566,6 +579,31 @@ class AppModel(
         preferences.edit { putBoolean(FOLD_IDLE_THREADS, fold) }
     }
 
+    var importantThreads by mutableStateOf(ImportantThreads.decode(preferences.getString(IMPORTANT_THREADS, null)))
+        private set
+
+    fun isImportant(key: ThreadKey): Boolean = key in importantThreads
+
+    fun toggleImportant(key: ThreadKey) {
+        importantThreads = ImportantThreads.toggle(importantThreads, key)
+        saveImportantThreads()
+    }
+
+    private fun forgetImportantHost(hostId: String) {
+        val remaining = ImportantThreads.forgetHost(importantThreads, hostId)
+        if (remaining != importantThreads) {
+            importantThreads = remaining
+            saveImportantThreads()
+        }
+    }
+
+    private fun saveImportantThreads() {
+        preferences.edit {
+            if (importantThreads.isEmpty()) remove(IMPORTANT_THREADS)
+            else putString(IMPORTANT_THREADS, ImportantThreads.encode(importantThreads))
+        }
+    }
+
     private var started = false
     private var backgrounded = false
     private var pauseJob: Job? = null
@@ -655,6 +693,8 @@ class AppModel(
         store.threadStarts.pairedDevice = { pairingFor(it)?.device }
         store.onHostSynced = { scheduleAutoDirectPair() }
         drafts = QuestionDrafts(store, scope)
+        scope.launch { store.hosts.collect { snoozes.pruneResolved(it) } }
+        scope.launch { snoozes.awaitAndPruneExpired() }
         multiRelay?.let { relay ->
             scope.launch {
                 combine(relay.settledHostIds, store.cacheRestored) { keep, restored ->
@@ -676,7 +716,7 @@ class AppModel(
         }
     }
 
-    /** Live Iroh endpoint diagnostics for one paired computer, for Advanced Settings. */
+    /** Live Iroh endpoint diagnostics for one paired computer in Storage & diagnostics. */
     fun endpointDiagnostics(hostId: String): IrohDiagnostics? {
         val ep = pairingFor(hostId)?.iroh?.endpointId ?: return null
         return iroh.diagnostics(ep)
@@ -1004,6 +1044,8 @@ class AppModel(
         }
         store.forgetHosts(setOf(hostId))
         docs.forget(hostId)
+        snoozes.forget(hostId)
+        forgetImportantHost(hostId)
         pruneRoutesFor(hostId)
         reconcileOrderingAfterRemoval(hostId, remaining)
         removals.attempt()
@@ -1128,6 +1170,8 @@ class AppModel(
                 }
                 store.forgetHosts(setOf(hostId))
                 docs.forget(hostId)
+                snoozes.forget(hostId)
+                forgetImportantHost(hostId)
                 pruneRoutesFor(hostId)
                 reconcileOrderingAfterRemoval(hostId, remaining)
                 notice =
@@ -1345,6 +1389,7 @@ class AppModel(
         // An offline language may have been installed while the app was in the background.
         if (backgrounded) dictationSupport.filterValues { it == null }.keys.forEach(dictationSupport::remove)
         backgrounded = false
+        snoozes.recheck()
         alerts.foreground()
         pauseJob?.cancel()
         pauseJob = null
@@ -1373,6 +1418,7 @@ class AppModel(
     internal fun saveNavigation() = Bundle().apply {
         putString("tab", selectedTab.name)
         putBoolean("settings", showSettings)
+        settingsEntry?.let { putString("settingsEntry", it.name) }
         putBoolean("addComputer", showAddComputer)
         pairingTarget?.let { target ->
             putString("pairingTargetHostId", target.hostId)
@@ -1436,7 +1482,9 @@ class AppModel(
             }
         }
         selectedTab = AppTab.entries.firstOrNull { it.name == state.getString("tab") } ?: AppTab.Threads
-        showSettings = state.getBoolean("settings")
+        settingsEntry = if (state.getBoolean("settings")) {
+            SettingsPage.entries.firstOrNull { it.name == state.getString("settingsEntry") } ?: SettingsPage.Overview
+        } else null
         showAddComputer = state.getBoolean("addComputer")
         pairingTarget =
             if (showAddComputer) {
@@ -1573,6 +1621,7 @@ class AppModel(
         const val UNPAIRED_URL = "wss://river-pilot.invalid/client"
         const val ORDERING_HOST = "sidebarOrderingHost"
         const val FOLD_IDLE_THREADS = "foldIdleThreads"
+        const val IMPORTANT_THREADS = "importantThreads"
         const val DIRECT_PAIR_OPT_OUT = "directPairOptOut"
         const val STALE_AFTER_MILLIS = 5_000L
         const val REPLACED_RECENTLY_MILLIS = 30_000L

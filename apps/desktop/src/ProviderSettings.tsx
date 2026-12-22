@@ -9,7 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { backend } from './api';
-import { ProviderGlyph, ProviderGuide } from './ProviderSheet';
+import { ProviderGlyph, ProviderGuide, ProviderSheet } from './ProviderSheet';
 import { SavedResets } from './SavedResets';
 import { AddProvider } from './AddProvider';
 import {
@@ -27,6 +27,7 @@ import {
 import { ErrorDetails } from './ErrorDetails';
 import { isLocal } from './hosts';
 import { imeKey } from './keys';
+import { rankModels } from './models';
 import { modelCount, problemLabel, problemText } from './providerCheck';
 import { groupLead, providerGroups } from './providerGroups';
 import { ProviderBillingCard } from './ProviderBillingCard';
@@ -140,6 +141,19 @@ export interface PresetChoice {
 /** The account a `session:` credential names, if any. */
 export function accountOf(provider: ProviderConfig): string {
   return provider.credential.startsWith('session:') ? provider.credential.slice(8) : '';
+}
+
+/** ChatGPT and the River Pilot plan each use one sign-in per computer. */
+export function singleAccountProvider(
+  preset: ProviderPreset,
+  providers: readonly ProviderConfig[],
+) {
+  const hosted = preset.billing?.product === 'river_pilot';
+  if (!preset.signIn || (!hosted && preset.signIn !== 'chatgpt')) return undefined;
+  const original = providers.find((provider) => accountOf(provider) === preset.signIn);
+  if (original || !hosted) return original;
+  // Older builds could add more accounts. The original may have been removed.
+  return providers.find((provider) => provider.preset === preset.id && accountOf(provider));
 }
 
 /** The wire APIs a group's providers speak, as one line: `Responses, Messages and Interactions`. */
@@ -310,6 +324,8 @@ export function threadsUsing(ids: readonly string[], threads: readonly Thread[])
 export interface RowStatus {
   text: string;
   tone: 'ok' | 'warn' | 'error' | 'quiet';
+  /** The same entries the summary counts, including cached results after a failed refresh. */
+  models?: ModelList['models'];
   /** The error its listing failed with, shown in full in its details. */
   error?: string;
 }
@@ -347,7 +363,8 @@ export function rowStatus(
   const who = account
     ? `${planName(account.status?.plan) || account.status?.email || 'Signed in'} · `
     : '';
-  if (error) return { text: `${who}${problemLabel(error, local)}`, tone: 'error', error };
+  const models = groupModels(group, catalog.list);
+  if (error) return { text: `${who}${problemLabel(error, local)}`, tone: 'error', error, models };
   const unavailable = catalog.list?.unavailable?.find((entry) => ids.has(entry.provider));
   if (unavailable && !account)
     return {
@@ -355,12 +372,12 @@ export function rowStatus(
       tone: 'warn',
       error: unavailable.reason,
     };
-  const count = groupModels(group, catalog.list).length;
+  const count = models.length;
   if (catalog.loading?.some((id) => ids.has(id)) || (!catalog.list && catalog.refreshing))
     return { text: `${who}Loading models…`, tone: 'quiet' };
   if (!catalog.list) return { text: account ? 'Signed in' : '', tone: 'quiet' };
   if (count === 0) return { text: `${who}No models listed`, tone: 'warn' };
-  return { text: `${account ? who : 'Connected · '}${modelCount(count)}`, tone: 'ok' };
+  return { text: `${account ? who : 'Connected · '}${modelCount(count)}`, tone: 'ok', models };
 }
 
 /**
@@ -1039,6 +1056,14 @@ function ProviderRow({
               detail={status.error}
             />
           )}
+          {!!status.models?.length && (
+            <ProviderModels
+              group={provider.id}
+              name={name}
+              models={status.models}
+              stale={!!(status.error || catalog.error)}
+            />
+          )}
           {advanced || group.length > 1 ? (
             <details className="settings-more" open={searching || undefined}>
               <summary>
@@ -1082,6 +1107,53 @@ function ProviderRow({
         </SettingsGroup>
       )}
     </SettingsGroup>
+  );
+}
+
+function ProviderModels({
+  group,
+  name,
+  models,
+  stale,
+}: {
+  group: string;
+  name: string;
+  models: ModelList['models'];
+  stale: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <div className="provider-models">
+      <button type="button" ref={trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        Models <span className="muted">{models.length}</span>
+        <ProviderGlyph name="next" />
+      </button>
+      {open && (
+        <ProviderSheet
+          title={`${name} models`}
+          close={() => {
+            setOpen(false);
+            // The button is inert until React removes the modal dialog.
+            requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true }));
+          }}
+        >
+          {stale && <p>This list may be out of date.</p>}
+          <ul aria-label={`${name} models`} tabIndex={0}>
+            {/* Older hosts omit group. Disambiguate names across the whole sheet. */}
+            {rankModels(
+              models.map((model) => (model.group ? model : { ...model, group })),
+              '',
+              [],
+            ).map(({ model, bare }) => (
+              <li key={model.id} title={model.id}>
+                {bare ? model.model : model.id}
+              </li>
+            ))}
+          </ul>
+        </ProviderSheet>
+      )}
+    </div>
   );
 }
 

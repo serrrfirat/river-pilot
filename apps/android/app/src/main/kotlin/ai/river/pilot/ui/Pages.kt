@@ -9,7 +9,12 @@ import ai.river.pilot.kit.NeedFilter
 import ai.river.pilot.kit.Need
 import ai.river.pilot.kit.NeedCard
 import ai.river.pilot.kit.NeedsInbox
+import ai.river.pilot.kit.SnoozedRequests
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
@@ -43,8 +48,6 @@ import androidx.compose.runtime.key
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -77,6 +80,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.OffsetDateTime
@@ -103,6 +107,8 @@ fun QuestionsScreen(model: AppModel, selected: String?, select: (String?) -> Uni
     val needs by store.needs.collectAsStateWithLifecycle()
     val currentNeeds by store.needsCurrent.collectAsStateWithLifecycle()
     val connection by store.connection.collectAsStateWithLifecycle()
+    val snoozed by model.snoozes.state.collectAsStateWithLifecycle()
+    val snoozeNow = remember(snoozed) { model.snoozeNowMillis() }
     QuestionsContent(
         hosts, needs, currentNeeds, connection, selected, select,
         onRefresh = store::resync,
@@ -111,6 +117,11 @@ fun QuestionsScreen(model: AppModel, selected: String?, select: (String?) -> Uni
         preview = { thread, pending, close -> InboxPeek(model, thread, pending, close) },
         review = { row, current -> RequestBody(model, row, current) },
         dismissed = { card, current -> NeedCardView(model, card, current, showHost = hosts.size > 1) },
+        snoozed = snoozed,
+        snoozeNowMillis = snoozeNow,
+        onUnsnooze = { row ->
+            row.item?.let { model.snoozes.unsnooze(row.threadKey.host, row.threadKey.thread, it.id) }
+        },
     )
 }
 
@@ -132,14 +143,19 @@ internal fun QuestionsContent(
     initialPeek: InboxNeed? = null,
     initialChipOffset: Int = 0,
     initiallyShowDismissed: Boolean = false,
+    snoozed: SnoozedRequests = SnoozedRequests(),
+    snoozeNowMillis: Long = System.currentTimeMillis(),
+    onUnsnooze: ((InboxNeed) -> Unit)? = null,
 ) {
-    val inbox = remember(hosts, needs) { NeedsInbox.of(hosts, needs) }
+    val inbox = remember(hosts, needs, snoozed, snoozeNowMillis) {
+        NeedsInbox.of(hosts, needs, snoozed, snoozeNowMillis)
+    }
     val byHost = remember(hosts) { hosts.associateBy { it.id } }
     val connected = connection == ConnectionState.Open
     val cut = remember(hosts, needs) {
         hosts.mapNotNull { host -> needs[host.id]?.takeIf { it.total > it.needs.size }?.let { host to it } }
     }
-    var showDismissed by rememberSaveable { mutableStateOf(initiallyShowDismissed) }
+    var showSnoozed by rememberSaveable { mutableStateOf(false) }
     val missing = remember(hosts, currentNeeds, connection) {
         hosts.filter { host ->
             connection != ConnectionState.Open || !host.hasCurrentSnapshot ||
@@ -151,6 +167,8 @@ internal fun QuestionsContent(
     var peek by remember { mutableStateOf(initialPeek) }
     val chipScroll = rememberScrollState(initialChipOffset)
     val rows = remember(inbox, filter) { inbox.filtered(filter) }
+    val history = remember(inbox, filter) { inbox.dismissedFor(filter) }
+    var showDismissed by rememberSaveable(filter, history.isNotEmpty()) { mutableStateOf(initiallyShowDismissed) }
     val ids = remember(rows) { rows.map { it.id } }
     var previous by remember { mutableStateOf(ids) }
     val focus = selected?.let { NeedsInbox.advance(it, previous, ids) }
@@ -180,7 +198,6 @@ internal fun QuestionsContent(
             val current = focused.threadKey.host !in unavailable
             RequestReview(
                 byHost[focused.threadKey.host], connected, onOpen, focused, index, ids.size, current,
-                onList = { select(null) },
                 onStep = { offset -> ids.getOrNull(index + offset)?.let(select) },
                 onPeek = { peek = focused },
             ) { review(focused, current) }
@@ -191,7 +208,7 @@ internal fun QuestionsContent(
         LazyColumn(
             Modifier.fillMaxSize().testTag("needs-list"),
             state = list,
-            contentPadding = pagePadding,
+            contentPadding = PaddingValues(horizontal = RiverPilotMetrics.pageMargin, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (hosts.isEmpty()) item {
@@ -217,8 +234,7 @@ internal fun QuestionsContent(
                 }
             }
             if (rows.isEmpty() && cut.isEmpty() && hosts.isNotEmpty() && missing.isEmpty()) item {
-                if (filter != NeedFilter.All) Caption(stringResource(R.string.review_none))
-                else if (inbox.isEmpty) Unavailable(stringResource(R.string.inbox_empty), Modifier.fillParentMaxSize().testTag("inbox-empty"), stringResource(R.string.inbox_empty_detail))
+                if (filter != NeedFilter.All || inbox.snoozed.isEmpty()) InboxClear(filter)
             }
             items(rows, key = { it.id }) { row ->
                 InboxRow(
@@ -227,14 +243,46 @@ internal fun QuestionsContent(
                     onPeek = { peek = row },
                 )
             }
-            if (filter == NeedFilter.All && inbox.dismissed.isNotEmpty()) {
-                item(key = "dismissed") {
-                    TextButton(onClick = { showDismissed = !showDismissed }, modifier = Modifier.testTag("needs-dismissed")) {
-                        Text(if (showDismissed) stringResource(R.string.needs_hide_dismissed) else pluralStringResource(R.plurals.needs_dismissed, inbox.dismissed.size, inbox.dismissed.size))
+            if (filter == NeedFilter.All && inbox.snoozed.isNotEmpty()) {
+                item(key = "snoozed") {
+                    TextButton(onClick = { showSnoozed = !showSnoozed }, modifier = Modifier.testTag("needs-snoozed")) {
+                        Text(if (showSnoozed) stringResource(R.string.needs_hide_snoozed) else pluralStringResource(R.plurals.needs_snoozed, inbox.snoozed.size, inbox.snoozed.size))
                     }
                 }
+                if (showSnoozed) {
+                    items(inbox.snoozed, key = { "snoozed-${it.id}" }) { row ->
+                        val until = row.item?.let { snoozed.untilMillis(row.threadKey.host, row.threadKey.thread, it.id, snoozeNowMillis) }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            InboxRow(
+                                byHost[row.threadKey.host], connected, onOpen, row, row.threadKey.host !in unavailable,
+                                onReview = { onUnsnooze?.invoke(row); select(row.id) },
+                                onPeek = { peek = row },
+                            )
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                if (until != null) Caption(snoozedUntilLabel(until, snoozeNowMillis))
+                                if (onUnsnooze != null) {
+                                    TextButton(
+                                        onClick = { onUnsnooze(row) },
+                                        modifier = Modifier.testTag("needs-unsnooze-${row.id}"),
+                                    ) {
+                                        Text(stringResource(R.string.question_unsnooze))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (history.isNotEmpty()) {
+                item(key = "dismissed") {
+                    DismissedHeading(history.size, showDismissed) { showDismissed = !showDismissed }
+                }
                 if (showDismissed) {
-                    items(inbox.dismissed, key = { it.id }) { card -> dismissed(card, card.hostId !in unavailable) }
+                    items(history, key = { it.id }) { card -> dismissed(card, card.hostId !in unavailable) }
                 }
             }
             // A computer sends what still waits first and stops at a limit; say so rather than look complete.
@@ -312,19 +360,12 @@ internal fun NeedCardContent(
     val need = card.need
     var linkFailed by remember(card.id) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("need-${need.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (need.dismissed) Column(Modifier.fillMaxWidth().clickable(onClickLabel = stringResource(R.string.needs_open_thread), onClick = onOpen)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(need.threadTitle.ifEmpty { stringResource(R.string.conversation_title) }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-                messageAge(need.since, sidebar = true)?.let { Caption(it) }
-            }
-            if (showHost) Caption(card.hostName)
-        }
         // Only dismissed cards lack the review header. Keep the PR status paired with its label.
         val kind =
             when {
                 need.isPullRequest && !need.action.isNullOrBlank() -> R.string.needs_kind_pr
                 !need.dismissed -> null
-                need.isPullRequest -> R.string.needs_kind_pr
+                need.isPullRequest -> R.string.review_pull_request
                 need.isAction -> R.string.needs_kind_action
                 need.kind == "question" -> R.string.needs_kind_question
                 need.kind == "approval" -> R.string.needs_kind_approval
@@ -336,12 +377,14 @@ internal fun NeedCardContent(
                 need.action?.takeIf { it.isNotBlank() },
                 need.due?.let { dueLabel(it) },
             )
-        if (detail.isNotEmpty()) Caption(detail.joinToString(" · "))
-        Text(need.title, style = MaterialTheme.typography.titleMedium)
         if (need.dismissed) {
-            HostActionButton(stringResource(R.string.needs_restore), stringResource(R.string.needs_restoring), "restore-need-${need.id}", reachable) { onAction(need.dismissal(false)) }
+            DismissedRequest(card, detail.joinToString(" · "), showHost, reachable, onOpen) {
+                onAction(need.dismissal(false))
+            }
             return@Column
         }
+        if (detail.isNotEmpty()) Caption(detail.joinToString(" · "))
+        Text(need.title, style = MaterialTheme.typography.titleMedium)
         if (need.isPullRequest) pullRequest()
         details()
         if (need.memory) Caption(stringResource(R.string.needs_memory))
@@ -392,14 +435,11 @@ internal fun NeedCardContent(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(
-    model: AppModel,
-    onDone: () -> Unit,
-) {
-    var advanced by rememberSaveable { mutableStateOf(false) }
-    val formScroll = rememberScrollState()
+fun SettingsScreen(model: AppModel, onDone: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(model.settingsEntry ?: SettingsPage.Overview) }
+    val overviewScroll = rememberScrollState()
+    val detailScroll = key(page.scrollKey) { rememberScrollState() }
     var showLicenses by rememberSaveable { mutableStateOf(false) }
     if (showLicenses) {
         BackHandler { showLicenses = false }
@@ -411,46 +451,53 @@ fun SettingsScreen(
         AddComputerScreen(model, onBack = model::closeAddComputer)
         return
     }
-    SettingsScaffold(advanced, onBack = { advanced = false }, onDone = onDone) { modifier ->
-        if (advanced) {
-            AdvancedSettings(model, modifier)
-        } else {
-            SettingsForm(
-                model,
-                modifier,
-                formScroll,
-                onAddComputer = model::openAddComputer,
-                onAdvanced = { advanced = true },
-                onLicenses = { showLicenses = true },
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun SettingsScaffold(
-    advanced: Boolean,
-    onBack: () -> Unit,
-    onDone: () -> Unit,
-    content: @Composable (Modifier) -> Unit,
-) {
-    BackHandler(enabled = advanced, onBack = onBack)
-    Column(Modifier.fillMaxSize()) {
-        val back = stringResource(R.string.inbox_back)
-        SheetHeader(
-            stringResource(if (advanced) R.string.settings_advanced else R.string.settings_title),
-            if (advanced) onBack else onDone,
-            label = if (advanced) back else stringResource(R.string.settings_done),
-            navigationModifier = if (advanced) Modifier.semantics { contentDescription = back } else Modifier,
+    val parent = if (page == model.settingsEntry) null else page.parent
+    SettingsScaffold(page, onBack = { if (parent == null) onDone() else page = parent }) { modifier ->
+        SettingsForm(
+            model,
+            modifier,
+            if (page == SettingsPage.Overview) overviewScroll else detailScroll,
+            page = page,
+            onOpen = { page = it },
+            onAddComputer = model::openAddComputer,
+            onLicenses = { showLicenses = true },
         )
-        content(Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun AdvancedSettings(model: AppModel, modifier: Modifier) {
+internal fun StorageSettings(model: AppModel, entries: List<HostState>, onDetails: () -> Unit) {
     val context = LocalContext.current
+    val connection by model.store.connection.collectAsStateWithLifecycle()
+    val routes by model.store.hostConnections.collectAsStateWithLifecycle()
+    val statuses by model.pairingStatuses.collectAsStateWithLifecycle()
+    fun state(host: HostState) = effectiveHostConnection(host.id, connection, routes, statuses)
+    SavedConversations(model)
+    DiagnosticsActions(
+        status =
+            if (entries.size > 1) {
+                val connected = entries.count { it.onlineInSettings(state(it)) }
+                pluralStringResource(
+                    R.plurals.settings_connected_count,
+                    entries.size,
+                    connected,
+                    entries.size,
+                )
+            } else connectionLabel(entries.singleOrNull()?.let(::state) ?: connection),
+        onDetails = onDetails,
+        onCopy = {
+            checkNotNull(context.getSystemService(ClipboardManager::class.java))
+                .setPrimaryClip(ClipData.newPlainText("River Pilot diagnostics", model.diagnosticsReport()))
+        },
+        onReconnect = {
+            model.reconnect()
+            model.store.resync()
+        },
+    )
+}
+
+@Composable
+internal fun ConnectionDetails(model: AppModel) {
     val store = model.store
     val hosts by store.hosts.collectAsStateWithLifecycle()
     val connection by store.connection.collectAsStateWithLifecycle()
@@ -459,31 +506,23 @@ private fun AdvancedSettings(model: AppModel, modifier: Modifier) {
     val irohPaths by model.irohPaths.collectAsStateWithLifecycle()
     val error by store.error.collectAsStateWithLifecycle()
     val dashboardErrors by model.dashboard.errors.collectAsStateWithLifecycle()
-    AdvancedSettingsContent(
-        modifier = modifier,
+    ConnectionDetailsContent(
         pairedList = model.pairings,
         connection = connection,
         lastFailure = lastFailure,
         pairingStatuses = pairingStatuses,
         irohPaths = irohPaths,
         endpointDiagnostics = model::endpointDiagnostics,
-        diagnostics = listOfNotNull(model.startupError, error) + hosts.mapNotNull { it.error } + dashboardErrors.toSortedMap().values,
+        diagnostics =
+            listOfNotNull(model.startupError, error) +
+                hosts.mapNotNull { it.error } +
+                dashboardErrors.toSortedMap().values,
         now = System.currentTimeMillis(),
-        onCopy = {
-            context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText("River Pilot diagnostics", model.diagnosticsReport()))
-        },
-        onReconnect = {
-            model.reconnect()
-            store.resync()
-        },
-        storage = { SavedConversations(model) },
     )
 }
 
 @Composable
-internal fun AdvancedSettingsContent(
-    modifier: Modifier,
+internal fun ConnectionDetailsContent(
     pairedList: List<DirectPairing>,
     connection: ConnectionState,
     lastFailure: ConnectionFailure?,
@@ -492,113 +531,92 @@ internal fun AdvancedSettingsContent(
     endpointDiagnostics: (String) -> IrohDiagnostics?,
     diagnostics: List<String>,
     now: Long,
-    onCopy: () -> Unit,
-    onReconnect: () -> Unit,
-    storage: @Composable () -> Unit,
 ) {
-    var copiedDiagnostics by remember { mutableStateOf(false) }
-    LaunchedEffect(copiedDiagnostics) {
-        if (copiedDiagnostics) {
-            kotlinx.coroutines.delay(1_500)
-            copiedDiagnostics = false
-        }
-    }
     LazyColumn(
-        modifier.fillMaxSize(),
-        contentPadding = pagePadding,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxSize().testTag("connection-details-list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        item { storage() }
-        if (pairedList.isEmpty()) {
-            item { Heading("River Pilot") }
-            item { ConnectionField(connection) }
-            lastFailure?.let { failure ->
-                item { Field("Last failure", "${timeAgo(failure.atMillis, now)}: ${failure.reason}") }
-            }
-        } else {
-            for (pairing in pairedList) {
-                val status = pairingStatuses[pairing.hostId]
-                val endpointDiag = endpointDiagnostics(pairing.hostId)
-                item(key = "heading-${pairing.hostId}") { Heading(pairing.hostName) }
-                pairing.pinned?.let { pinned ->
-                    item(key = "addr-${pairing.hostId}") { Field("Address", address(pinned.url)) }
+        if (pairedList.isEmpty())
+            item {
+                SettingsSection(stringResource(R.string.app_name)) {
+                    ConnectionFields(connection, lastFailure, now)
                 }
+            }
+        items(pairedList, key = { it.hostId }) { pairing ->
+            val status = pairingStatuses[pairing.hostId]
+            SettingsSection(pairing.hostName) {
+                ConnectionFields(status?.state ?: connection, status?.lastFailure, now)
+                pairing.pinned?.let { DetailField(R.string.settings_address, address(it.url)) }
                 pairing.iroh?.let { iroh ->
-                    item(key = "ep-${pairing.hostId}") { Field("Endpoint", iroh.endpointId.take(16) + "…") }
-                    item(key = "path-${pairing.hostId}") {
-                        Field("Path", irohPaths[iroh.endpointId]?.description ?: "Not connected over Iroh")
-                    }
-                    item(key = "relay-${pairing.hostId}") {
-                        Field("Relay", endpointDiag?.homeRelay ?: "none")
-                    }
-                    endpointDiag?.lastError?.let { lastErr ->
-                        item(key = "diag-err-${pairing.hostId}") { Field("Last error", lastErr) }
-                    }
-                }
-                item(key = "conn-${pairing.hostId}") { ConnectionField(status?.state ?: connection) }
-                status?.lastFailure?.let { f ->
-                    item(key = "fail-${pairing.hostId}") { Field("Last failure", "${timeAgo(f.atMillis, now)}: ${f.reason}") }
-                }
-                item(key = "enc-${pairing.hostId}") {
-                    Field(
-                        "Encryption",
-                        when (pairing.address) {
-                            is RiverPilotAddress.Pinned -> "TLS, pinned to this River Pilot’s certificate"
-                            is RiverPilotAddress.Iroh -> "QUIC with TLS 1.3, to this River Pilot’s endpoint key"
-                        },
+                    val endpoint = endpointDiagnostics(pairing.hostId)
+                    DetailField(R.string.settings_endpoint, iroh.endpointId.take(16) + "…")
+                    DetailField(
+                        R.string.settings_path,
+                        irohPaths[iroh.endpointId]?.description
+                            ?: stringResource(R.string.settings_path_unavailable),
                     )
+                    DetailField(
+                        R.string.settings_relay,
+                        endpoint?.homeRelay ?: stringResource(R.string.settings_limits_none),
+                    )
+                    endpoint?.lastError?.let { DetailField(R.string.settings_last_error, it) }
                 }
+                val encryption =
+                    when (pairing.address) {
+                        is RiverPilotAddress.Pinned -> R.string.settings_pinned_tls
+                        is RiverPilotAddress.Iroh -> R.string.settings_iroh_tls
+                    }
+                DetailField(R.string.settings_encryption, stringResource(encryption))
             }
-            item(key = "copy-diagnostics") {
-                TextButton(
-                    onClick = {
-                        runCatching {
-                            onCopy()
-                            copiedDiagnostics = true
+        }
+        item {
+            SettingsSection(stringResource(R.string.settings_diagnostics)) {
+                if (diagnostics.isEmpty())
+                    SettingsRow { Caption(stringResource(R.string.settings_diagnostics_empty)) }
+                diagnostics.forEachIndexed { index, line ->
+                    if (index > 0) SettingsDivider()
+                    SettingsRow {
+                        SelectionContainer {
+                            Text(
+                                line,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace,
+                            )
                         }
-                    },
-                    modifier = Modifier.testTag("copy-diagnostics"),
-                ) {
-                    Text(
-                        stringResource(
-                            if (copiedDiagnostics) R.string.settings_diagnostics_copied
-                            else R.string.settings_copy_diagnostics,
-                        ),
-                    )
+                    }
                 }
             }
         }
-
-        item(key = "diagnostics-heading") { Heading("Diagnostics") }
-        if (diagnostics.isEmpty()) {
-            item(key = "diagnostics-empty") {
-                Caption(stringResource(R.string.settings_diagnostics_empty))
+        item {
+            SettingsSection(stringResource(R.string.settings_build)) {
+                SettingsValue(stringResource(R.string.settings_version), BuildConfig.VERSION_NAME)
             }
-        } else {
-            items(diagnostics) { line -> SelectionContainer { Text(line, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace) } }
         }
-        item(key = "diagnostics-reconnect") {
-            TextButton(
-                onClick = onReconnect,
-                modifier = Modifier.testTag("advanced-reconnect"),
-            ) { Text(stringResource(R.string.settings_reconnect)) }
-        }
-
-        item { Heading("Build") }
-        item { Field("Version", BuildConfig.VERSION_NAME) }
     }
 }
 
 @Composable
-private fun ConnectionField(state: ConnectionState) {
-    Field(
-        "Connection",
+internal fun connectionLabel(state: ConnectionState) =
+    stringResource(
         when (state) {
-            ConnectionState.Connecting -> "connecting"
-            ConnectionState.Open -> "connected"
-            is ConnectionState.Offline -> "offline — ${state.reason}"
-        },
+            ConnectionState.Connecting -> R.string.connection_connecting
+            ConnectionState.Open -> R.string.connection_connected
+            is ConnectionState.Offline -> R.string.connection_offline
+        }
     )
+
+@Composable
+private fun ConnectionFields(state: ConnectionState, failure: ConnectionFailure?, now: Long) {
+    val label = connectionLabel(state)
+    DetailField(
+        R.string.settings_connection,
+        if (state is ConnectionState.Offline) "$label — ${state.reason}" else label,
+        divider = false,
+    )
+    failure?.let {
+        DetailField(R.string.settings_last_failure, "${timeAgo(it.atMillis, now)}: ${it.reason}")
+    }
 }
 
 @Composable
@@ -611,7 +629,13 @@ private fun SavedConversations(model: AppModel) {
         clearJob?.join()
         size = model.store.savedCacheBytes()
     }
-    SavedConversationsContent(size, waiting, clearJob?.isActive == true, model.cacheClearFailed, model::clearSavedCache)
+    SavedConversationsContent(
+        size,
+        waiting,
+        clearJob?.isActive == true,
+        model.cacheClearFailed,
+        model::clearSavedCache,
+    )
 }
 
 @Composable
@@ -625,27 +649,38 @@ internal fun SavedConversationsContent(
 ) {
     val context = LocalContext.current
     var confirming by rememberSaveable { mutableStateOf(initiallyConfirming) }
-    Column {
-        Heading(stringResource(R.string.settings_saved_conversations))
-        size?.let {
-            Field(
-                stringResource(R.string.settings_cache),
-                stringResource(
-                    R.string.settings_cache_usage,
-                    Formatter.formatFileSize(context, it),
-                    Formatter.formatFileSize(context, ThreadStore.CACHE_BUDGET_BYTES),
-                ),
-            )
+    val canClear = !clearing && (size ?: 0L) > 0
+    SettingsSection(
+        stringResource(R.string.settings_saved_conversations),
+        stringResource(
+            if (failed) R.string.settings_clear_failed else R.string.settings_cache_explanation
+        ),
+    ) {
+        DetailField(
+            R.string.settings_cache,
+            stringResource(
+                R.string.settings_cache_usage,
+                size?.let { Formatter.formatFileSize(context, it) } ?: "…",
+                Formatter.formatFileSize(context, ThreadStore.CACHE_BUDGET_BYTES),
+            ),
+            modifier = Modifier.testTag("cache-usage"),
+            divider = false,
+        )
+        DetailField(
+            R.string.settings_waiting_to_send,
+            waiting.toString(),
+            Modifier.testTag("outbox-count"),
+        )
+        SettingsDivider()
+        SettingsAction(
+            R.drawable.ic_settings_trash,
+            if (clearing) R.string.settings_clearing else R.string.settings_clear_cache,
+            "clear-cache",
+            enabled = canClear,
+            destructive = true,
+        ) {
+            confirming = true
         }
-        Column(Modifier.testTag("outbox-count").semantics(mergeDescendants = true) {}) {
-            Field(stringResource(R.string.settings_waiting_to_send), waiting.toString())
-        }
-        TextButton(
-            modifier = Modifier.testTag("clear-cache"),
-            enabled = (size ?: 0L) > 0,
-            onClick = { confirming = true },
-        ) { Text(stringResource(if (clearing) R.string.settings_clearing else R.string.settings_clear_cache)) }
-        Caption(stringResource(if (failed) R.string.settings_clear_failed else R.string.settings_cache_explanation))
     }
     if (confirming) {
         CompactDialog(
@@ -657,7 +692,7 @@ internal fun SavedConversationsContent(
             DialogAction(
                 stringResource(R.string.settings_clear_cache),
                 modifier = Modifier.testTag("clear-cache-confirm"),
-                enabled = (size ?: 0L) > 0,
+                enabled = canClear,
                 primary = true,
                 destructive = true,
                 onClick = {
@@ -670,23 +705,97 @@ internal fun SavedConversationsContent(
 }
 
 @Composable
-private fun Heading(text: String) {
-    Text(text, Modifier.padding(top = 12.dp), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+private fun DetailField(
+    @StringRes label: Int,
+    value: String,
+    modifier: Modifier = Modifier,
+    divider: Boolean = true,
+) {
+    if (divider) SettingsDivider()
+    SettingsRow(modifier.semantics(mergeDescendants = true) {}) {
+        FlowRow(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                stringResource(label),
+                Modifier.padding(end = 12.dp).align(Alignment.CenterVertically),
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                value,
+                Modifier.align(Alignment.CenterVertically),
+                style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                        textDirection = TextDirection.ContentOrLtr
+                    ),
+                color = RiverPilotPalette.muted,
+            )
+        }
+    }
 }
 
 @Composable
-private fun Field(
-    label: String,
-    value: String,
+internal fun DiagnosticsActions(
+    status: String,
+    onDetails: () -> Unit,
+    onCopy: () -> Unit,
+    onReconnect: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text(
-            value,
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            kotlinx.coroutines.delay(1_500)
+            copied = false
+        }
+    }
+    SettingsSection(stringResource(R.string.settings_diagnostics)) {
+        SettingsLink(
+            R.drawable.ic_computer,
+            R.string.settings_connection_details,
+            "connection-details",
+            status,
+            onClick = onDetails,
         )
+        SettingsDivider(start = 46.dp)
+        SettingsAction(
+            R.drawable.ic_settings_copy,
+            if (copied) R.string.settings_diagnostics_copied else R.string.settings_copy_diagnostics,
+            "copy-diagnostics",
+        ) {
+            copied = runCatching { onCopy() }.isSuccess
+        }
+        SettingsDivider(start = 46.dp)
+        SettingsAction(
+            R.drawable.ic_settings_reconnect,
+            R.string.settings_reconnect,
+            "advanced-reconnect",
+            onClick = onReconnect,
+        )
+    }
+}
+
+@Composable
+private fun SettingsAction(
+    @DrawableRes icon: Int,
+    @StringRes label: Int,
+    tag: String,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val color =
+        when {
+            !enabled -> RiverPilotPalette.ink.copy(alpha = 0.38f)
+            destructive -> MaterialTheme.colorScheme.error
+            else -> RiverPilotPalette.ink
+        }
+    SettingsRow(
+        Modifier.testTag(tag).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), tint = color)
+        Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, color = color)
     }
 }
 

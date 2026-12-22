@@ -105,6 +105,8 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("commit", Replay::Unsafe),
     ("thread_diff", Replay::Safe),
     ("thread_prs", Replay::Safe),
+    ("thread_answers", Replay::Safe),
+    ("set_answer_acks", Replay::Unsafe),
     ("ui", Replay::Unsafe),
     ("create_plan", Replay::Unsafe),
     ("create_brief", Replay::Unsafe),
@@ -1402,41 +1404,56 @@ async fn execute_inner(
             }
         }
         "details" if input["view"] == "full" => {
-            let (details, captured) = {
-                let store = state.store.lock();
-                let captured = match peer_policy {
+            let run_state = state.clone();
+            let thread_id = id.to_owned();
+            let peer_ctx = peer_policy.map(|(a, p)| (a.clone(), p.clone()));
+            let (details, captured) = tokio::task::spawn_blocking(move || {
+                let reader = run_state.reader.lock();
+                let _snapshot = read_snapshot(&reader.conn)?;
+                let captured = match &peer_ctx {
                     Some((pa, pp)) => {
-                        Some(crate::session::peer_withheld_threads(&store, pa, pp)?.0)
+                        Some(crate::session::peer_withheld_threads(&reader, pa, pp)?.0)
                     }
                     None => None,
                 };
                 let empty = std::collections::HashSet::new();
-                let details = store.details_filtered(id, captured.as_ref().unwrap_or(&empty))?;
-                (details, captured)
-            };
+                let details =
+                    reader.details_filtered(&thread_id, captured.as_ref().unwrap_or(&empty))?;
+                Ok::<_, anyhow::Error>((details, captured))
+            })
+            .await
+            .context("Joining details read")??;
             if let (Some(slot), Some(w)) = (snapshot_withheld, captured) {
                 *slot = Some(w);
             }
             from_replica(core, id, details)
         }
         "details" => {
-            let (details, captured) = {
-                let store = state.store.lock();
-                let captured = match peer_policy {
+            let run_state = state.clone();
+            let thread_id = id.to_owned();
+            let newest = input["milestones"] == "newest";
+            let milestone = input["milestone"].as_str().map(str::to_owned);
+            let peer_ctx = peer_policy.map(|(a, p)| (a.clone(), p.clone()));
+            let (details, captured) = tokio::task::spawn_blocking(move || {
+                let reader = run_state.reader.lock();
+                let _snapshot = read_snapshot(&reader.conn)?;
+                let captured = match &peer_ctx {
                     Some((pa, pp)) => {
-                        Some(crate::session::peer_withheld_threads(&store, pa, pp)?.0)
+                        Some(crate::session::peer_withheld_threads(&reader, pa, pp)?.0)
                     }
                     None => None,
                 };
                 let empty = std::collections::HashSet::new();
-                let details = store.header_details_filtered(
-                    id,
-                    input["milestones"] == "newest",
-                    input["milestone"].as_str(),
+                let details = reader.header_details_filtered(
+                    &thread_id,
+                    newest,
+                    milestone.as_deref(),
                     captured.as_ref().unwrap_or(&empty),
                 )?;
-                (details, captured)
-            };
+                Ok::<_, anyhow::Error>((details, captured))
+            })
+            .await
+            .context("Joining details read")??;
             if let (Some(slot), Some(w)) = (snapshot_withheld, captured) {
                 *slot = Some(w);
             }
@@ -2567,6 +2584,20 @@ async fn execute_inner(
             }
             serde_json::to_value(reply)?
         }
+        "thread_answers" => {
+            let limit = input["limit"]
+                .as_u64()
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or(crate::thread_answers::DEFAULT_LIMIT);
+            let before_seq = input["beforeSeq"].as_i64();
+            let (reply, captured) =
+                crate::thread_answers::read(core, id, limit, before_seq, peer_policy).await?;
+            if let (Some(slot), Some(w)) = (snapshot_withheld, captured) {
+                *slot = Some(w);
+            }
+            serde_json::to_value(reply)?
+        }
+        "set_answer_acks" => crate::thread_answers::set_acks(core, id, input).await?,
         "ui" => {
             let action: crate::action::AgentAction =
                 serde_json::from_value(input.clone()).context("invalid ui action")?;
@@ -3522,7 +3553,9 @@ async fn execute_inner(
         "attach_pr" => {
             let (_, cwd) = gh_place(core, id).await?;
             let url = required(&input, "url")?;
-            let pr = read_pr(&cwd, url, PR_STATUS_MAX_AGE).await?;
+            let pr = read_pr(&cwd, url, PR_STATUS_MAX_AGE)
+                .await
+                .inspect_err(|_| crate::github_cli::blocked(core))?;
             let saved = {
                 let mut store = state.store.lock();
                 if let Some((peer_actor, policy)) = peer_policy {
@@ -3589,10 +3622,9 @@ async fn execute_inner(
             let (_, cwd) = gh_place(core, id).await?;
             let current = crate::pr_poller::pollers()
                 .current(&cwd, &url, PR_STATUS_MAX_AGE)
-                .await?;
-            if current.note.is_none() {
-                record_pr(core, id, current.snapshot.record())?;
-            }
+                .await
+                .inspect_err(|error| record_pr_failure(core, id, &url, &format!("{error:#}")))?;
+            record_pr_status(core, id, &url, &current)?;
             if agent {
                 crate::pr_poller::pollers().remember_returned(id, &url, current.snapshot.clone());
             }
@@ -3626,12 +3658,7 @@ async fn execute_inner(
                         }
                         let _ = core.emit("river-pilot-changed", &owner);
                     },
-                    |error| {
-                        if let Err(store_error) = state.store.lock().pr_error(&owner, &url, error) {
-                            warn!(error = %store_error, "recording a failed PR poll");
-                        }
-                        let _ = core.emit("river-pilot-changed", &owner);
-                    },
+                    |error| record_pr_failure(core, &owner, &url, error),
                 )
                 .await?
         }
@@ -3825,6 +3852,8 @@ async fn execute_inner(
         "worktree_defaults",
         "thread_diff",
         "thread_prs",
+        "thread_answers",
+        "set_answer_acks",
         "resolved_decisions",
         "decisions",
         // It publishes the thread whose schedules it changed itself.
@@ -5322,13 +5351,24 @@ pub(crate) async fn checked_out(machine: &Machine, operation: &Operation, path: 
 
 async fn model_settings(state: &State, id: &str, input: &Value) -> Result<Value> {
     let config = state.config.lock().clone();
-    // The desktop sends the default explicitly. Other clients can omit it.
+    // An automatic default belongs to the computer running the thread.
     let model = match input["model"]
         .as_str()
         .map(str::trim)
         .filter(|m| !m.is_empty())
         .or_else(|| (input["humanCreated"] == true).then_some(config.default_model.as_str()))
     {
+        Some(name) if input["pinnedProvider"] == true => {
+            // A missing provider would make the whole reference a bare ID,
+            // possibly at a different account. Never resolve a pin by nickname.
+            if crate::provider::split(&config.providers, name).is_none() {
+                bail!(
+                    "The provider for {name} isn’t set up on {}. Add it there or choose another model in Settings.",
+                    crate::remote_control::computer_name()
+                );
+            }
+            name.to_owned()
+        }
         Some(name) => {
             let use_default = name == config.default_model;
             let name = if use_default {
@@ -6552,7 +6592,8 @@ async fn discover_prs(core: &Core, id: &str) -> Result<Value> {
             "url,title,number,headRefName,headRepositoryOwner",
         ],
     )
-    .await?;
+    .await
+    .inspect_err(|_| crate::github_cli::blocked(core))?;
     serde_json::from_str::<Value>(&output).context("decoding discovered PRs")
 }
 
@@ -6776,6 +6817,46 @@ async fn run_raw_with_stdin(
     String::from_utf8(output.stdout).context("command returned invalid UTF-8")
 }
 
+pub(crate) fn record_pr_status(
+    core: &Core,
+    caller: &str,
+    url: &str,
+    current: &crate::pr_poller::Current,
+) -> Result<()> {
+    if let Some(note) = &current.note {
+        record_pr_failure(core, caller, url, note);
+        Ok(())
+    } else {
+        record_pr(core, caller, current.snapshot.record())
+    }
+}
+
+/// Keep the last observed PR but stop presenting it as fresh. Failure to save
+/// the observation must not replace the original GitHub error.
+pub(crate) fn record_pr_failure(core: &Core, caller: &str, url: &str, error: &str) {
+    crate::github_cli::blocked(core);
+    let result = {
+        let mut store = core.state.store.lock();
+        // An approval may have no attachment, and a cached reply with a note
+        // still returns success to the decision refresh loop.
+        if let Some(normalized) = crate::needs_human::pr_url(url)
+            && let Err(err) = store.record_decision_pr_error(&normalized, error)
+        {
+            warn!(%err, "recording a failed decision PR poll");
+        }
+        store
+            .pr_error(caller, url, error)
+            .and_then(|()| store.pr_owner(caller))
+    };
+    match result {
+        Ok(owner) => {
+            let _ = core.emit("river-pilot-changed", &owner);
+            let _ = crate::needs_human::emit(core);
+        }
+        Err(error) => warn!(%error, "recording a failed PR poll"),
+    }
+}
+
 /// Saves a fresh PR snapshot on the owner resolved from `caller` and tells
 /// the owner's watchers when the PR left the open state.
 pub(crate) fn record_pr(core: &Core, caller: &str, pr: Value) -> Result<()> {
@@ -6891,10 +6972,13 @@ async fn refresh_thread_prs(
         async move {
             match read_pr(cwd, url, max_age).await {
                 Ok(value) => record_pr(core, id, value),
-                Err(error) => state
-                    .store
-                    .lock()
-                    .pr_error(id, pr_id, &format!("{error:#}")),
+                Err(error) => {
+                    crate::github_cli::blocked(core);
+                    state
+                        .store
+                        .lock()
+                        .pr_error(id, pr_id, &format!("{error:#}"))
+                }
             }
         }
     }))

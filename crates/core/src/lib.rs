@@ -125,6 +125,7 @@ pub mod gateway;
 #[cfg(test)]
 mod gateway_tests;
 pub mod git;
+mod github_cli;
 pub mod github_commits;
 #[cfg(test)]
 mod github_commits_tests;
@@ -441,6 +442,9 @@ pub mod team_sharing;
 pub(crate) mod test_hooks;
 #[cfg(test)]
 mod test_process;
+pub mod thread_answers;
+#[cfg(test)]
+mod thread_answers_tests;
 pub mod thread_diff;
 #[cfg(test)]
 mod thread_diff_tests;

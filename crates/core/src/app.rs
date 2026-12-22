@@ -16,8 +16,15 @@ use crate::{
     agent::Agent,
     config::{Config, WorktreeTimeout},
     project::Project,
+    providers::ListMode,
     store::Store,
 };
+
+/// Size of `State::reader`, the shared read-only SQLite connection pool.
+/// Leaves 4 headroom connections above `warps::READER_PERMITS` (4) so
+/// interactive UI `tail` / `transcript_page` reads never stall behind
+/// concurrent `warp wait` or agent reads.
+pub(crate) const READER_POOL_SIZE: usize = 8;
 
 pub struct State {
     /// This daemon's host id (`Store::host`), fixed when the store opens:
@@ -74,6 +81,7 @@ pub struct State {
     pub memory: Arc<crate::memory::Memory>,
     pub catalog: crate::providers::Catalog,
     pub api_keys: Arc<crate::api_keys::ApiKeys>,
+    pub(crate) github_cli: crate::github_cli::Checks,
     /// Tab suggestions in flight and recent ones, in memory only
     /// (`crate::next_message`).
     pub(crate) previews: crate::next_message::Previews,
@@ -175,7 +183,7 @@ impl State {
         end_reads_at_shutdown(&mut archive, &agent)?;
         let mut archiver = store.archive_reader()?;
         end_reads_at_shutdown(&mut archiver, &agent)?;
-        let reader = crate::store_lock::Readers::open(&store, 4)?;
+        let reader = crate::store_lock::Readers::open(&store, READER_POOL_SIZE)?;
         let accounts = crate::providers::Accounts::default();
         #[cfg(river_pilot_chatgpt_sign_in)]
         let chatgpt = Arc::new(crate::chatgpt::Session::open(&install.root)?);
@@ -226,6 +234,7 @@ impl State {
             catalog: crate::providers::Catalog::new(accounts)
                 .keeping_listing(install.root.join(crate::saved_listing::FILE)),
             api_keys,
+            github_cli: Default::default(),
             previews: Default::default(),
             store: crate::store_lock::StoreLock::new(store)?,
             wait_reader: Arc::new(tokio::sync::Semaphore::new(crate::warps::READER_PERMITS)),
@@ -464,10 +473,16 @@ impl Core {
             );
             let notifier = core.events.clone();
             let weak = core.downgrade();
+            let usage_epoch = Mutex::new(core.state.chatgpt.usage_epoch());
             core.state.chatgpt.set_notify(Arc::new(move || {
                 let _ = notifier.emit("river-pilot-chatgpt", Value::Null);
                 if let Some(core) = weak.upgrade() {
                     let status = core.state.chatgpt.status();
+                    let epoch = core.state.chatgpt.usage_epoch();
+                    if std::mem::replace(&mut *usage_epoch.lock(), epoch) != epoch || !status.ready
+                    {
+                        crate::provider_limits::phone::invalidate(&core);
+                    }
                     if status.ready || status.pending || !status.signed_in {
                         crate::errors::withdraw_account(&core, crate::oauth::CHATGPT);
                     }
@@ -484,6 +499,7 @@ impl Core {
         }
         let notifier = core.events.clone();
         let linked = core.state.linked_sign_ins.clone();
+        let invalidate_limits = crate::provider_limits::phone::invalidator(&core);
         let weak = core.downgrade();
         core.state
             .sign_ins
@@ -493,6 +509,7 @@ impl Core {
                     serde_json::json!({"account": account, "signIn": sign_in, "ready": ready}),
                 );
                 if let Some(core) = weak.upgrade() {
+                    invalidate_limits(&core, account, sign_in, ready);
                     let signed_out = match core.state.sign_ins.get(account) {
                         Ok(session) => !session.status().signed_in,
                         Err(_) => true,
@@ -914,6 +931,15 @@ pub fn start(core: &Core) {
             );
         }
     });
+    let answers_backfill = core.clone();
+    core.runtime().spawn(async move {
+        if let Err(error) = crate::thread_answers::backfill_background(&answers_backfill).await {
+            error!(
+                error = format!("{error:#}"),
+                "backfilling thread answers index"
+            );
+        }
+    });
     let online_backfill = core.clone();
     core.runtime().spawn(async move {
         if let Err(error) = backfill_online_indexes(&online_backfill).await {
@@ -1174,7 +1200,30 @@ pub async fn models(
     catalog: &crate::providers::Catalog,
     fresh: bool,
 ) -> Result<Value> {
-    let (mut done, _) = catalog.flight(config, fresh);
+    model_list(config, catalog, ListMode::requested(fresh)).await
+}
+
+/// Recheck warm rows in the background for desktop and phone pickers. Cold,
+/// expired and explicitly refreshed listings still answer on this read.
+pub(crate) async fn picker_models(
+    config: &Config,
+    catalog: &crate::providers::Catalog,
+    fresh: bool,
+) -> Result<Value> {
+    if fresh {
+        return models(config, catalog, true).await;
+    }
+    let list = model_list(config, catalog, catalog.picker_mode(config)).await?;
+    catalog.recheck_picker(config);
+    Ok(list)
+}
+
+async fn model_list(
+    config: &Config,
+    catalog: &crate::providers::Catalog,
+    mode: ListMode,
+) -> Result<Value> {
+    let (mut done, _) = catalog.flight(config, mode);
     let landed = done
         .wait_for(Option::is_some)
         .await
@@ -1186,6 +1235,14 @@ pub async fn models(
             // this caller's copy, not the result shared by both callers.
             let mut list = models.clone();
             for model in list["models"].as_array_mut().into_iter().flatten() {
+                if let Some((provider, id)) = model["id"]
+                    .as_str()
+                    .and_then(|id| crate::provider::split(&config.providers, id))
+                {
+                    model["nextMessage"] =
+                        crate::next_message::offered(config, &catalog.accounts, provider, id)
+                            .into();
+                }
                 if model.get("defaultContextWindow").is_some()
                     && let Some(id) = model["id"].as_str()
                     && config.configured_model(id).is_some()
@@ -1205,9 +1262,9 @@ pub async fn models(
 pub(crate) async fn list_models(
     config: &Config,
     catalog: &crate::providers::Catalog,
-    fresh: bool,
+    mode: ListMode,
 ) -> Result<Value> {
-    list_models_within(config, catalog, fresh, crate::providers::LISTING_TIMEOUT).await
+    list_models_within(config, catalog, mode, crate::providers::LISTING_TIMEOUT).await
 }
 
 /// Lists every configured provider within a single `budget`, attempting at most
@@ -1218,13 +1275,13 @@ pub(crate) async fn list_models(
 pub(crate) async fn list_models_within(
     config: &Config,
     catalog: &crate::providers::Catalog,
-    fresh: bool,
+    mode: ListMode,
     budget: std::time::Duration,
 ) -> Result<Value> {
     list_models_until(
         config,
         catalog,
-        fresh,
+        mode,
         crate::providers::Deadline::At(tokio::time::Instant::now() + budget),
     )
     .await
@@ -1233,7 +1290,7 @@ pub(crate) async fn list_models_within(
 pub(crate) async fn list_models_until(
     config: &Config,
     catalog: &crate::providers::Catalog,
-    fresh: bool,
+    mode: ListMode,
     deadline: crate::providers::Deadline,
 ) -> Result<Value> {
     use futures_util::FutureExt;
@@ -1249,12 +1306,15 @@ pub(crate) async fn list_models_until(
             .collect();
         unique
             .into_iter()
+            .filter(|_| mode != ListMode::Recheck)
             .filter_map(|name| {
                 let account = catalog.accounts.get(name)?;
                 (account.readiness() == crate::providers::Readiness::RequiresReauth).then(|| {
                     let recovery_deadline = deadline.clone();
                     let fut = async move {
-                        let _ = recovery_deadline.run(account.try_recover(fresh)).await;
+                        let _ = recovery_deadline
+                            .run(account.try_recover(mode == ListMode::Fresh))
+                            .await;
                     }
                     .boxed()
                     .shared();
@@ -1279,6 +1339,13 @@ pub(crate) async fn list_models_until(
         Listed(Result<Vec<river_pilot_harness::ModelEntry>>),
     }
 
+    let published = if matches!(mode, ListMode::Picker | ListMode::Cached) && recoveries.is_empty()
+    {
+        catalog.warm_picker(config, mode)
+    } else {
+        None
+    };
+    let warm = published.is_some();
     let results = futures_util::future::join_all(config.providers.iter().map(|provider| {
         let recovery = provider
             .account()
@@ -1297,8 +1364,11 @@ pub(crate) async fn list_models_until(
                     .map(|error| format!("{error:#}"));
                 return (provider, reason.map(Outcome::Unavailable));
             }
+            if warm {
+                return (provider, None);
+            }
             let listing = catalog
-                .models_until(provider, fresh, &listing_deadline)
+                .models_until(provider, mode, &listing_deadline)
                 .await;
             (provider, Some(Outcome::Listed(listing)))
         }
@@ -1306,7 +1376,7 @@ pub(crate) async fn list_models_until(
     .await;
 
     let mut unavailable = Vec::new();
-    let mut models = Vec::new();
+    let mut models = published.unwrap_or_default();
     let mut errors = Vec::new();
     for (provider, outcome) in results {
         let Some(outcome) = outcome else {
@@ -1363,13 +1433,6 @@ pub(crate) async fn list_models_until(
                 "api": provider.api,
                 "owner": entry.owned_by,
                 "efforts": dialect.efforts,
-                // Offered for Tab suggestions (`crate::next_message::offered`).
-                "nextMessage": crate::next_message::offered(
-                    config,
-                    &catalog.accounts,
-                    provider,
-                    &entry.id,
-                ),
             });
             if dialect.open_router {
                 if dialect.efforts.is_empty() {
@@ -1400,7 +1463,9 @@ pub(crate) async fn list_models_until(
         .iter()
         .filter_map(|error| error["provider"].as_str())
         .collect();
-    catalog.relist(config, &models, &failed).await;
+    if !warm {
+        catalog.relist(config, &models, &failed).await;
+    }
     let providers: Vec<&str> = config
         .providers
         .iter()
@@ -1593,6 +1658,9 @@ pub struct OnlineBackfillReport {
     pub latest_items_chunks: u64,
     pub latest_items_elapsed: std::time::Duration,
     pub latest_items_max_lock_hold: std::time::Duration,
+    pub unread_items_chunks: u64,
+    pub unread_items_elapsed: std::time::Duration,
+    pub unread_items_max_lock_hold: std::time::Duration,
     pub thread_stats_chunks: u64,
     pub thread_stats_elapsed: std::time::Duration,
     pub thread_stats_max_lock_hold: std::time::Duration,
@@ -1660,7 +1728,8 @@ pub(crate) async fn repair_dirty_latest_items(
 }
 
 /// Runs one-time online backfills (`log_latest_backfill`,
-/// `thread_latest_items_backfill` + dirty repair, and `thread_stats_backfill`)
+/// `thread_latest_items_backfill` + dirty repair, `thread_unread_items_backfill`,
+/// and `thread_stats_backfill`)
 /// after the store is already serving. Heavy reads for `log` and `items` run on
 /// the read-only `state.archive` connection off `store.lock()`, and only tiny
 /// aggregated deltas commit under `store.lock_fair` with polite pauses between
@@ -1817,6 +1886,62 @@ pub async fn backfill_online_indexes(core: &Core) -> Result<OnlineBackfillReport
             elapsed_ms = report.latest_items_elapsed.as_millis(),
             max_lock_ms = report.latest_items_max_lock_hold.as_millis(),
             "completed online latest-items backfill"
+        );
+    }
+
+    // 2b. Backfill `thread_unread_items` so `mark_read` never scans `items_thread_seq`.
+    let unread_started = std::time::Instant::now();
+    while !core.state.agent.shutting_down() {
+        let worker = core.clone();
+        let outcome =
+            tokio::task::spawn_blocking(move || -> Result<Option<(bool, std::time::Duration)>> {
+                let chunk = {
+                    let archive = worker.state.archive.lock();
+                    crate::store::read_unread_items_backfill_chunk(
+                        &archive.conn,
+                        Some(items_target),
+                        ITEMS_BATCH,
+                        ITEMS_BYTE_BUDGET,
+                        READ_BUDGET,
+                    )?
+                };
+                let Some(chunk) = chunk else {
+                    return Ok(None);
+                };
+                let mut lock_hold = std::time::Duration::ZERO;
+                let done = worker.state.store.lock_fair(|store| {
+                    let held = std::time::Instant::now();
+                    let res =
+                        crate::store::apply_unread_items_backfill_chunk(&mut store.conn, &chunk);
+                    lock_hold = held.elapsed();
+                    res
+                })?;
+                Ok(Some((done, lock_hold)))
+            })
+            .await
+            .context("Joining online unread-items backfill")?;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) if is_shutdown_interrupt(&error, core) => return Ok(report),
+            Err(error) => return Err(error),
+        };
+        let Some((done, lock_hold)) = outcome else {
+            break;
+        };
+        report.unread_items_chunks += 1;
+        report.unread_items_max_lock_hold = report.unread_items_max_lock_hold.max(lock_hold);
+        if done {
+            break;
+        }
+        tokio::time::sleep(PAUSE).await;
+    }
+    if report.unread_items_chunks > 0 && !core.state.agent.shutting_down() {
+        report.unread_items_elapsed = unread_started.elapsed();
+        info!(
+            chunks = report.unread_items_chunks,
+            elapsed_ms = report.unread_items_elapsed.as_millis(),
+            max_lock_ms = report.unread_items_max_lock_hold.as_millis(),
+            "completed online unread-items backfill"
         );
     }
 

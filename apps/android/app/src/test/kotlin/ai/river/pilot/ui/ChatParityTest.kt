@@ -7,6 +7,9 @@ import ai.river.pilot.kit.Placement
 import ai.river.pilot.kit.ThreadKey
 import ai.river.pilot.kit.ThreadStatus
 import ai.river.pilot.kit.ToolCall
+import ai.river.pilot.kit.TranscriptEntry
+import ai.river.pilot.kit.TurnReading
+import ai.river.pilot.kit.WorkSummary
 import ai.river.pilot.kit.toJson
 import android.app.Application
 import android.content.ClipData
@@ -136,6 +139,62 @@ class ChatParityTest : RiverPilotJourneyBase() {
     }
 
     @Test
+    fun compactHistoryRetainsElapsedTimeWithoutInventingToolCounts() {
+        val start =
+            Item(
+                "start",
+                1,
+                "thread",
+                ItemKind.User,
+                "",
+                ItemState.Complete,
+                at = "2026-01-01T00:00:00Z",
+            )
+        val reply =
+            start.copy(
+                id = "reply",
+                seq = 3,
+                kind = ItemKind.Assistant,
+                at = "2026-01-01T00:02:00Z",
+            )
+        val work = TranscriptEntry.Work("run", listOf("run"), false)
+        val entries = listOf(TranscriptEntry.Message(start), work, TranscriptEntry.Message(reply))
+        for (summary in listOf(WorkSummary(2, 1), WorkSummary(2, 7, lastTool = "bash"))) {
+            val run = start.copy(id = "run", seq = 2, kind = ItemKind.Tool, work = summary)
+            val totals =
+                TurnReading.turnTotals(
+                    entries,
+                    mapOf(work.id to TurnReading.WorkActivity(listOf(run))),
+                    false,
+                )
+            assertEquals("2 min.", totals.getValue(reply.id).label)
+        }
+    }
+
+    @Test
+    fun runningBetweenStepsShowsActivityInTheHeaderWithoutAnotherChatRow() {
+        connect()
+        val idle =
+            checkNotNull(model.store.host(host.id)?.snapshot).threads.single {
+                it.status == ThreadStatus.Idle
+            }
+        val key = open(idle.id)
+        host.publishStatus(key.thread, ThreadStatus.Running)
+        host.publishItem(key.thread, "prompt", "user", "Run a sample", 100)
+        settled { model.store.transcript(key).items.lastOrNull()?.id == "prompt" }
+        compose
+            .onNodeWithTag("thread-heading")
+            .assertIsDisplayed()
+            .assertTextContains("Working", substring = true)
+        compose.onNodeWithTag("stop").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("Run a sample").assertIsDisplayed()
+        compose.onNodeWithText("Working…").assertDoesNotExist()
+        host.publishItem(key.thread, "reply", "assistant", "Sample ready", 101)
+        waitFor("assistant-reply")
+        compose.onNodeWithTag("assistant-reply").assertIsDisplayed()
+    }
+
+    @Test
     fun collapsedWorkNamesOnlyTheRunningActivityAndKeepsDurationAndCount() {
         connect()
         val key = open(host.runningThread)
@@ -163,16 +222,35 @@ class ChatParityTest : RiverPilotJourneyBase() {
         active.assertIsDisplayed().assertTextContains(command)
         val summary = compose.onNodeWithTag("work-summary-work-sweep", useUnmergedTree = true)
         summary
-            .assertTextContains("Working ", substring = true)
-            .assertTextContains("1 event", substring = true)
+            .assertTextContains("so far", substring = true)
+            .assertTextContains("ran 1 command", substring = true)
         host.publishToolHeader(
             step.copy(state = ItemState.Complete, doneAt = "2025-01-01T00:02:00Z")
         )
         host.publishItem(key.thread, "finished", "assistant", "Complete", 102)
         waitFor("assistant-finished")
         active.assertDoesNotExist()
-        summary.assertTextContains("Worked for 2m · 1 event")
+        summary.assertTextContains("Worked 2 min. · ran 1 command")
         assertTrue(host.bodyReads.isEmpty())
+    }
+
+    @Test
+    fun compactHeadersKeepDistinctFullSizeTapTargets() {
+        connect()
+        fun target(tag: String) =
+            compose.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot().also {
+                assertTrue("$tag width: $it", it.right - it.left >= 48.dp)
+                assertTrue("$tag height: $it", it.bottom - it.top >= 48.dp)
+            }
+        val computer = target("settings")
+        val options = target("sidebar-options")
+        assertTrue(computer.right <= options.left)
+        open(host.runningThread)
+        val back = target("back")
+        val search = target("find-in-thread")
+        val menu = target("thread-menu")
+        assertTrue(back.right <= search.left)
+        assertEquals(search.right, menu.left)
     }
 
     @Test
@@ -386,14 +464,14 @@ class ChatParityTest : RiverPilotJourneyBase() {
         }
         val code = compose.onNodeWithText(line)
         val height = code.getUnclippedBoundsInRoot().let { it.bottom - it.top }
-        compose.onNodeWithText("Wrap").performClick()
+        compose.onNodeWithContentDescription("Wrap").performClick()
         assertTrue(code.getUnclippedBoundsInRoot().let { it.bottom - it.top } > height)
-        compose.onNodeWithText("Expand").performClick()
+        compose.onNodeWithContentDescription("Expand").performClick()
         val reader = hasAnyAncestor(hasTestTag("expanded-code"))
         compose.onNode(hasText(line) and reader).assertIsDisplayed()
-        compose.onNode(hasText("Copy") and reader).performClick()
+        compose.onNode(hasContentDescription("Copy") and reader).performClick()
         assertEquals(line, clipboard.primaryClip?.getItemAt(0)?.text.toString())
-        compose.onNode(hasText("Unwrap") and reader).performClick()
+        compose.onNode(hasContentDescription("Unwrap") and reader).performClick()
         compose.onNode(hasContentDescription("Close code") and reader).performClick()
         compose.onNodeWithTag("expanded-code").assertDoesNotExist()
         assertEquals(height, code.getUnclippedBoundsInRoot().let { it.bottom - it.top })

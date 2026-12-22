@@ -277,11 +277,15 @@ pub(crate) fn tail(core: &Core, after: log::Seq) -> Result<(log::Seq, bool, BTre
         return Ok((after, false, BTreeSet::new()));
     };
     let more = entries.len() == BATCH;
-    let (mut threads, mut written) = (BTreeSet::new(), BTreeSet::new());
+    let (mut threads, mut written, mut item_ancestor_seeds) =
+        (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     for (_, tbl, key, thread, owned) in entries {
         match (tbl.as_str(), thread) {
             ("threads", _) => threads.insert(key),
-            ("items", Some(thread)) if owned => written.insert(thread),
+            ("items", Some(thread)) if owned => {
+                item_ancestor_seeds.insert(thread.clone());
+                written.insert(thread)
+            }
             // A turns row anyone wrote, such as a first read's fold, changes what its directory row shows.
             (turn_rows::TABLE, _) => match serde_json::from_str::<(String, i64)>(&key) {
                 Ok((thread, _)) => threads.insert(thread),
@@ -289,6 +293,20 @@ pub(crate) fn tail(core: &Core, after: log::Seq) -> Result<(log::Seq, bool, BTre
             },
             _ => false,
         };
+    }
+    if !item_ancestor_seeds.is_empty() {
+        let dependents = {
+            let reader = core.state.reader.lock();
+            crate::fork::affected_forks_for_ancestor_items_conn(
+                &reader.conn,
+                item_ancestor_seeds,
+                after.0,
+                through.0,
+            )?
+        };
+        for fork_id in dependents {
+            written.insert(fork_id);
+        }
     }
     reconcile(core, &threads.into_iter().collect::<Vec<_>>())?;
     Ok((through, more, written))

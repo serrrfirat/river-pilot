@@ -12,8 +12,12 @@ Send join a running turn (`steers`) without supporting an explicit queue
 [SECURITY.md](SECURITY.md); other differences are listed
 [below](#differences-from-ios).
 
-Threads follows the selected computer’s warp and family order. Tap the computer
-name to switch sidebars. The Chief of Staff shortcut in the header shows an unread
+Tap the computer name at the top left to choose a computer or **All computers**.
+Threads, Docs, Pull Requests, Search and Settings share one saved selection.
+You can also change it in **Threads → More → Computers**. Docs and pull requests
+follow the owning computer even when another computer supplies a copy.
+Threads follows the selected computer’s warp and family order.
+The Chief of Staff shortcut in the header shows an unread
 dot and opens the same conversation as its list row. Tap a warp to collapse it
 or **+** to start a thread in it. The sidebar menu switches between **Active**,
 **Backlog** and **Retired**. Requests never filter the thread list.
@@ -24,8 +28,12 @@ inbox. The Threads badge also counts waiting threads when they outnumber open
 requests. Swipe a thread toward the start, or
 long-press it, then choose Read, Unread or Stop. Stop appears on running turns.
 
-Long-press a thread for **Peek latest**, or **Rename** if its computer advertises
-`titleEdits`. You can also move it to Backlog or retire it. If its computer supports
+Long-press a thread for **Peek latest**, **Mark as important** (or **Remove from
+important**), or **Rename** if its computer advertises `titleEdits`. You can also
+mark a thread as important from its conversation menu. Important Active threads
+appear in an **Important** card at the top of Threads, even when their warp is
+collapsed or quiet threads are folded, and these marks stay on the phone. You can
+also move a thread to Backlog or retire it. If its computer supports
 `placementUndo`, the move starts immediately. Tap **Undo** above the dock or
 expand the summary to undo individual moves or the entire batch. After the bar
 closes, use **Review thread moves** in the sidebar menu. Each move stays available
@@ -57,21 +65,25 @@ Search opens on recent results. It matches threads, PRs, results, plans and
 briefs, including document summaries and owning thread titles. Back returns
 to the list or search that opened a thread or document.
 
-New message sends to an existing thread or starts one on a computer that advertises
-`newThreads`. Choose the computer, warp, folder, worktree and model, or keep the
-defaults. You can search recent folders from thread history. While connected,
+Tap **+** to start a thread. Choose the computer, warp, folder, worktree and
+model, or keep the defaults. On older computers without `newThreads`, **+**
+asks you to choose an existing thread instead.
+You can search recent folders from thread history. While connected,
 attach files or choose **Paste image** from the attachment menu.
 If the computer is away, a queued start waits on this phone for that computer.
 Reopening an unchanged draft and retrying after a lost reply uses the original
 request and thread IDs. Changing the draft or destination starts a new request.
 
 Inside a thread, pending questions and approvals appear above the composer,
-oldest first. Use the arrows to switch requests. An expanded single question
-uses the composer for your answer. Tap its header to write a message without
-losing your answer. **Explain** asks for clarification in the thread and leaves
-the question open. **Don’t answer** dismisses it on supported computers.
-Approvals leave the message box available. Stop is available
-during a running turn on a connected computer.
+oldest first. Use the arrows or swipe horizontally to roll through requests in
+any order without answering them first. Each question carries its own answer
+field inside the card so the bottom message box always stays ready to message
+the thread; tapping the message box or the card header minimizes the card
+without losing your answer. **Snooze** defers a question on this phone for
+1 hour, 3 hours, or until tomorrow morning without dismissing it, and keeps it
+accessible under **Snoozed**. **Explain** asks for clarification in the thread
+and leaves the question open. **Don’t answer** dismisses it on supported
+computers. Stop is available during a running turn on a connected computer.
 
 ## What a thread offers
 
@@ -155,9 +167,9 @@ The sidebar menu also offers these actions:
   priority. Filter by questions, approvals, pull requests or actions. Open a
   request to see its context, review the thread or respond. A decision and its
   question appear together and count once. **Done** resolves an action. **Dismiss**
-  moves an item under **Dismissed**, where **Restore** puts it back. The
-  computer keeps both, so the desktop's board shows the same list. A memory
-  proposal is settled on the desktop.
+  removes an item from the open count without completing it. To put it back,
+  expand **Dismissed** below the open requests and tap **Restore**. The desktop
+  and phone share these changes. Settle memory proposals on the desktop.
 - **Stop all threads…** stops every running turn and pauses every persistent
   thread on the computer shown and the hosts linked to it, after a
   confirmation.
@@ -170,10 +182,31 @@ the conversation. On a separating fold, the divider follows the hinge if both
 panes fit. Narrower windows show one screen at a time. Choosing another row
 keeps the previous draft.
 
-In Settings, preview the palette and text size. Text size scales relative to
-Android’s system setting. **Pure black** affects dark mode only. Check the
-**Waiting to send** count before clearing saved conversations. Clearing the
-local cache keeps queued messages and paired computers.
+In **Settings → Appearance**, preview the palette and text size. Text size
+scales relative to Android’s system setting. **Pure black** affects dark mode
+only.
+
+## Settings
+
+- **Computers** shows the current computer. Tap its name to switch computers,
+  reconnect or forget a pairing. **Usage** opens the selected paired computer’s
+  account limits when supported. **Add a computer** starts pairing.
+- **Preferences** groups notification, appearance and thread controls. Both
+  **Threads** and **Appearance** let you fold quiet threads or show **Needs you**.
+  **Notifications** opens Android’s notification and badge controls.
+  **Saved drafts** appears when there are drafts to recover or a scan to retry.
+- **App** contains **Storage & diagnostics** and **About River Pilot**. Check the
+  **Waiting to send** count before clearing saved conversations. Clearing the
+  local cache keeps queued messages and paired computers. Copy the diagnostics
+  report or reconnect here. Open **Connection details** for each computer’s
+  address, connection path, encryption and last failure.
+
+**About River Pilot** shows the version and build, licenses and, when configured,
+**Privacy policy** and **Support**. Publishers can set `RIVER_PILOT_PRIVACY_URL`
+and `RIVER_PILOT_SUPPORT_URL` to HTTPS pages. Without overrides, the build uses
+the same publisher listing as iOS and omits links that have no destination.
+
+Use the back arrow or Android Back to return to the previous screen.
 
 Use the [iOS type roles and layout metrics](../ios/RiverPilot/Views/Theme.swift) as
 the reference for new screens. The [Android theme](app/src/main/kotlin/ai/river/pilot/ui/Common.kt)
@@ -188,7 +221,7 @@ On the phone, download
 Open the file and allow your browser to install apps when Android asks.
 
 Once installed, signed release builds check `river-pilot-android/latest`
-automatically in the background (and on demand under **Settings → Updates**).
+automatically in the background (and on demand under **Settings → About River Pilot → Updates**).
 When a newer release is available, the app shows an update banner, downloads
 the APK into private cache, verifies its SHA-256 against `SHA256SUMS` and its
 signing certificate against the installed build, and hands it to Android's
@@ -286,13 +319,13 @@ included, and can be dispatched by hand; `SHA256SUMS` and the notes stay on
 the numbered release.
 
 The version code is the workflow's run number, so each release installs over the
-one before. It is also the version the app shows in **Settings → Advanced → Build** and
+one before. It is also the version the app shows in **Settings → About River Pilot → Version** and
 Android shows in the app's info; a build from a checkout shows `dev`. A failed run can be run again: it keeps an APK it already published
 and finishes the rest. Rerunning an older run publishes its release but does not
 move `river-pilot-android/latest` back.
 
 A release build carries `THIRD-PARTY-NOTICES.txt` as an asset, and
-**Settings → Third-party licenses** shows it; a debug build carries none, and
+**Settings → About River Pilot → Third-party licenses** shows it; a debug build carries none, and
 says so. The Gradle task `thirdPartyNotices` lists the libraries of the release
 runtime classpath with their jars and POMs, and
 `../../scripts/third-party-notices.py --app android` writes the file from them
@@ -480,7 +513,7 @@ certificate are refused.
 
 ## Differences from iOS
 
-- **Local notifications.** Turn on **Thread notifications** in Settings to hear
+- **Local notifications.** Turn on alerts in **Settings → Notifications** to hear
   about new requests and finished replies while the app is in the background.
   Choose either category independently. In a thread’s menu, **Mute** silences
   both and **Always notify** also covers turns that end without a reply. Neither
@@ -530,19 +563,17 @@ certificate are refused.
   pong. If there is no socket, it starts a new connection attempt in place of
   one left from the background, and the next retry follows after 0.5 seconds:
   the failures of the background attempts do not lengthen it.
-- **A thread says whether it is current.** A line above the message field reads
-  "Connecting to River Pilot…", "Offline, retrying: …" with the reason,
-  "Waiting for … to connect" or "Checking for new messages…", with a progress
-  bar while the app is working. It shows at once; the "Offline" button in the
-  top bar still waits 8 seconds, as on iOS. After a check it reads "Up to date"
-  for 2 seconds and then goes, and a thread that is current when it opens shows
-  no line.
+- **A thread says whether it is current.** The thread title shows connection
+  progress underneath it as soon as the phone starts connecting or reconnecting.
+  The offline button still waits 8 seconds, as on iOS. A line above the composer
+  shows when the phone is waiting for a computer or checking for new messages.
+  After a check it reads "Up to date" for 2 seconds, then disappears.
 - **Pull up to refresh.** Dragging up past the newest message reloads the
   thread's desktop and checks the connection, once per drag. A check already
   running is left to finish.
 - **Why River Pilot is unreachable.** The message names the step that failed: the
   name did not resolve, there is no route, or River Pilot did not answer in time.
-  Settings → Advanced keeps the last failure and when it happened. The thread
+  **Storage & diagnostics → Connection details** shows when it failed. The thread
   shows whether messages are reconnecting, loading, or up to date.
 - **Pairing codes are scanned in the app.** Android's camera apps do not open
   `river-pilot://` links reliably, so the app scans the code itself with ZXing
