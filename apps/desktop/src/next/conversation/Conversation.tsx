@@ -31,6 +31,7 @@ import { besideOf, BROWSER, openBeside } from '../artifacts/beside';
 import { madeDocument } from '../artifacts/library';
 import { askInBranch, forkThread } from '../data/actions';
 import { chiefOf, isWorking, titleOf } from '../data/model';
+import { isNew, useLeftOff } from '../data/leftOff';
 import { markSending } from '../data/sending';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
@@ -38,7 +39,7 @@ import { useWorkView } from '../data/workView';
 import { CaptainAvatar, ChiefAvatar } from '../ui/brand';
 import { WorkDots, type WorkKind } from '../ui/workDots';
 import { Icon } from '../ui/icons';
-import { dayLabel, timeOf } from '../ui/time';
+import { dayLabel, since, timeOf } from '../ui/time';
 import { useDismiss } from '../ui/dismiss';
 import { AskCard } from '../pages/AskForms';
 import { asksLast } from './asks';
@@ -65,6 +66,10 @@ const STATUS_WORDS = {
 const AT_BOTTOM = 24;
 /** How near the top of what is loaded the view comes before earlier messages load. */
 const NEAR_TOP = 400;
+/** How long after opening a conversation it may still move to where the user left it. */
+const LANDS_MS = 3000;
+/** How many pages of what was said are read to find where the user left it. */
+const SEEKS = 6;
 
 /**
  * A thread's conversation as the Claude app reads: the user's messages on
@@ -233,6 +238,20 @@ export const Conversation = memo(function Conversation({
         : entries,
     [entries, owners, opened],
   );
+  // Where the user left off: a line before the first thing said since.
+  const left = useLeftOff(thread.id, items, history.loaded);
+  const oldest = all[0]?.at;
+  // Until what is loaded reaches back to there, which was first can't be told.
+  const reaches = !left.look || history.before === null || (!!oldest && oldest <= left.look.last);
+  const firstNew = useMemo(
+    () =>
+      reaches && left.look
+        ? shown.find(
+            (entry) => entry.kind !== 'work' && entry.kind !== 'talk' && isNew(entry as Item, left),
+          )?.id
+        : undefined,
+    [reaches, left, shown],
+  );
   const withWork = useMemo(() => new Set(owners?.values()), [owners]);
   const references = useThreadReferences(thread.id);
   const lastAnswer = useMemo(
@@ -291,6 +310,27 @@ export const Conversation = memo(function Conversation({
       height: element.scrollHeight,
     };
   }, []);
+  // Opens where the user left off when what is new since is more than a view of it.
+  const landed = useRef<object | null>(null);
+  const openedAt = useRef(0);
+  useLayoutEffect(() => {
+    openedAt.current = performance.now();
+  }, [thread.id]);
+  const land = useCallback(
+    (element: HTMLDivElement) => {
+      if (!firstNew || landed.current === left) return;
+      landed.current = left;
+      if (!left.opened || performance.now() - openedAt.current > LANDS_MS) return;
+      const line = element.querySelector('.left-off');
+      if (!line) return;
+      const top = line.getBoundingClientRect().top - element.getBoundingClientRect().top;
+      if (top >= 0) return;
+      element.scrollTop += top - 16;
+      pinned.current = false;
+      setAway(true);
+    },
+    [firstNew, left],
+  );
   // Keeps to the latest while the user is there: after each change, and on open. Elsewhere,
   // earlier messages land above and the view stays where the user reads.
   useLayoutEffect(() => {
@@ -298,14 +338,16 @@ export const Conversation = memo(function Conversation({
     const place = reading.current;
     reading.current = null;
     if (!element) return;
-    if (pinned.current) keepLatest(element);
-    else if (place)
+    if (pinned.current) {
+      keepLatest(element);
+      land(element);
+    } else if (place)
       element.scrollTop =
         place.top +
         (place.entry?.isConnected
           ? place.entry.getBoundingClientRect().top - place.at
           : element.scrollHeight - place.height);
-  }, [entries, pending, history.before, keepLatest]);
+  }, [entries, pending, history.before, keepLatest, land]);
   const { load, loaded, loading, error } = history;
   const more = loaded && history.before !== null;
   const loadEarlier = useCallback(() => void load(landing), [load, landing]);
@@ -328,6 +370,17 @@ export const Conversation = memo(function Conversation({
     if (above < NEAR_TOP) loadEarlier();
   }, [more, loading, error, loadEarlier, moreBrief, readBrief, landing]);
   useEffect(() => fill(), [fill, entries, history.before]);
+  // What was said since the user left may begin before what is loaded: it is looked for in brief.
+  const sought = useRef({ left, from: '', pages: 0 });
+  useEffect(() => {
+    if (!loaded || reaches || !moreBrief) return;
+    if (sought.current.left !== left) sought.current = { left, from: '', pages: 0 };
+    const { from, pages } = sought.current;
+    const at = `${history.before} ${oldest}`;
+    if (from === at || pages >= SEEKS) return;
+    sought.current = { left, from: at, pages: pages + 1 };
+    readBrief(landing);
+  }, [loaded, reaches, moreBrief, left, history.before, oldest, readBrief, landing]);
   // What went wrong is for the log; the conversation only offers to try again.
   useEffect(() => {
     if (error) reportUnscoped(error);
@@ -451,6 +504,12 @@ export const Conversation = memo(function Conversation({
       </div>
     ) : null;
   };
+  const leftOffOf = (id: string) =>
+    id === firstNew && left.look ? (
+      <div className="left-off" role="separator" aria-label={`New since ${since(left.look.at)}`}>
+        <span>New since {since(left.look.at)}</span>
+      </div>
+    ) : null;
 
   return (
     <FileHost value={fileHost(thread) ?? null}>
@@ -510,6 +569,7 @@ export const Conversation = memo(function Conversation({
                     <Fragment key={item.id}>
                       {markOf(item.id)}
                       {dayOf(item.id)}
+                      {leftOffOf(item.id)}
                       <Entry
                         item={item}
                         thread={thread}

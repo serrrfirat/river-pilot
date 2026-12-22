@@ -18,6 +18,7 @@ export const OPENED_KEY = 'river-pilot-delete-history-opened';
 export const EPHEMERAL_BROWSER_SESSION_KEY = 'river-pilot-ephemeral-browser-tabs';
 
 /** The new app's browser: the page open beside each conversation, by thread (`next/browser/tab.ts`). */
+export const NEXT_LEFT_OFF_KEY = 'river-pilot-next-left-off';
 export const NEXT_BROWSER_KEY = 'river-pilot-next-browser';
 /** Whose sign-ins the new app's browser uses, and for which sites (`next/browser/signIns.ts`). */
 export const NEXT_SIGN_INS_KEY = 'river-pilot-next-sign-ins';
@@ -145,6 +146,8 @@ export const HISTORY_STORAGE = [
   'river-pilot-next-crew-open',
   'river-pilot-next-place',
   'river-pilot-next-beside',
+  // Where the user left each conversation.
+  NEXT_LEFT_OFF_KEY,
   NEXT_BROWSER_KEY,
   NEXT_SIGN_INS_KEY,
   // Which threads the new app closed together as one project, to reopen together.

@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import { approvalAsk } from '../../Approval';
 import { recommendedOptions } from '../../hooks';
 import type { HumanNeed } from '../../NeedsYou';
@@ -7,6 +14,7 @@ import { explainPrompt } from '../../QuestionCard';
 import { reportUnscoped } from '../../report';
 import type { Answer, Item, Question, Thread } from '../../types';
 import { answer, approve, explain } from '../data/actions';
+import { decline, UNDO_MS, undoDecline, useDecline, type Decline } from '../data/declines';
 import { justDecided } from '../data/decisions';
 import { needsOf, titleOf } from '../data/model';
 import { go } from '../data/route';
@@ -430,7 +438,10 @@ export function ApprovalEvidence({ item }: { item: Item }) {
   return null;
 }
 
-/** Allow once, Decline, or allow its kind for the rest of the thread (`to` names it). */
+/**
+ * Allow once, Decline, or allow its kind for the rest of the thread (`to` names it). What is
+ * allowed goes at once; a decline can be taken back for a moment first (`data/declines.ts`).
+ */
 export function ApprovalBar({
   item,
   to,
@@ -443,9 +454,25 @@ export function ApprovalBar({
   onDone(): void;
 }) {
   const [busy, setBusy] = useState(false);
-  const decide = (allow: boolean, forThread = false) => {
+  const declined = useDecline(item.id);
+  // Once the thread has heard it, Needs you moves on, if this card is still the one open.
+  const was = useRef(declined?.state);
+  useEffect(() => {
+    const before = was.current;
+    was.current = declined?.state;
+    if (declined?.state === 'done' && before && before !== 'done') onDone();
+  });
+  // Focus goes to Undo with the click that declined, and back to Decline when it is taken back.
+  const bar = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    bar.current?.querySelector<HTMLButtonElement>('[data-decline]')?.focus();
+  }, [declined]);
+  const allowIt = (forThread = false) => {
     setBusy(true);
-    approve(item.threadId, item.request?.id ?? item.id, allow, forThread).then(
+    approve(item.threadId, item.request?.id ?? item.id, true, forThread).then(
       onDone,
       (error: unknown) => {
         setBusy(false);
@@ -454,28 +481,73 @@ export function ApprovalBar({
     );
   };
   const size = inline ? 'sm' : 'lg';
+  if (declined)
+    return (
+      <div className={inline ? 'dec-bar is-inline' : 'dec-bar'} ref={bar}>
+        <Declined decline={declined} to={to} />
+        {declined.state === 'held' && (
+          <button
+            className={`btn ring ${size}`}
+            type="button"
+            data-decline
+            onClick={() => {
+              refocus.current = true;
+              undoDecline(item.id);
+            }}
+          >
+            Undo
+          </button>
+        )}
+      </div>
+    );
   return (
-    <div className={inline ? 'dec-bar is-inline' : 'dec-bar'}>
-      <button
-        className={`btn pri ${size}`}
-        type="button"
-        disabled={busy}
-        onClick={() => decide(true)}
-      >
+    <div className={inline ? 'dec-bar is-inline' : 'dec-bar'} ref={bar}>
+      <button className={`btn pri ${size}`} type="button" disabled={busy} onClick={() => allowIt()}>
         Allow once{!inline && <kbd>⌘↵</kbd>}
       </button>
       <button
         className={`btn ring ${size}`}
         type="button"
         disabled={busy}
-        onClick={() => decide(false)}
+        data-decline
+        onClick={() => {
+          refocus.current = true;
+          decline(item);
+        }}
       >
         Decline
       </button>
       <span className="grow" />
-      <button className="link" type="button" disabled={busy} onClick={() => decide(true, true)}>
+      <button className="link" type="button" disabled={busy} onClick={() => allowIt(true)}>
         Always allow in {to}
       </button>
     </div>
+  );
+}
+
+/** What a declined approval says: the moment it can be taken back running out, then that it went. */
+function Declined({ decline, to }: { decline: Decline; to: string }) {
+  // Opened again halfway through, the ring goes on from there.
+  const [spent] = useState(() => UNDO_MS - (decline.goes - performance.now()));
+  return (
+    <>
+      {decline.state === 'held' && (
+        <svg
+          className="undo-ring"
+          viewBox="0 0 20 20"
+          aria-hidden="true"
+          style={
+            { '--for': `${UNDO_MS}ms`, '--spent': `${-Math.max(0, spent)}ms` } as CSSProperties
+          }
+        >
+          <circle cx="10" cy="10" r="8" />
+          <circle cx="10" cy="10" r="8" pathLength="1" />
+        </svg>
+      )}
+      <span className="dec-t" role="status">
+        <b>Declined.</b>{' '}
+        {decline.state === 'held' ? `${to} hears it in a moment.` : `${to} has heard.`}
+      </span>
+    </>
   );
 }

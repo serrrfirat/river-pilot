@@ -14,6 +14,7 @@ import type { Item, MemoryNote, NeedsYouNotice } from '../../types';
 import { act } from '../../api';
 import { completeNeed, dismissNeed, dismissNotice } from '../data/actions';
 import { aboutNeed, aboutNotice } from '../data/askAbout';
+import { useDecline } from '../data/declines';
 import { justDecided } from '../data/decisions';
 import { ApprovalBar, ApprovalEvidence, QuestionForm } from './AskForms';
 import { CardTalk, Outcome, TalkBox } from './CardTalk';
@@ -114,10 +115,7 @@ export function NeedsPage({
                   onClick={() => setOpen(each.id)}
                 >
                   <span className="nd-top">
-                    <span className="kind">
-                      <Icon name={done ? 'check' : icon} size={13} />
-                      {done ? 'Decided' : kind}
-                    </span>
+                    <RowKind need={each} icon={icon} kind={kind} done={done} />
                     {!done && each.priority === 'p0' && (
                       <span className="badge warn xs">Blocking</span>
                     )}
@@ -154,6 +152,27 @@ export function NeedsPage({
         <AllClear working={workingIn(projects)} cleared={had} />
       )}
     </>
+  );
+}
+
+/** What a card in the list is, or what the user just did with it. */
+function RowKind({
+  need,
+  icon,
+  kind,
+  done,
+}: {
+  need: HumanNeed;
+  icon: IconName;
+  kind: string;
+  done: boolean;
+}) {
+  const declined = !!useDecline(need.question?.id ?? need.itemId);
+  return (
+    <span className="kind">
+      <Icon name={done ? 'check' : icon} size={13} />
+      {done ? 'Decided' : declined ? 'Declined' : kind}
+    </span>
   );
 }
 

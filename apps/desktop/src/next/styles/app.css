@@ -2312,3 +2312,54 @@
   background: var(--wash);
   color: var(--ink);
 }
+
+/* an approval declined: the moment it can be taken back, running out */
+.rp .dec-bar .dec-t b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.rp .dec-bar:has(.undo-ring) .dec-t {
+  flex: 0 1 auto;
+}
+.rp .undo-ring {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  rotate: -90deg;
+}
+.rp .undo-ring circle {
+  fill: none;
+  stroke: var(--field);
+  stroke-width: 2.2;
+}
+.rp .undo-ring circle + circle {
+  stroke: var(--ink);
+  stroke-dasharray: 1;
+  animation: undo-ring var(--for) linear var(--spent) both;
+}
+@keyframes undo-ring {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .undo-ring circle + circle {
+    animation: none;
+  }
+}
+
+/* where the user left a conversation */
+.rp .left-off {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.rp .left-off::before,
+.rp .left-off::after {
+  content: '';
+  flex: 1;
+  border-top: 1.5px solid var(--ok);
+}
