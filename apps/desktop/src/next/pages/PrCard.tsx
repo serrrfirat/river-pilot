@@ -9,7 +9,7 @@ import type { Item } from '../../types';
 import { useTranscript } from '../../useTranscript';
 import { dismissNeed } from '../data/actions';
 import { chiefOf } from '../data/model';
-import { leadOf, standingOf, usePrRundown } from '../data/prRundown';
+import { leadOf, readRundownsAhead, standingOf, usePrRundown } from '../data/prRundown';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
 import { reviewOfPr } from '../data/verdict';
@@ -36,10 +36,28 @@ export interface PrWords {
   body?: string;
 }
 
+const urlOf = (need: HumanNeed) => pullRequestUrl(need.url) ?? pullRequestUrl(need.pr?.url);
+/** Whether the card's own words tell the change, so it needs no rundown. */
+const explains = (need: HumanNeed) => !!(need.context?.trim() || need.body?.trim());
+
+/**
+ * Has every waiting card's pull request read by the time its card opens: from when the app
+ * starts, and as cards arrive, on whichever page the user is.
+ */
+export function usePrWordsAhead(needs: readonly HumanNeed[]) {
+  useEffect(() => {
+    const waiting = needs.filter((need) => !need.dismissed && urlOf(need));
+    for (const url of new Set(waiting.map((need) => urlOf(need)!))) refreshPrPreview(url);
+    readRundownsAhead([
+      ...new Set(waiting.filter((need) => !explains(need)).map((need) => urlOf(need)!)),
+    ]);
+  }, [needs]);
+}
+
 /** The words of `need`'s pull request. A card that explains itself needs no rundown. */
 export function usePrWords(need: HumanNeed): PrWords | undefined {
-  const url = pullRequestUrl(need.url) ?? pullRequestUrl(need.pr?.url);
-  const explained = need.context?.trim() || need.body?.trim();
+  const url = urlOf(need);
+  const explained = explains(need);
   const preview = usePrPreview(url);
   const { value, settled } = usePrRundown(explained ? undefined : url);
   useEffect(() => {

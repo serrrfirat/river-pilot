@@ -53,6 +53,7 @@ import { ChiefPage } from './pages/ChiefPage';
 import { FirstRun } from './pages/FirstRun';
 import { DecisionCard } from './pages/Decisions';
 import { NeedsPage } from './pages/NeedsPage';
+import { usePrWordsAhead } from './pages/PrCard';
 import { ProjectPage } from './pages/ProjectPage';
 import { StartPage } from './pages/StartPage';
 import { ThreadPage } from './pages/ThreadPage';
@@ -152,6 +153,7 @@ export function App() {
   );
   useEffect(() => settleJoining(threads, listed), [threads, listed]);
   const needs = useMemo(() => needsOf({ needsHuman }), [needsHuman]);
+  usePrWordsAhead(needs);
   // The Chief thinks from the frame a message to it shows, as its conversation says Working.
   const chiefSending = useSending(chief?.id ?? '');
   const chiefNow = useMemo(

@@ -23,12 +23,18 @@ interface Entry {
   reading: boolean;
   /** The last read is over, whatever came of it. */
   settled: boolean;
+  /** When the last read started; 0 before one. */
+  tried: number;
 }
 
 /** How long a rundown is shown before opening its card asks whether the description changed. */
 const FRESH_MS = 5 * 60_000;
 const KEPT = 200;
-const NONE: Entry = { at: 0, reading: false, settled: false };
+/** Rundowns read ahead at once, so a full list doesn't crowd the model or GitHub. */
+const AHEAD = 3;
+/** How long after a read that failed the same one is read ahead again; opening its card doesn't wait. */
+const RETRY_MS = 60_000;
+const NONE: Entry = { at: 0, reading: false, settled: false, tried: 0 };
 const entries = new Map<string, Entry>();
 const listeners = new Set<() => void>();
 
@@ -45,15 +51,39 @@ function put(url: string, entry: Entry) {
 function read(url: string) {
   const held = entries.get(url) ?? NONE;
   if (held.reading || Date.now() - held.at < FRESH_MS) return;
-  put(url, { ...held, reading: true });
-  workflow<PrRundown>('', 'pr_rundown', { url }).then(
-    (value) => put(url, { value, at: Date.now(), reading: false, settled: true }),
-    (error: unknown) => {
-      // The card leads with the description's own words instead.
-      console.debug('Pull request rundown', error);
-      put(url, { ...held, reading: false, settled: true });
-    },
-  );
+  const tried = Date.now();
+  put(url, { ...held, reading: true, tried });
+  void workflow<PrRundown>('', 'pr_rundown', { url })
+    .then(
+      (value) => put(url, { value, at: Date.now(), reading: false, settled: true, tried }),
+      (error: unknown) => {
+        // The card leads with the description's own words instead.
+        console.debug('Pull request rundown', error);
+        put(url, { ...held, reading: false, settled: true, tried });
+      },
+    )
+    .then(readNext);
+}
+
+/** What waits to be read ahead, in the order the cards are listed. */
+let ahead: readonly string[] = [];
+
+function readNext() {
+  let reading = 0;
+  for (const entry of entries.values()) if (entry.reading) reading += 1;
+  for (const url of ahead) {
+    if (reading >= AHEAD) return;
+    const { value, reading: busy, tried } = entries.get(url) ?? NONE;
+    if (value || busy || Date.now() - tried < RETRY_MS) continue;
+    read(url);
+    reading += 1;
+  }
+}
+
+/** Reads the rundowns of `urls` before their cards open, a few at a time and each once. */
+export function readRundownsAhead(urls: readonly string[]) {
+  ahead = urls;
+  readNext();
 }
 
 const subscribe = (listener: () => void) => {
@@ -63,7 +93,7 @@ const subscribe = (listener: () => void) => {
   };
 };
 
-/** The rundown of the pull request at `url`, asked for when its card opens; kept across cards. */
+/** The rundown of the pull request at `url`, read ahead or when its card opens; kept across cards. */
 export function usePrRundown(url: string | undefined): Entry {
   useEffect(() => {
     if (url) read(url);

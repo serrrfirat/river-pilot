@@ -7,6 +7,7 @@ import type { HumanNeed } from '../src/NeedsYou';
 import { leadOf, standingOf } from '../src/next/data/prRundown';
 import { appStore } from '../src/next/data/store';
 import { NeedsPage } from '../src/next/pages/NeedsPage';
+import { usePrWordsAhead } from '../src/next/pages/PrCard';
 import type { PullRequest, Thread } from '../src/types';
 
 vi.mock('../src/api', () => ({
@@ -124,6 +125,44 @@ it('asks for no rundown when the thread explained it', async () => {
   expect(asked()).toBe(0);
   expect(host.querySelector('.dec-ctx')?.textContent).toBe('A week showed as eight days.');
   expect(host.querySelector('.prb-lead')).toBeNull();
+});
+
+function Ahead({ needs, open }: { needs: HumanNeed[]; open?: boolean }) {
+  usePrWordsAhead(needs);
+  return open ? <NeedsPage needs={needs} projects={[]} /> : null;
+}
+
+it('has the rundowns before Needs you opens, a few at a time, and each once', async () => {
+  const writes: ((value: unknown) => void)[] = [];
+  rundown = () => new Promise((resolve) => writes.push(resolve));
+  const needs = [
+    ...[11, 12, 13, 14].map((number) => need(number)),
+    need(15, { context: 'Said already.' }),
+    need(16, { dismissed: true }),
+  ];
+  const render = (open = false) =>
+    react(async () => root.render(<Ahead needs={[...needs]} open={open} />));
+  const answer = { title: '', body: BODY, rundown: 'Days count once.' };
+  await render();
+  expect(asked()).toBe(3);
+  await react(async () => writes[0](answer));
+  expect(asked()).toBe(4);
+  await react(async () => writes.slice(1).forEach((write) => write(answer)));
+  await render();
+  expect(asked()).toBe(4);
+  // Opened, the card has its words in its first frame.
+  react(() => root.render(<Ahead needs={needs} open />));
+  expect(host.querySelector('.ic-sk')).toBeNull();
+  expect(host.querySelector('.prb-lead')?.textContent).toBe('Days count once.');
+  expect(asked()).toBe(4);
+});
+
+it('does not ask again and again for a rundown that failed', async () => {
+  rundown = () => Promise.reject(new Error('The link is down'));
+  const needs = [need(21)];
+  for (let round = 0; round < 3; round++)
+    await react(async () => root.render(<Ahead needs={[...needs]} />));
+  expect(asked()).toBe(1);
 });
 
 it('takes the first plain words of a description', () => {
