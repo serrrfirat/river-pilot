@@ -44,6 +44,7 @@ import { AskCard } from '../pages/AskForms';
 import { asksLast } from './asks';
 import { RetryMenu } from './ModelMenu';
 import { branchPoints, type BranchPoint } from './branches';
+import { HeldMessage } from './HeldMessage';
 import { WorkFold } from './WorkFold';
 import { foldTalk, isTalk, talkItems, type TalkRun } from './talk';
 import { TalkFold } from './TalkFold';
@@ -116,7 +117,10 @@ export const Conversation = memo(function Conversation({
 
   // A message on its way already counts as the next turn: Working shows with it, in the same
   // frame, and gives way to the work itself once that arrives (`slotStatus`, as the classic chat).
-  const sending = pending.some((send) => send.state !== 'failed');
+  // One the host holds for the turn's end starts nothing until then.
+  const holds = (send: (typeof pending)[number]) =>
+    send.state === 'delivered' && send.delivery === 'queue';
+  const sending = pending.some((send) => send.state !== 'failed' && !holds(send));
   useLayoutEffect(() => {
     markSending(thread.id, sending);
     return () => markSending(thread.id, false);
@@ -435,24 +439,28 @@ export const Conversation = memo(function Conversation({
                     </Fragment>
                   );
                 })}
-                {pending.map(({ item, state, delivery }) => (
+                {pending.map((send) => {
+                  const { item, state } = send;
+                  const words = <MyWords item={item} cwd={thread.cwd} references={references} />;
+                  if (holds(send))
+                    return (
+                      <HeldMessage key={item.id} threadId={thread.id} request={item.id}>
+                        {words}
+                      </HeldMessage>
+                    );
                   // Once the host has it, it reads as sent while its turn starts.
-                  <div
-                    className={`me m-host${state === 'delivered' && delivery !== 'queue' ? '' : ' is-pending'}`}
-                    key={item.id}
-                  >
-                    {(state !== 'delivered' || delivery === 'queue') && (
-                      <small>
-                        {state === 'failed'
-                          ? 'Not sent yet'
-                          : delivery === 'queue'
-                            ? 'After this turn'
-                            : 'Sending'}
-                      </small>
-                    )}
-                    <MyWords item={item} cwd={thread.cwd} references={references} />
-                  </div>
-                ))}
+                  return (
+                    <div
+                      className={`me m-host${state === 'delivered' ? '' : ' is-pending'}`}
+                      key={item.id}
+                    >
+                      {state !== 'delivered' && (
+                        <small>{state === 'failed' ? 'Not sent yet' : 'Sending'}</small>
+                      )}
+                      {words}
+                    </div>
+                  );
+                })}
                 {liveWords &&
                   (lite ? (
                     <div className="wf is-live is-status is-now" role="status">

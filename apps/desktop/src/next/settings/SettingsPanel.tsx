@@ -545,7 +545,6 @@ const SHORTCUTS: readonly (readonly [string, string])[] = [
   ['Fold the artifact away, or back', '⌘⌥B'],
   ['Settings', '⌘,'],
   ['Send', '↵'],
-  ['Send after this turn', 'Tab'],
   ['New line', '⇧↵'],
 ];
 

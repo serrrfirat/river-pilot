@@ -57,8 +57,7 @@ const NO_THREADS: Thread[] = [];
  * pictures come from +, ⌘U, a paste or a drop anywhere on the box; Plan
  * first sends the message with the plan skill. The model, its effort and the
  * context the thread uses sit by Send. While the thread works, Enter joins
- * its turn and Tab sends after it; ↑ in an empty box brings back the last
- * message sent.
+ * its turn; ↑ in an empty box brings back the last message sent.
  */
 export const Composer = memo(function Composer({
   thread,
@@ -273,11 +272,11 @@ function Box({
   const attach = (files: Iterable<File>) => attachFiles(thread, files, fail);
 
   const empty = !draft.text.trim() && !draft.attachments.length && !uploads.length;
-  const submit = (delivery: 'steer' | 'queue') => {
+  const submit = () => {
     if (empty) return;
     setCompletion(null);
     const skillsSent = planOn && plan && !attached.includes(plan) ? [...attached, plan] : attached;
-    sendDraft(thread, { delivery, skills: skillsSent }).then((sent) => {
+    sendDraft(thread, { delivery: 'steer', skills: skillsSent }).then((sent) => {
       if (sent) setPlanFirst(thread.id, false);
     }, reportUnscoped);
   };
@@ -330,13 +329,9 @@ function Box({
       return;
     }
     const native = event.nativeEvent;
-    if (working && pressed(config, 'send_after_turn', native)) {
-      if (empty) return;
+    if (pressed(config, 'send', native)) {
       event.preventDefault();
-      submit('queue');
-    } else if (pressed(config, 'send', native)) {
-      event.preventDefault();
-      submit('steer');
+      submit();
     } else if (pressed(config, 'newline', native)) {
       insertNewline(event);
     }
@@ -565,7 +560,7 @@ function Box({
               aria-label={working ? 'Send into this turn' : 'Send'}
               title={working ? 'Send into this turn' : 'Send'}
               disabled={empty}
-              onClick={() => submit('steer')}
+              onClick={() => submit()}
             >
               <Icon name="up" size={16} stroke={2.2} />
             </button>
@@ -592,7 +587,7 @@ function Box({
       </div>
       <div className="cmp-line">
         {working ? (
-          <span>Enter joins this turn · Tab sends after it</span>
+          <span>Enter joins this turn · ⇧Enter for a new line</span>
         ) : (
           <span>Enter sends · ⇧Enter for a new line · @ for a thread or file · / for a skill</span>
         )}

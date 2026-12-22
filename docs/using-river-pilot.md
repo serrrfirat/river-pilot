@@ -33,6 +33,10 @@ Enter sends a message: it joins a running turn at the next model call, or
 starts a turn on an idle or stopped thread; from the editor it sends the edited
 text. **Delete** drops it.
 
+The new app has no such key: Enter joins the running turn, and a message left
+waiting by the classic app or a phone shows there with **Send now** and
+**Remove**.
+
 Tab (`send_after_turn`, rebindable in `keybindings.toml`) sends after the turn
 only when the setting is on. It is off by default.
 Turn it on with **Tab queues a message until the turn ends** in
