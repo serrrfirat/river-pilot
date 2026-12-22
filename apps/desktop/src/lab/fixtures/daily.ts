@@ -70,33 +70,27 @@ export function dailyLab(
     return `[@${thread?.title ?? 'A thread'}](thread:${id})`;
   };
   const head = inbox
-    ? block(
-        today,
-        inbox === 'written' ? '3 things need you this morning' : 'This morning’s inbox',
-        chief,
-        { inbox: true, unread: true, page: inbox === 'written' ? 'lab-page-inbox' : undefined },
-      )
+    ? block(today, inbox === 'written' ? '3 things to do today' : 'This morning’s inbox', chief, {
+        inbox: true,
+        unread: true,
+        page: inbox === 'written' ? 'lab-page-inbox' : undefined,
+      })
     : undefined;
   const inboxItems: DailyBlock[] =
     head && inbox === 'written'
       ? [
-          block(today, `Answer which index ${link(split)} cuts over first`, chief, {
-            parent: head.id,
-            unread: true,
-          }),
-          block(
-            today,
-            'Review [PR #212](https://github.com/acme/app/pull/212), the OAuth device flow',
-            chief,
-            { parent: head.id, unread: true },
-          ),
           block(
             today,
             'Reply to Ana on [LIN-482](https://linear.app/acme/issue/LIN-482) about the label colours, due today',
             chief,
-            { parent: head.id, unread: true },
+            { parent: head.id, unread: true, page: 'lab-page-labels' },
           ),
-          block(today, `Allow \`pnpm audit --fix\` in ${link(audit)}`, chief, {
+          block(today, 'Prepare the 3 PM call with the search team', chief, {
+            parent: head.id,
+            unread: true,
+            page: 'lab-page-call',
+          }),
+          block(today, `Look over ${link(notes)} before it goes out`, chief, {
             parent: head.id,
             checked: true,
           }),
@@ -116,7 +110,7 @@ export function dailyLab(
       today,
       'Search split: the index builder is out; the query parser waits on review',
       split,
-      { checked: true },
+      { checked: true, page: 'lab-page-split' },
     ),
     dashboard,
     block(today, 'Ship the cache behind a flag', profile, { parent: dashboard.id }),
@@ -137,10 +131,6 @@ export function dailyLab(
             id: 'lab-page-inbox',
             title: `Inbox, ${shortToday}`,
             body: [
-              '## Waiting on you',
-              `- ${link(split)} asks which index to cut over first.`,
-              '- [PR #212](https://github.com/acme/app/pull/212), the OAuth device flow, waits on your review.',
-              '',
               '## Running now',
               `- ${link(profile)} is caching the forecast query.`,
               '',
@@ -159,10 +149,47 @@ export function dailyLab(
             updatedAt: at(today, 7, 14),
             revision: 1,
           },
+          ...[
+            {
+              id: 'lab-page-labels',
+              title: 'Label colours',
+              body: 'Ana wants your eye on the new label colours before they go to print this evening. It is your taste they are after, so I haven’t answered for you. Tell me what you think and I’ll write it up for you to check.',
+              block: inboxItems[0]!.id,
+            },
+            {
+              id: 'lab-page-call',
+              title: 'Search team call',
+              body: 'The search team wants to know when their index moves to the new service. I can put the dates and the open questions on one page before three.',
+              block: inboxItems[1]!.id,
+            },
+          ].map((page) => ({
+            ...page,
+            date: today,
+            author: chief,
+            results: [],
+            unread: false,
+            createdAt: at(today, 7, 13),
+            updatedAt: at(today, 7, 13),
+            revision: 1,
+          })),
         ]
       : [];
+  const splitDone = blocks.find((each) => each.page === 'lab-page-split')!;
   const pages: DailyPage[] = [
     ...inboxPage,
+    {
+      id: 'lab-page-split',
+      title: 'Search split',
+      body: 'Search is moving into its own service. The part that builds the index now runs there, and searching still works as before.\n\nThe part that reads what people type is written and waits on its review.',
+      block: splitDone.id,
+      date: today,
+      author: split,
+      results: [],
+      unread: false,
+      createdAt: at(today, 8, 20),
+      updatedAt: at(today, 8, 20),
+      revision: 1,
+    },
     {
       id: 'lab-page-dashboard',
       title: 'Dashboard load',

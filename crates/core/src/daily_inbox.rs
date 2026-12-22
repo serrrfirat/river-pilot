@@ -4,8 +4,9 @@
 //! request carries what River Pilot itself knows (what waits on the user,
 //! what runs, what finished since the last inbox, what the last inbox left
 //! open); the thread adds what its own tools reach, such as the user's
-//! connectors, and writes at most `daily::MAX_STEPS` items under the inbox
-//! with the fuller picture on its subpage.
+//! connectors. What needs the user's decision goes on Needs you, like every
+//! other decision; the inbox holds at most `daily::MAX_STEPS` items the user
+//! does themselves, with the fuller picture on its subpage.
 
 use std::{fmt::Write as _, time::Duration};
 
@@ -250,10 +251,17 @@ pub(crate) fn prompt(morning: &Morning) -> String {
          What River Pilot knows this morning:\n{known}\n\
          Do this:\n\
          1. Look for more of what reached the user or waits on them, with the tools you have. Change nothing while you look. Use read_activity from {since} to now for recorded outcomes and merged pull requests, and each connector you have tools for: for example Linear issues assigned to the user or due soon, GitHub pull requests waiting on their review, Notion mentions, Basecamp assignments, and today's mail and calendar. Skip a connector that fails.\n\
-         2. With the daily tool, add at most {steps} items under {block}, most urgent first. Each is one thing the user should do or decide today, as one instruction of at most {words} words with a link to where they act: a thread link from above, a pull request, an issue, or a page. Keep an item from the last inbox only if it still holds.\n\
-         3. Open the item's subpage with create_page, titled \"Inbox, {short}\", with the fuller picture in short Markdown sections: Waiting on you, Running now, Finished, and one section for each connector that had something. Leave out an empty section.\n\
-         4. Edit the item's text to one line that says how many things need the user, such as \"3 things need you this morning\". When nothing needs them, say so and check the item.\n\n\
-         Do not message the user or post on Needs you about this: Daily is where they read it. End with one short line saying the inbox is written.",
+         2. Put each thing that needs the user's decision or go-ahead on Needs you, and only there, with the board tool: op=add, kind=decision, url thread:<id> for the thread it is about (thread:{chief} when it is about none). Never repeat what already waits there. Withdraw (op=resolve) an item of yours from an earlier morning that no longer holds. Write each so the user can decide from it alone, in plain words with no file names, code or diffs:\n\
+         - question: what to decide, in one short line.\n\
+         - context: two or three plain sentences on what it is and why it matters, then one sentence on why you would choose what you recommend.\n\
+         - options: one to three things you can do about it once they choose, each at most five words and starting with a verb, such as \"Merge it\". recommendation is the one you would choose.\n\
+         - blocked_on: what waits until they decide, in one short sentence.\n\
+         3. With the daily tool, add at most {steps} items under {block} for today's plan: what the user has to do themselves, such as a reply only they can write or a meeting to prepare for, most urgent first. No decisions. Each is one instruction of at most {words} words with a link to where they act: a thread link from above, a pull request, an issue, or a page. Keep an item from the last inbox only if it still holds. Give each a page with create_page: in two or three plain sentences, what it is about and what you could do to help.\n\
+         4. Open the inbox item's own page with create_page, titled \"Inbox, {short}\", with the fuller picture in short Markdown sections: Running now, Finished, and one section for each connector that had something. Leave out an empty section.\n\
+         5. Edit the inbox item's text to one line that says how many things are on the user's plan, such as \"3 things to do today\". Do not count what is on Needs you. When there are none, say so and check the item.\n\n\
+         The user may write to you about one of these with the item quoted. Answer in two or three plain sentences: they read it in the item. When they would rather do something else with a decision of yours, update it (board op=update) with the same question and what they suggest as an option and the recommendation, and do nothing until they choose. Before you send anything to another person, show the user the exact words and wait for their yes. Once a decision is carried out, say what happened in one or two sentences and add it to today's page as a checked item.\n\n\
+         Do not message the user about this: Needs you and Daily are where they read it. End with one short line saying the inbox is written.",
+        chief = chief.id,
         steps = crate::daily::MAX_STEPS,
         words = crate::daily::MAX_STEP_WORDS,
     )

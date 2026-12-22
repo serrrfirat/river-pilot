@@ -1166,16 +1166,79 @@ function decisionsScene(): Scene {
   };
 }
 
+/** A morning's decisions, as the Chief of Staff puts them on Needs you. */
+function morningNeeds(chief: Thread): NeedsHuman[] {
+  const ask = (
+    id: string,
+    question: string,
+    options: string[],
+    context: string,
+    blockedOn: string,
+  ): NeedsHuman => {
+    const at = new Date().toISOString();
+    return {
+      id: `decision:${chief.id}:${question}`,
+      kind: 'decision',
+      declaredKind: 'decision',
+      dismissed: false,
+      version: id,
+      title: question,
+      url: `thread:${chief.id}`,
+      threadId: chief.id,
+      threadTitle: chief.title,
+      since: at,
+      itemId: id,
+      question: {
+        id,
+        threadId: chief.id,
+        kind: 'question',
+        state: 'pending',
+        text: question,
+        at,
+        request: { id, question: true, blocking: false, questions: [{ id, question, options }] },
+      },
+      context,
+      blockedOn,
+      recommendation: options[0],
+    };
+  };
+  return [
+    ask(
+      'morning-payouts',
+      'How should we close the November payout gap?',
+      ['Ask Ana and Legal', 'Hold payouts'],
+      'The card partner paid out less than it owes for November. We can cover it now and claim it back, or hold payouts until the partner settles, and nobody has confirmed which one the contract allows.\n\nI’d ask today, leaning towards covering it: payouts go out on Friday, and holding them would reach every customer.',
+      'Friday’s payouts wait for this.',
+    ),
+    ask(
+      'morning-sign-in',
+      'Can sign-in with a code be merged?',
+      ['Merge it', 'Not yet'],
+      'People on a TV can now sign in by typing a short code on their phone. Every check passes, and a second agent’s one finding is fixed.\n\nI’d merge it, because it stays off for everyone until you turn it on.',
+      'The release waits for this.',
+    ),
+  ];
+}
+
 /** The busy week with Daily written: today's page by you and the sample threads, the day before, and an item's page. */
 function dailyScene(): Scene {
   const base = populated();
-  const lab = dailyLab((base.commands.snapshot as StartupSnapshot).threads, { inbox: 'written' });
+  const startupSnapshot = base.commands.snapshot as StartupSnapshot;
+  const lab = dailyLab(startupSnapshot.threads, { inbox: 'written' });
+  const chief = startupSnapshot.threads.find((thread) => thread.id === CHIEF)!;
   return {
     ...base,
     about:
-      'Daily in the new app: the morning’s inbox the Chief wrote at the top, today’s page written by you and the sample threads (one ticked, one unread with a page of results, one carried over), and the day before.',
+      'Daily in the new app: the morning’s decisions in Needs you, the plan the Chief wrote at the top, today’s page written by you and the sample threads (one ticked, one unread with a page of results, one carried over), and the day before.',
     backend: { ...base.backend, ...lab.backend },
-    commands: { ...base.commands, act: lab.act },
+    commands: {
+      ...base.commands,
+      snapshot: {
+        ...startupSnapshot,
+        needsHuman: [...morningNeeds(chief), ...(startupSnapshot.needsHuman ?? [])],
+      },
+      act: lab.act,
+    },
   };
 }
 

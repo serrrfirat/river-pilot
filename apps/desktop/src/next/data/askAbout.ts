@@ -1,9 +1,7 @@
 import type { HumanNeed } from '../../NeedsYou';
-import { composerDraft, updateComposerDraft } from '../../composerDrafts';
 import { reportUnscoped } from '../../report';
-import type { NeedsYouNotice, Thread } from '../../types';
+import type { DailyBlock, NeedsYouNotice, Thread } from '../../types';
 import { send } from './actions';
-import { go } from './route';
 
 /** About as much of a card's own words as a question about it carries. */
 const LIMIT = 1500;
@@ -65,20 +63,26 @@ export function aboutNeed(
   );
 }
 
+/** What an item on Daily says, quoted for the Chief of Staff: its day and its words. */
+export function aboutItem(item: Pick<DailyBlock, 'date' | 'text'>, by?: string): string {
+  return quoted([
+    `Daily · ${item.date}${by ? ` · written by ${by}` : ''}`,
+    clip(item.text.replace(/\s*\n\s*/g, ' ')),
+  ]);
+}
+
 /**
- * Sends the Chief of Staff the user's `words` under the card they are about,
- * and opens the Chief's conversation, where the message and Working show at
- * once. A message that doesn't go stays in the Chief's message box.
+ * Sends the Chief of Staff the user's `words` under the card they are about.
+ * The card shows the message and its answer where it is, read back from the
+ * Chief's conversation (`cardTalk.ts`). Rejects when it could not be sent.
  */
-export function talkToChief(chief: Pick<Thread, 'id' | 'draft'>, about: string, words: string) {
-  const text = `${about}\n\n${words.trim()}`;
-  send(chief, text).catch((error: unknown) => {
-    composerDraft(chief);
-    updateComposerDraft(chief.id, (current) => ({
-      ...current,
-      text: current.text.trim() ? `${current.text}\n\n${text}` : text,
-    }));
+export function talkToChief(
+  chief: Pick<Thread, 'id'>,
+  about: string,
+  words: string,
+): Promise<void> {
+  return send(chief, `${about}\n\n${words.trim()}`).catch((error: unknown) => {
     reportUnscoped(error);
+    throw error;
   });
-  go({ page: 'chief', tab: 'conversation' });
 }

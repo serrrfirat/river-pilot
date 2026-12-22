@@ -31,12 +31,13 @@ import type {
 } from '../../types';
 import { useDaily, type Caret } from '../../useDaily';
 import { useDayNews } from '../data/dayNews';
-import { chiefOf, isWorking } from '../data/model';
+import { chiefOf, isWorking, needsOf } from '../data/model';
 import { go as goTo } from '../data/route';
 import { useApp } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
 import { WorkDots } from '../ui/workDots';
+import { DailyItemCard } from './DailyItemCard';
 
 /** Inline Markdown or a time worth rendering; anything else shows as plain text. */
 const MARKUP = /[*_`[\]<>~$\\|#]|https?:\/\/|\d:\d\d/;
@@ -63,6 +64,11 @@ function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
   const threads = useApp((state) => state.threads);
   const daily = useDaily(reportUnscoped);
   const news = useDayNews(daily);
+  const waiting = useApp(
+    (state) => state.notices.length + needsOf(state).filter((need) => !need.dismissed).length,
+  );
+  // The item opened to what it is about, one at a time.
+  const [opened, setOpened] = useState<string>();
   const read = !!daily.shown;
   useLayoutEffect(() => {
     if (read) onUnread?.(daily.unread);
@@ -119,7 +125,7 @@ function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
           <p>
             {isToday
               ? chief
-                ? 'One page for today. Each morning the Chief starts it with what needs you, and you and every thread write the rest. A thread can add items and tick any box, and changes only what it wrote.'
+                ? 'One page for today: what is planned and what got done. The Chief starts it each morning, and you and every thread write the rest. What needs your decision waits in Needs you.'
                 : 'One page for today. You and every thread write here. A thread can add items and tick any box, and changes only what it wrote.'
               : shown.date < today
                 ? 'An earlier day. What wasn’t ticked here carried over to the next day you opened.'
@@ -128,6 +134,7 @@ function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
         </header>
         <Unsaved keep={(text) => daily.writer.keep(text)} />
         <ul className="daily" aria-label={`Daily for ${dayTitle(shown.date, today)}`}>
+          {isToday && waiting > 0 && <NeedsLine waiting={waiting} />}
           {outline.map(({ block, depth }, index) => (
             <Fragment key={block.id}>
               <Item
@@ -143,6 +150,17 @@ function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
                 pageIsNew={!!block.page && news.has(block.page)}
                 editing={daily.editing?.id === block.id ? daily.editing : undefined}
                 highlighted={daily.highlight === block.id}
+                opened={opened === block.id}
+                toggle={
+                  // The inbox heads its items; its own page is the morning's whole picture.
+                  block.id === inbox.id || !block.text.trim()
+                    ? undefined
+                    : () => {
+                        daily.seen(block);
+                        news.drop(block.id);
+                        setOpened((now) => (now === block.id ? undefined : block.id));
+                      }
+                }
                 edit={(caret) => {
                   daily.seen(block);
                   news.drop(block.id);
@@ -168,6 +186,16 @@ function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
                 }}
                 remove={() => daily.remove(block)}
               />
+              {opened === block.id && (
+                <li className="ic-row" style={{ '--depth': depth } as CSSProperties}>
+                  <DailyItemCard
+                    key={block.page}
+                    block={block}
+                    author={authorOf(block.author)}
+                    openPage={() => block.page && setPage(block.page)}
+                  />
+                </li>
+              )}
               {block.id === inbox.id && inbox.empty && !block.page && (
                 <InboxWriting author={authorOf(block.author)} />
               )}
@@ -190,6 +218,19 @@ function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** What waits on the user, in a line that opens it: decisions are made there, not here. */
+function NeedsLine({ waiting }: { waiting: number }) {
+  return (
+    <li className="dl-needs">
+      <button type="button" onClick={() => goTo({ page: 'needs' })}>
+        <Icon name="inbox" size={17} />
+        <span>{waiting === 1 ? '1 thing waits' : `${waiting} things wait`} in Needs you</span>
+        <Icon name="right" size={15} stroke={2} />
+      </button>
+    </li>
   );
 }
 
@@ -327,6 +368,8 @@ function Item({
   pageIsNew = false,
   editing,
   highlighted,
+  opened,
+  toggle,
   edit,
   stop,
   typed,
@@ -352,6 +395,10 @@ function Item({
   pageIsNew?: boolean;
   editing?: { caret: Caret; request: number };
   highlighted: boolean;
+  /** What it is about shows under it. */
+  opened: boolean;
+  /** Shows or hides what it is about, for an item that has more to say than its words. */
+  toggle?(): void;
   edit(caret: Caret): void;
   stop(): void;
   typed(text: string): void;
@@ -377,6 +424,8 @@ function Item({
   }, [editing?.request, editing?.caret, editing]);
   const by = block.author === 'user' ? undefined : (author?.title ?? 'A thread');
   const label = block.text.trim() || 'Empty item';
+  // A thread's item opens where it is clicked; your own you click to edit, and its arrow opens it.
+  const opens = !!toggle && block.author !== 'user';
   return (
     <li
       className={[
@@ -388,6 +437,8 @@ function Item({
         ends ? 'is-end' : '',
         highlighted ? 'is-hi' : '',
         editing ? 'is-editing' : '',
+        opens ? 'is-opens' : '',
+        opened ? 'is-open' : '',
       ]
         .filter(Boolean)
         .join(' ')}
@@ -423,15 +474,14 @@ function Item({
       ) : (
         <div
           className="dl-t"
-          role="textbox"
-          tabIndex={0}
-          aria-label={label}
+          {...(opens ? {} : { role: 'textbox', tabIndex: 0, 'aria-label': label })}
           onClick={(event) => {
             if ((event.target as HTMLElement).closest('a, button')) return;
-            edit('end');
+            if (opens) toggle();
+            else edit('end');
           }}
           onFocus={(event) => {
-            if (event.target === event.currentTarget) edit('end');
+            if (!opens && event.target === event.currentTarget) edit('end');
           }}
         >
           {!block.text ? (
@@ -473,7 +523,7 @@ function Item({
             {shortDay(block.carriedTo)}
           </button>
         )}
-        {page && (
+        {page && (!opens || page.results > 0) && (
           <button
             className={`dl-chip is-page${page.unread || pageIsNew ? ' is-unread' : ''}`}
             type="button"
@@ -514,6 +564,19 @@ function Item({
           </button>
           {open && (
             <div className="menu-pop th-pop" role="menu" aria-label={label}>
+              {opens && (
+                <button
+                  role="menuitem"
+                  type="button"
+                  onClick={() => {
+                    setOpen(false);
+                    edit('end');
+                  }}
+                >
+                  <Icon name="pencil" size={15} />
+                  <span>Edit</span>
+                </button>
+              )}
               <button
                 role="menuitem"
                 type="button"
@@ -540,6 +603,19 @@ function Item({
             </div>
           )}
         </span>
+        {toggle ? (
+          <button
+            className="dl-tg"
+            type="button"
+            aria-expanded={opened}
+            aria-label={`${opened ? 'Close' : 'Open'} ${label}`}
+            onClick={toggle}
+          >
+            <Icon name="right" size={15} stroke={2} />
+          </button>
+        ) : (
+          <span className="dl-tg" aria-hidden="true" />
+        )}
       </span>
     </li>
   );

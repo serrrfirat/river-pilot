@@ -259,6 +259,10 @@ fn the_request_says_what_waits_runs_and_finished_with_links() -> Result<()> {
     ));
     assert!(text.contains("from 2026-10-15T07:05:00.000Z to now"));
     assert!(text.contains("at most 7 items under inbox-1"));
+    // Decisions go to Needs you, never to Daily as well.
+    assert!(text.contains("on Needs you, and only there, with the board tool"));
+    assert!(text.contains(&format!("thread:{chief} when it is about none")));
+    assert!(text.contains("Never repeat what already waits there"));
     Ok(())
 }
 

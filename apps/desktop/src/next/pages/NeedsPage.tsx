@@ -1,13 +1,4 @@
-import {
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSignIn } from '../../ChatgptControls';
 import { DaemonCapabilities, FileThread } from '../../hooks';
 import { useRequestId } from '../../Memory';
@@ -22,13 +13,14 @@ import { ContinueWithWalletCta } from '../../ProviderWallet';
 import type { Item, MemoryNote, NeedsYouNotice } from '../../types';
 import { act } from '../../api';
 import { completeNeed, dismissNeed, dismissNotice } from '../data/actions';
-import { aboutNeed, aboutNotice, talkToChief } from '../data/askAbout';
+import { aboutNeed, aboutNotice } from '../data/askAbout';
 import { justDecided } from '../data/decisions';
 import { ApprovalBar, ApprovalEvidence, QuestionForm } from './AskForms';
-import { chiefOf, projectOfThread, titleOf, type Project } from '../data/model';
+import { CardTalk, Outcome, TalkBox } from './CardTalk';
+import { QuickPick, quickOptions } from './QuickPick';
+import { projectOfThread, titleOf, type Project } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { transcripts, useApp } from '../data/store';
-import { ChiefMark } from '../ui/chief';
 import { Head } from '../ui/Head';
 import { Icon, type IconName } from '../ui/icons';
 import { ago } from '../ui/time';
@@ -52,14 +44,29 @@ export function NeedsPage({
 }) {
   const notices = useApp((state) => state.notices);
   const shown = useMemo(() => needs.filter((need) => !need.dismissed), [needs]);
-  const [open, setOpen] = useState<string | undefined>(selected);
-  const keys = [...notices.map((notice) => `notice:${notice.id}`), ...shown.map((n) => n.id)];
+  const [open, setOpened] = useState<string | undefined>(selected);
+  // What the user just decided here stays, with what comes of it, until they open another.
+  const [kept, setDecided] = useState<Decided>();
+  // Asked again since, it waits like any other.
+  const again = shown.some(
+    (need) => need.id === kept?.need.id && need.version !== kept.need.version,
+  );
+  const decided = again ? undefined : kept;
+  const setOpen = (key: string | undefined) => {
+    setOpened(key);
+    if (key !== decided?.need.id) setDecided(undefined);
+  };
+  const waiting = decided ? shown.filter((need) => need.id !== decided.need.id) : shown;
+  const listed = decided
+    ? [...waiting.slice(0, decided.at), decided.need, ...waiting.slice(decided.at)]
+    : shown;
+  const keys = [...notices.map((notice) => `notice:${notice.id}`), ...listed.map((n) => n.id)];
   const current = open && keys.includes(open) ? open : keys[0];
   const index = current ? keys.indexOf(current) : -1;
   const next = () => setOpen(keys[index + 1] ?? keys[index - 1]);
-  const total = keys.length;
+  const total = notices.length + waiting.length;
 
-  const need = shown.find((each) => each.id === current);
+  const need = listed.find((each) => each.id === current);
   const notice = notices.find((each) => `notice:${each.id}` === current);
   // A proposed memory's card names it by id; its words are read from memory as they stand.
   const memories = useMemoryNotes(shown.some((each) => each.memory));
@@ -74,7 +81,7 @@ export function NeedsPage({
         title="Needs you"
         meta={total ? `${total} waiting, each with what you need to decide` : 'All caught up'}
       />
-      {total ? (
+      {keys.length ? (
         <div className="needs-wrap">
           <nav className="nd-list" aria-label="What waits on you">
             {notices.map((each) => (
@@ -90,22 +97,25 @@ export function NeedsPage({
                 <b>{each.title}</b>
               </button>
             ))}
-            {shown.map((each) => {
+            {listed.map((each) => {
+              const done = each.id === decided?.need.id;
               const project = projectOfThread(projects, each.threadId);
               const [icon, kind] = kindOf(each);
               return (
                 <button
                   key={each.id}
-                  className={`nd${current === each.id ? ' is-on' : ''}`}
+                  className={`nd${current === each.id ? ' is-on' : ''}${done ? ' is-done' : ''}`}
                   type="button"
                   onClick={() => setOpen(each.id)}
                 >
                   <span className="nd-top">
                     <span className="kind">
-                      <Icon name={icon} size={13} />
-                      {kind}
+                      <Icon name={done ? 'check' : icon} size={13} />
+                      {done ? 'Decided' : kind}
                     </span>
-                    {each.priority === 'p0' && <span className="badge warn xs">Blocking</span>}
+                    {!done && each.priority === 'p0' && (
+                      <span className="badge warn xs">Blocking</span>
+                    )}
                   </span>
                   <b>{headline(each, proposalOf(each))}</b>
                   <small>{[project?.name, ago(each.since)].filter(Boolean).join(' · ')}</small>
@@ -120,6 +130,15 @@ export function NeedsPage({
                 proposal={proposalOf(need)}
                 projects={projects}
                 onDone={next}
+                decided={decided?.need.id === need.id ? decided.choice : undefined}
+                onDecide={(choice) =>
+                  setDecided(
+                    choice === undefined
+                      ? undefined
+                      : { need, choice, at: Math.max(0, shown.indexOf(need)) },
+                  )
+                }
+                onNext={total ? next : undefined}
               />
             ) : notice ? (
               <NoticeDecision notice={notice} onDone={next} />
@@ -144,17 +163,33 @@ export function NeedsPage({
   );
 }
 
+/** A decision made on this page: the card as it was, what was chosen, and its place in the list. */
+interface Decided {
+  need: HumanNeed;
+  choice: string;
+  at: number;
+}
+
 function NeedDecision({
   need,
   proposal,
   projects,
   onDone,
+  decided,
+  onDecide,
+  onNext,
 }: {
   need: HumanNeed;
   /** The memory the card proposes, while it still waits. */
   proposal?: MemoryNote;
   projects: readonly Project[];
   onDone(): void;
+  /** What the user just chose here. */
+  decided?: string;
+  /** Called with the choice as it is sent, and with none when it could not be. */
+  onDecide(choice: string | undefined): void;
+  /** Opens the next card, when another waits. */
+  onNext?(): void;
 }) {
   const warps = useApp((state) => state.warps);
   const project = projectOfThread(projects, need.threadId);
@@ -168,6 +203,15 @@ function NeedDecision({
   const asked = asks ? history.items.find((item) => item.id === need.itemId) : undefined;
   const question = need.question ?? asked;
   const approval = question?.kind === 'approval' || need.kind === 'approval';
+  // A decision with a few short options is a row of buttons, unless the user wants the whole form.
+  const [inWords, setInWords] = useState(false);
+  const quick = question && !approval && !inWords ? quickOptions(need, question) : undefined;
+  const about = aboutNeed(need, {
+    kind,
+    headline: headline(need, proposal),
+    project: project?.name,
+    shown: proposal?.text,
+  });
   return (
     <FileThread value={need.threadId}>
       <div className="dec-scroll">
@@ -192,7 +236,7 @@ function NeedDecision({
               : `Keep this memory for ${scopeWords(proposal.scope, warps)}?`
             : headline(need)}
         </h2>
-        {need.blockedOn && (
+        {need.blockedOn && !quick && (
           <p className={`dec-why${need.priority === 'p0' ? ' is-block' : ''}`}>
             <Icon name="alert" size={14} />
             {need.blockedOn}
@@ -216,7 +260,40 @@ function NeedDecision({
         )}
         {need.pr && <PrEvidence need={need} />}
         {question && approval && <ApprovalEvidence item={question} />}
-        {question && !approval && (
+        {question && quick && (
+          <>
+            {decided === undefined ? (
+              <QuickPick
+                need={need}
+                item={question}
+                options={quick}
+                onDecide={onDecide}
+                inWords={() => setInWords(true)}
+              />
+            ) : (
+              <Outcome need={need} question={question.id} choice={decided} />
+            )}
+          </>
+        )}
+        <CardTalk about={about} />
+        {decided !== undefined && (
+          <div className="ic-next">
+            {onNext ? (
+              <button className="btn sm ring" type="button" onClick={onNext}>
+                Next
+              </button>
+            ) : (
+              <button
+                className="btn sm ring"
+                type="button"
+                onClick={() => go({ page: 'chief', tab: 'daily' })}
+              >
+                Open today’s page
+              </button>
+            )}
+          </div>
+        )}
+        {question && !approval && !quick && (
           <QuestionForm
             need={need}
             item={question}
@@ -233,16 +310,7 @@ function NeedDecision({
       ) : question ? null : (
         <PlainBar need={need} onDone={onDone} />
       )}
-      <TalkItOver
-        about={() =>
-          aboutNeed(need, {
-            kind,
-            headline: headline(need, proposal),
-            project: project?.name,
-            shown: proposal?.text,
-          })
-        }
-      />
+      <TalkBox about={about} />
     </FileThread>
   );
 }
@@ -449,6 +517,7 @@ function NoticeDecision({ notice, onDone }: { notice: NeedsYouNotice; onDone(): 
       : undefined,
   );
   const config = useApp((state) => state.config);
+  const about = aboutNotice(notice, noticeKind(notice)[1]);
   const setAside = (
     <button
       className="btn ring lg"
@@ -494,6 +563,7 @@ function NoticeDecision({ notice, onDone }: { notice: NeedsYouNotice; onDone(): 
             </div>
           </div>
         )}
+        <CardTalk about={about} />
       </div>
       {notice.signIn ? (
         <SignInAgainBar account={notice.signIn}>
@@ -527,71 +597,8 @@ function NoticeDecision({ notice, onDone }: { notice: NeedsYouNotice; onDone(): 
           {setAside}
         </div>
       )}
-      <TalkItOver about={() => aboutNotice(notice, noticeKind(notice)[1])} />
+      <TalkBox about={about} />
     </>
-  );
-}
-
-const SIZES_ITSELF = typeof CSS !== 'undefined' && !!CSS.supports?.('field-sizing', 'content');
-
-/**
- * Under every card, a line to the Chief of Staff about it: what it means, what
- * to do, or to have it done. It goes with the card's words quoted, and the
- * Chief's conversation opens on the answer.
- */
-function TalkItOver({ about }: { about(): string }) {
-  const chief = useApp((state) => chiefOf(state.threads));
-  const [words, setWords] = useState('');
-  const box = useRef<HTMLTextAreaElement>(null);
-  // The box grows with what's typed, where the engine doesn't size it itself.
-  useLayoutEffect(() => {
-    const element = box.current;
-    if (!element || SIZES_ITSELF) return;
-    element.style.height = 'auto';
-    element.style.height = `${element.scrollHeight}px`;
-  }, [words]);
-  if (!chief) return null;
-  const ask = () => {
-    if (!words.trim()) return;
-    talkToChief(chief, about(), words);
-    setWords('');
-  };
-  // Enter sends here, and only here: not the card's own answer under ⌘↵.
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== 'Enter') return;
-    event.stopPropagation();
-    if (event.shiftKey || event.nativeEvent.isComposing) return;
-    event.preventDefault();
-    ask();
-  };
-  return (
-    <form
-      className="dec-chief"
-      onSubmit={(event) => {
-        event.preventDefault();
-        ask();
-      }}
-    >
-      <ChiefMark size={22} still />
-      <textarea
-        ref={box}
-        rows={1}
-        value={words}
-        placeholder="Ask your Chief of Staff about this"
-        aria-label="Ask your Chief of Staff about this"
-        onChange={(event) => setWords(event.target.value)}
-        onKeyDown={onKeyDown}
-      />
-      <button
-        className="send"
-        type="submit"
-        disabled={!words.trim()}
-        aria-label="Send to your Chief of Staff"
-        title="Send to your Chief of Staff"
-      >
-        <Icon name="up" size={16} stroke={2.2} />
-      </button>
-    </form>
   );
 }
 

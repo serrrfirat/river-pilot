@@ -6,6 +6,7 @@ import { listen } from '@tauri-apps/api/event';
 import { act, backend } from '../src/api';
 import { shiftDate, shortDay } from '../src/dailyOutline';
 import { dailyLab } from '../src/lab/fixtures/daily';
+import { currentPlace } from '../src/next/data/route';
 import { appStore } from '../src/next/data/store';
 import { DailyPage, useDailyUnread } from '../src/next/pages/DailyPage';
 import type { Action, DailyOp, Thread } from '../src/types';
@@ -363,23 +364,23 @@ it('heads the day with the Chief’s inbox, and says so while the Chief writes i
   };
 
   await mount('written', 'idle');
-  expect(container.textContent).toContain('Each morning the Chief starts it with what needs you');
+  expect(container.textContent).toContain('The Chief starts it each morning');
   const shown = items();
   expect(shown[0]).toMatchObject({
-    text: '3 things need you this morning',
+    text: '3 things to do today',
     depth: 0,
     by: 'Chief of Staff',
   });
-  expect(row('3 things need you this morning').classList.contains('is-inbox')).toBe(true);
-  const under = shown.slice(1, 5);
-  expect(under.map((each) => each.depth)).toEqual([1, 1, 1, 1]);
+  expect(row('3 things to do today').classList.contains('is-inbox')).toBe(true);
+  const under = shown.slice(1, 4);
+  expect(under.map((each) => each.depth)).toEqual([1, 1, 1]);
   // Its writer is named once, on the inbox, not on each line under it.
-  expect(under.map((each) => each.by)).toEqual([undefined, undefined, undefined, undefined]);
-  expect(under[3]?.checked).toBe(true);
+  expect(under.map((each) => each.by)).toEqual([undefined, undefined, undefined]);
+  expect(under[2]?.checked).toBe(true);
   // A little space sets the inbox apart from the rest of the day.
   expect(container.querySelectorAll('.dl.is-end')).toHaveLength(1);
-  expect(container.querySelector('.dl.is-end')?.textContent).toContain('Allow');
-  expect(shown[5]).toMatchObject({ depth: 0, by: 'You' });
+  expect(container.querySelector('.dl.is-end')?.textContent).toContain('Look over');
+  expect(shown[4]).toMatchObject({ depth: 0, by: 'You' });
   expect(container.querySelector('.dl-wait')).toBeNull();
 
   // Put there and not written yet: a line says the Chief is reading for it.
@@ -391,4 +392,44 @@ it('heads the day with the Chief’s inbox, and says so while the Chief writes i
   expect(container.querySelector('.dl-wait')?.getAttribute('role')).toBe('status');
   await mount('writing', 'idle');
   expect(container.querySelector('.dl-wait')).toBeNull();
+});
+
+it('opens a thread’s item to what it is about, and keeps your own a click away from editing', async () => {
+  const split = () =>
+    row('Search split: the index builder is out; the query parser waits on review');
+  await react(async () => split().querySelector<HTMLElement>('.dl-t')!.click());
+  await settle();
+  const card = () => container.querySelector<HTMLElement>('.ic-row');
+  expect(split().nextElementSibling).toBe(card());
+  expect(card()?.textContent).toContain('Search is moving into its own service.');
+  expect(container.querySelector('textarea.dl-edit')).toBeNull();
+  // Its words are on the card, so no chip repeats the page; its menu edits it.
+  expect(split().querySelector('.dl-chip')).toBeNull();
+  expect(button('Edit', split())).toBeUndefined();
+  await react(async () => split().querySelector<HTMLElement>('.dl-mn button')!.click());
+  expect(button('Edit', split())).toBeDefined();
+  await click('Edit', split());
+  expect(container.querySelector('textarea.dl-edit')).not.toBeNull();
+
+  // One at a time, and closed by its arrow. Your own opens from the arrow only.
+  const own = 'Merge the OAuth device flow once the review is in';
+  await click(`Open ${own}`);
+  await settle();
+  expect(container.querySelectorAll('.ic-row')).toHaveLength(1);
+  expect(card()?.textContent).toContain('Nothing more is written about this yet.');
+  await click(`Close ${own}`);
+  expect(card()).toBeNull();
+  await react(async () => row(own).querySelector<HTMLElement>('.dl-t')!.click());
+  expect(card()).toBeNull();
+  expect(container.querySelector<HTMLTextAreaElement>('textarea.dl-edit')?.value).toBe(own);
+});
+
+it('says in one line how much waits in Needs you, and opens it', async () => {
+  expect(container.querySelector('.dl-needs')).toBeNull();
+  await react(async () =>
+    appStore.set({ notices: [{ id: 'disk', title: 'Disk almost full', text: '' }] }),
+  );
+  await click('1 thing waits in Needs you');
+  expect(currentPlace().route).toEqual({ page: 'needs' });
+  await react(async () => appStore.set({ notices: [] }));
 });

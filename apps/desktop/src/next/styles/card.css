@@ -1,0 +1,221 @@
+/* What a card says and takes: a few plain lines, what is recommended, the buttons, and talking it
+   over with the Chief of Staff. Needs you shows it in its pane, Daily under the item. */
+.rp .ic {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.rp .ic-row {
+  padding: 0 0 20px calc(32px + var(--depth, 0) * 30px);
+  border-bottom: 1px solid var(--line);
+  animation: ic-in 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes ic-in {
+  from {
+    opacity: 0.2;
+    clip-path: inset(0 0 60% 0);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 -8px -20px -8px);
+  }
+}
+.rp .ic-what {
+  max-width: 66ch;
+  color: var(--mid);
+  text-wrap: pretty;
+}
+.rp .ic .md-body,
+.rp .ic-talk .md-body,
+.rp .ic-out .md-body {
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+.rp .ic-none {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rp .ic .dec-chief {
+  margin: 0;
+}
+.rp .ic-more {
+  align-self: flex-start;
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .ic-more:hover {
+  color: var(--ink);
+}
+.rp .ic-sk {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 5px 0;
+}
+.rp .ic-sk i {
+  width: 92%;
+  height: 11px;
+  border-radius: 5px;
+  background: var(--wash2);
+}
+.rp .ic-sk i + i {
+  width: 58%;
+}
+
+/* A line that says where things are: working, chosen, or how it ended */
+.rp .ic-now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 24px;
+  font-size: 14.5px;
+  color: var(--mid);
+}
+.rp .ic-now > .i {
+  flex: none;
+  color: var(--ok);
+}
+.rp .ic-now b {
+  font-weight: 600;
+  color: var(--ink);
+}
+.rp .ic-now.is-result {
+  align-items: flex-start;
+  color: var(--ink);
+}
+.rp .ic-now.is-result > .i {
+  margin-top: 3px;
+}
+
+/* A decision's buttons, under what is recommended */
+.rp .ic-pick,
+.rp .ic-out {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+  margin-top: 18px;
+}
+.rp .ic-rec {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14.5px;
+}
+.rp .ic-rec b {
+  font-weight: 600;
+}
+.rp .ic-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.rp .ic-acts > .link {
+  margin-left: 6px;
+  font-size: 13px;
+  color: var(--mute);
+}
+.rp .ic-acts > .link:hover {
+  color: var(--ink);
+}
+.rp .ic-next {
+  margin-top: 16px;
+}
+
+/* What was said about it */
+.rp .ic-talk,
+.rp .ic-said {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+}
+.rp .dec-scroll > .ic-talk {
+  width: 100%;
+  margin-top: 18px;
+}
+.rp .ic-me {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: var(--wash2);
+  font-size: 14.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rp .ic-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.rp .ic-reply > .cav {
+  flex: none;
+}
+.rp .ic-reply > .md-body {
+  flex: 1;
+}
+
+/* Daily's line to Needs you, and its items that open */
+.rp .dl-needs {
+  border-bottom: 1px solid var(--line);
+}
+.rp .dl-needs > button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 0 0 2px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.rp .dl-needs > button:hover {
+  background: var(--wash);
+}
+.rp .dl-needs .i {
+  justify-self: center;
+  color: var(--mid);
+}
+.rp .dl.is-opens .dl-t {
+  cursor: pointer;
+}
+.rp .dl.is-open {
+  border-bottom-color: transparent;
+}
+.rp .dl-tg {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: -2px 0;
+  border-radius: 7px;
+  color: var(--mute);
+}
+.rp button.dl-tg:hover {
+  background: var(--wash2);
+  color: var(--ink);
+}
+.rp .dl-tg .i {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.rp .dl-tg[aria-expanded='true'] .i {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rp .ic-row {
+    animation: none;
+  }
+  .rp .dl-tg .i {
+    transition: none;
+  }
+}

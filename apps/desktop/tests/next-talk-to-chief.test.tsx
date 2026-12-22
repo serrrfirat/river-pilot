@@ -3,7 +3,6 @@ import { act as react } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
-import { composerDraft } from '../src/composerDrafts';
 import type { HumanNeed } from '../src/NeedsYou';
 import { aboutNeed, aboutNotice } from '../src/next/data/askAbout';
 import { currentPlace, resetPlace } from '../src/next/data/route';
@@ -129,7 +128,7 @@ it('quotes a card for the Chief: its kind, where it came from, its question and 
   expect(long.endsWith('…')).toBe(true);
 });
 
-it('sends the Chief what the user asks about a card, with the card, and opens the answer', async () => {
+it('sends the Chief what the user asks about a card, with the card, and stays on it', async () => {
   await show();
   expect(host.querySelector('.dec-q')?.textContent).toBe('Disk almost full');
   const box = await type('Why is it this full, and can you clear what we don’t need?');
@@ -144,7 +143,7 @@ it('sends the Chief what the user asks about a card, with the card, and opens th
       prompt: `${aboutNotice(disk, 'River Pilot')}\n\nWhy is it this full, and can you clear what we don’t need?`,
     }),
   ]);
-  expect(currentPlace().route).toEqual({ page: 'chief', tab: 'conversation' });
+  expect(currentPlace().route).toEqual({ page: 'needs' });
 });
 
 it('asks about a thread’s decision too, naming the thread the Chief can read', async () => {
@@ -162,16 +161,14 @@ it('asks about a thread’s decision too, naming the thread the Chief can read',
   expect(box.value).toBe('');
 });
 
-it('keeps what didn’t go in the Chief’s message box', async () => {
+it('puts what didn’t go back in the box', async () => {
   refuse = true;
   await show();
   const box = await type('Can you clear some space?');
   await press(box, { key: 'Enter' });
   await settle();
   expect(sent).toEqual([]);
-  expect(composerDraft(chief).text).toBe(
-    `${aboutNotice(disk, 'River Pilot')}\n\nCan you clear some space?`,
-  );
+  expect(box.value).toBe('Can you clear some space?');
 });
 
 it('offers no box without a Chief of Staff, and none to send when it is empty', async () => {
