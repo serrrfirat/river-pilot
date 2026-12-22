@@ -56,7 +56,7 @@ export function ChiefPage({
   needs: readonly HumanNeed[];
 }) {
   const unread = useUnreadArtifacts();
-  const dailyUnread = useDailyUnread();
+  const [dailyUnread, setDailyUnread] = useDailyUnread(tab === 'daily');
   const memoryWaiting = useMemoryWaiting();
   const config = useApp((state) => state.config);
   const ready = useApp((state) => state.ready);
@@ -122,7 +122,7 @@ export function ChiefPage({
     return (
       <>
         {head}
-        <DailyPage />
+        <DailyPage onUnread={setDailyUnread} />
       </>
     );
   if (tab === 'artifacts')

@@ -2,11 +2,12 @@
 import { act as react } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { listen } from '@tauri-apps/api/event';
 import { act, backend } from '../src/api';
-import { shiftDate } from '../src/dailyOutline';
+import { shiftDate, shortDay } from '../src/dailyOutline';
 import { dailyLab } from '../src/lab/fixtures/daily';
 import { appStore } from '../src/next/data/store';
-import { DailyPage } from '../src/next/pages/DailyPage';
+import { DailyPage, useDailyUnread } from '../src/next/pages/DailyPage';
 import type { Action, DailyOp, Thread } from '../src/types';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }));
@@ -100,6 +101,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await react(async () => root.unmount());
   container.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -125,8 +127,123 @@ it('shows today’s page as an outline: who wrote each item, what is ticked, nes
       day: 'numeric',
     }),
   );
-  // Two unread: an item and its page.
-  expect(button('2 unread')).toBeDefined();
+});
+
+/** The rows with a dot: new since the user last looked. */
+const fresh = () =>
+  [...container.querySelectorAll<HTMLElement>('ul.daily > li.dl')]
+    .filter((each) => each.querySelector('.udot'))
+    .map((each) => each.querySelector('.dl-t')?.textContent ?? '');
+/** The window goes out of view, or comes back. */
+async function look(visible: boolean) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(visible ? 'visible' : 'hidden');
+  await react(async () => document.dispatchEvent(new Event('visibilitychange')));
+  await settle();
+}
+const unreadButton = () => container.querySelector('.day-unread')?.textContent;
+/** What the daemon says once the page asks again. */
+const changed = async () => {
+  const told = vi.mocked(listen).mock.calls.filter(([event]) => event === 'river-pilot-daily');
+  await react(async () => told.forEach(([, hear]) => hear({} as never)));
+  await settle();
+};
+
+it('reads the day by showing it: the count clears at once, and new items keep a dot until you look away', async () => {
+  const today = lab.top()[0].date;
+  const dashboard = 'Dashboard load: 3.1 s → 1.4 s with the forecast query cached';
+  // An item and its page were new; both are seen with the day, in one write.
+  expect(ops()).toEqual([{ op: 'seen', date: today }]);
+  expect(unreadButton()).toBeUndefined();
+  expect(fresh()).toEqual([dashboard]);
+  expect(container.querySelector('.dl-chip.is-page')?.classList.contains('is-unread')).toBe(true);
+  await changed();
+  expect(ops()).toHaveLength(1);
+  expect(fresh()).toEqual([dashboard]);
+
+  // What a thread adds while the day is in view is read as it lands, with a dot of its own.
+  const release = lab.top().find((each) => each.text === 'Write the release notes for 1.4')!;
+  release.unread = true;
+  await changed();
+  expect(ops()).toHaveLength(2);
+  expect(fresh()).toHaveLength(2);
+  expect(unreadButton()).toBeUndefined();
+
+  // Out of view, nothing is read; back in view, only what came meanwhile is new.
+  await look(false);
+  release.unread = true;
+  await changed();
+  expect(ops()).toHaveLength(2);
+  expect(unreadButton()).toBe('1 unread');
+  await look(true);
+  expect(ops()).toHaveLength(3);
+  expect(unreadButton()).toBeUndefined();
+  expect(fresh()).toEqual(['Write the release notes for 1.4']);
+
+  // Another day and back: all of it was seen.
+  await click('Previous day');
+  await settle();
+  await click('Today');
+  await settle();
+  expect(fresh()).toEqual([]);
+});
+
+it('leaves ticked items out of what is new, and says which day still has something', async () => {
+  const [first, second] = lab.top(shiftDate(lab.top()[0].date, -1));
+  // One ticked by its thread, one still open, both on the day before.
+  Object.assign(first, { unread: true, checked: true });
+  Object.assign(second, { unread: true, checked: false, carriedTo: undefined });
+  await changed();
+  expect(unreadButton()).toBe(`1 unread on ${shortDay(second.date)}`);
+  await react(async () => container.querySelector<HTMLElement>('.day-unread')!.click());
+  await settle();
+  expect(container.textContent).toContain('An earlier day.');
+  expect(fresh()).toEqual([second.text]);
+  expect(unreadButton()).toBeUndefined();
+  // Ticking it takes its dot with it.
+  await react(async () => row(second.text).querySelector<HTMLElement>('.ck')!.click());
+  await settle();
+  expect(fresh()).toEqual([]);
+});
+
+it('stops asking when the daemon refuses, instead of asking again on every read', async () => {
+  await react(async () => root.unmount());
+  lab = dailyLab(threads);
+  vi.mocked(act)
+    .mockReset()
+    .mockImplementation(async () => {
+      throw new Error('unknown field `date`');
+    });
+  root = createRoot(container);
+  await react(async () => root.render(<DailyPage />));
+  await settle();
+  await changed();
+  await changed();
+  expect(ops()).toHaveLength(1);
+});
+
+it('clears the Chief’s Daily tab with the page, and keeps it clear after', async () => {
+  await react(async () => root.unmount());
+  lab = dailyLab(threads);
+  const badge = () => container.querySelector('.count')?.textContent;
+  function Tab({ open }: { open: boolean }) {
+    const [unread, setUnread] = useDailyUnread(open);
+    return (
+      <>
+        <b className="count">{unread}</b>
+        {open && <DailyPage onUnread={setUnread} />}
+      </>
+    );
+  }
+  root = createRoot(container);
+  await react(async () => root.render(<Tab open={false} />));
+  await settle();
+  expect(badge()).toBe('2');
+  await react(async () => root.render(<Tab open />));
+  await settle();
+  expect(badge()).toBe('0');
+  await react(async () => root.render(<Tab open={false} />));
+  await settle();
+  expect(badge()).toBe('0');
 });
 
 it('ticks any item, and edits one in place: Enter splits it, Tab nests the new one', async () => {
@@ -182,7 +299,8 @@ it('opens an item’s page with its results, marks it seen, and takes a note', a
   expect(container.querySelector('h2')?.textContent).toBe('Dashboard load');
   expect(container.textContent).toContain('The forecast query runs twice per load');
   expect(container.textContent).toContain('dashboard-profile.json');
-  expect(ops()).toContainEqual({ op: 'seen', page: 'lab-page-dashboard' });
+  // Showing the day read its pages' marks too; there is nothing left to say here.
+  expect(ops()).toEqual([{ op: 'seen', date: lab.top()[0].date }]);
 
   const note = container.querySelector<HTMLInputElement>('input[aria-label="Add a note"]')!;
   await typeInto(note, 'Heap stays flat with the cache on');

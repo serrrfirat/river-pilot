@@ -55,6 +55,8 @@ export function useDaily(fail: (error: unknown) => void) {
       stale: false,
       /** The day last read, where rescued text goes. */
       shown: '',
+      /** The daemon refused to mark a day seen, so the view stops asking. */
+      refused: false,
     };
     // After a rejected write: show the fresh day with what the user typed on
     // top of it, and let the writer retry at the fresh revisions.
@@ -160,6 +162,26 @@ export function useDaily(fail: (error: unknown) => void) {
       blocks.map((item) => (item.id === block.id ? { ...item, unread: false } : item)),
     );
     send({ op: 'seen', block: block.id });
+  };
+  /** The user has the whole day in front of them: every item and subpage on it is seen. */
+  const seenDay = () => {
+    if (!shown || target.refused) return;
+    const on = shown.date;
+    const read = <T extends { unread?: boolean }>(items: T[]) =>
+      items.map((item) => (item.unread ? { ...item, unread: false } : item));
+    const news = [...shown.blocks, ...shown.pages].filter((item) => item.unread).length;
+    setDay({
+      ...shown,
+      blocks: read(shown.blocks),
+      pages: read(shown.pages),
+      unread: Math.max(0, shown.unread - news),
+      unreadDates: shown.unreadDates.filter((item) => item !== on),
+    });
+    setBlocks(read);
+    void act({ action: 'daily', op: { op: 'seen', date: on } }).catch((error: unknown) => {
+      target.refused = true;
+      setFailure({ error });
+    });
   };
   const update = (id: string, patch: Partial<DailyBlock>) =>
     setBlocks((blocks) => blocks.map((item) => (item.id === id ? { ...item, ...patch } : item)));
@@ -319,6 +341,7 @@ export function useDaily(fail: (error: unknown) => void) {
     go,
     edit,
     seen,
+    seenDay,
     insert,
     move,
     check,

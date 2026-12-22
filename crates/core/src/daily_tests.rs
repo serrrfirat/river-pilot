@@ -565,6 +565,154 @@ fn threads_outside_warps_write_and_find_their_moments() -> Result<()> {
     Ok(())
 }
 
+/// How much of Daily is new to the user, and the days it is on.
+fn unread(store: &mut Store, today: &str) -> Result<(Value, Value)> {
+    let day = apply(store, today, None, json!({"op":"read"}))?;
+    Ok((day["unread"].clone(), day["unreadDates"].clone()))
+}
+
+#[test]
+fn a_day_the_user_read_has_nothing_unread() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let agent = create(&mut store, root.path())?;
+    let add = |store: &mut Store, date: &str, item: &str| -> Result<Value> {
+        Ok(apply(
+            store,
+            DAY1,
+            Some(&agent),
+            json!({"op":"add","date":date,"items":[item]}),
+        )?["added"][0]["id"]
+            .clone())
+    };
+    let item = add(&mut store, DAY1, "Dashboard load: 3.1 s to 1.4 s")?;
+    apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"create_page","block":item,"title":"Dashboard load"}),
+    )?;
+    add(&mut store, DAY2, "Rerun it on staging")?;
+    assert_eq!(
+        unread(&mut store, DAY1)?,
+        (json!(3), json!([DAY1, DAY2])),
+        "two items and a subpage"
+    );
+
+    let seen = apply(&mut store, DAY1, None, json!({"op":"seen","date":DAY1}))?;
+    assert_eq!(seen["unread"], 1, "the other day still waits");
+    let day = apply(&mut store, DAY1, None, json!({"op":"read"}))?;
+    assert_ne!(day["blocks"][0]["unread"], true);
+    assert_eq!(day["pages"][0]["unread"], false);
+    assert_eq!(day["unreadDates"], json!([DAY2]));
+
+    // What a thread changes afterwards is new again.
+    apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"edit","block":item,"revision":1,"text":"Dashboard load: 1.2 s"}),
+    )?;
+    assert_eq!(unread(&mut store, DAY1)?.0, 2);
+
+    let agents = apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"seen","date":DAY1}),
+    );
+    assert!(agents.is_err(), "only the user sees a day");
+    Ok(())
+}
+
+#[test]
+fn ticked_items_are_not_unread() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let agent = create(&mut store, root.path())?;
+    let added = apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"add","items":["Fixed the login redirect"]}),
+    )?;
+    let item = added["added"][0]["id"].clone();
+    apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"add","under":item,"items":["Merged to main"]}),
+    )?;
+    apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"create_page","block":item,"title":"Login redirect"}),
+    )?;
+    assert_eq!(unread(&mut store, DAY1)?.0, 3);
+
+    let check = |store: &mut Store, checked: bool| {
+        apply(
+            store,
+            DAY1,
+            Some(&agent),
+            json!({"op":"check","block":item,"checked":checked}),
+        )
+    };
+    check(&mut store, true)?;
+    assert_eq!(
+        unread(&mut store, DAY1)?,
+        (json!(0), json!([])),
+        "a thread's finished item takes its subpage and what is under it along"
+    );
+    let day = apply(&mut store, DAY1, None, json!({"op":"read"}))?;
+    assert!(
+        day["blocks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|block| block["unread"] != true)
+    );
+    assert!(
+        store
+            .daily_moments(&agent)?
+            .iter()
+            .all(|moment| !moment.unread)
+    );
+
+    check(&mut store, false)?;
+    assert_eq!(unread(&mut store, DAY1)?.0, 3, "open again, and still new");
+    Ok(())
+}
+
+#[test]
+fn an_unread_item_carries_its_mark_to_the_new_day() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut store = Store::open(root.path())?;
+    let agent = create(&mut store, root.path())?;
+    let added = apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"add","items":["Decide the rollout"]}),
+    )?;
+    apply(
+        &mut store,
+        DAY1,
+        Some(&agent),
+        json!({"op":"add","under":added["added"][0]["id"],"items":["Read the plan"]}),
+    )?;
+
+    assert_eq!(
+        unread(&mut store, DAY2)?,
+        (json!(2), json!([DAY2])),
+        "it waits on the day the user opens, not on the one behind it"
+    );
+    apply(&mut store, DAY2, None, json!({"op":"seen","date":DAY2}))?;
+    assert_eq!(unread(&mut store, DAY2)?, (json!(0), json!([])));
+    Ok(())
+}
+
 #[test]
 fn the_view_indents_outdents_and_inserts_between_blocks() -> Result<()> {
     let root = tempfile::tempdir()?;

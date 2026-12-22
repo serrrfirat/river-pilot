@@ -141,6 +141,11 @@ fn the_inbox_tops_its_day_once_and_the_next_one_takes_up_what_it_left() -> Resul
     assert_eq!(last.open, ["Answer the plan question"]);
     assert_eq!(last.at, opened.at);
     assert_eq!(top_texts(&mut store, DAY3)?, [INBOX_TEXT, "Call the bank"]);
+    assert_eq!(
+        apply(&mut store, DAY3, None, json!({"op":"read"}))?["unreadDates"],
+        json!([DAY3]),
+        "a morning the user missed leaves nothing unread behind the new one"
+    );
 
     // A day whose inbox the user deleted gets no other.
     apply(

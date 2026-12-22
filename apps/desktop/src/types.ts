@@ -422,7 +422,8 @@ export type DailyOp =
   | { op: 'update_page'; page: string; revision: number; title?: string; body?: string }
   | { op: 'result'; page: string; text: string }
   | { op: 'attach'; page: string; path: string }
-  | { op: 'seen'; block?: string; page?: string };
+  /** `date`: everything on that day. */
+  | { op: 'seen'; block?: string; page?: string; date?: string };
 
 /** How a warp looks in the sidebar; set by the opt-in `style_warp` tool. */
 export interface WarpStyle {

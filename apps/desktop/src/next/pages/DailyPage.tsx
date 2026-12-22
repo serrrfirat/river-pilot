@@ -30,6 +30,7 @@ import type {
   Thread,
 } from '../../types';
 import { useDaily, type Caret } from '../../useDaily';
+import { useDayNews } from '../data/dayNews';
 import { chiefOf, isWorking } from '../data/model';
 import { go as goTo } from '../data/route';
 import { useApp } from '../data/store';
@@ -46,20 +47,26 @@ const dayTime = (date: string) => `${date}T12:00`;
  * The Chief's Daily tab: one page per day that the user and every thread
  * write. Items are edited in place as an outline (Enter splits, Tab nests,
  * Backspace on an empty item removes it), ticked by anyone, and an item can
- * open a subpage where threads post results.
+ * open a subpage where threads post results. `onUnread` hears how much is
+ * unread as the page knows it, in the same frame.
  */
-export function DailyPage() {
+export function DailyPage({ onUnread }: { onUnread?: (unread: number) => void }) {
   const config = useApp((state) => state.config);
   return (
     <KeyConfig value={config}>
-      <DailyView />
+      <DailyView onUnread={onUnread} />
     </KeyConfig>
   );
 }
 
-function DailyView() {
+function DailyView({ onUnread }: { onUnread?: (unread: number) => void }) {
   const threads = useApp((state) => state.threads);
   const daily = useDaily(reportUnscoped);
+  const news = useDayNews(daily);
+  const read = !!daily.shown;
+  useLayoutEffect(() => {
+    if (read) onUnread?.(daily.unread);
+  }, [read, daily.unread, onUnread]);
   const { shown, blocks, outline, page, setPage, setDate, setHighlight } = daily;
   if (page)
     return (
@@ -132,10 +139,13 @@ function DailyView() {
                 ends={block.id === inbox.end}
                 // Under the inbox, its writer's name is on the inbox itself.
                 quiet={inbox.items.has(block.id) && block.author === inbox.author}
+                isNew={!block.checked && (!!block.unread || news.has(block.id))}
+                pageIsNew={!!block.page && news.has(block.page)}
                 editing={daily.editing?.id === block.id ? daily.editing : undefined}
                 highlighted={daily.highlight === block.id}
                 edit={(caret) => {
                   daily.seen(block);
+                  news.drop(block.id);
                   daily.edit(block.id, caret);
                 }}
                 stop={() =>
@@ -143,12 +153,18 @@ function DailyView() {
                 }
                 typed={(text) => daily.typed(block, text)}
                 keyed={(event) => daily.keyed(block, index, event)}
-                check={(checked) => daily.check(block, checked)}
+                check={(checked) => {
+                  news.drop(block.id);
+                  daily.check(block, checked);
+                }}
                 go={daily.go}
                 openPage={() => {
                   daily.seen(block);
-                  if (block.page) setPage(block.page);
-                  else daily.addPage(block);
+                  news.drop(block.id);
+                  if (block.page) {
+                    news.drop(block.page);
+                    setPage(block.page);
+                  } else daily.addPage(block);
                 }}
                 remove={() => daily.remove(block)}
               />
@@ -180,6 +196,12 @@ function DailyView() {
 /** Moving between days, unread items, and copying the day. */
 function DayTools({ daily, blocks }: { daily: ReturnType<typeof useDaily>; blocks: DailyBlock[] }) {
   const shown = daily.shown!;
+  // The day in view is read, so what is left is on other days.
+  const unreadOn = shown.unreadDates.includes(shown.date)
+    ? ''
+    : shown.unreadDates.length === 1
+      ? ` on ${shortDay(shown.unreadDates[0])}`
+      : ' on other days';
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
@@ -199,7 +221,7 @@ function DayTools({ daily, blocks }: { daily: ReturnType<typeof useDaily>; block
           onClick={() => daily.firstUnread && daily.go(daily.firstUnread)}
         >
           <span className="udot" aria-hidden="true" />
-          {daily.unread} unread
+          {`${daily.unread} unread${unreadOn}`}
         </button>
       )}
       <span className="day-nav" role="group" aria-label="Day">
@@ -301,6 +323,8 @@ function Item({
   inbox = false,
   ends = false,
   quiet = false,
+  isNew = false,
+  pageIsNew = false,
   editing,
   highlighted,
   edit,
@@ -322,6 +346,10 @@ function Item({
   ends?: boolean;
   /** Leaves out who wrote it, said once on the row above. */
   quiet?: boolean;
+  /** A thread wrote or changed it since you last looked at this day. */
+  isNew?: boolean;
+  /** Its page has something since then too. */
+  pageIsNew?: boolean;
   editing?: { caret: Caret; request: number };
   highlighted: boolean;
   edit(caret: Caret): void;
@@ -355,7 +383,7 @@ function Item({
         'dl',
         depth ? 'is-kid' : '',
         block.checked ? 'is-done' : '',
-        block.unread ? 'is-unread' : '',
+        isNew ? 'is-unread' : '',
         inbox ? 'is-inbox' : '',
         ends ? 'is-end' : '',
         highlighted ? 'is-hi' : '',
@@ -447,7 +475,7 @@ function Item({
         )}
         {page && (
           <button
-            className={`dl-chip is-page${page.unread ? ' is-unread' : ''}`}
+            className={`dl-chip is-page${page.unread || pageIsNew ? ' is-unread' : ''}`}
             type="button"
             title="Open its page"
             aria-label={`Open the page ${page.title}${page.results ? `, ${page.results} results` : ''}`}
@@ -470,7 +498,9 @@ function Item({
         ) : (
           <span className="dl-by is-you">You</span>
         )}
-        {block.unread && <span className="udot" aria-label="Unread" />}
+        {isNew && (
+          <span className="udot" role="img" aria-label="New" title="New since you last looked" />
+        )}
         <span className="th-mn dl-mn" ref={wrap}>
           <button
             className={`sq-btn sm${open ? ' is-on' : ''}`}
@@ -598,7 +628,7 @@ function Subpage({
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState('');
-  const marked = useRef(false);
+  const markRefused = useRef(false);
   useEffect(() => {
     let active = true;
     const load = () =>
@@ -607,10 +637,11 @@ function Subpage({
           if (!active) return;
           setView(data);
           setFailed(false);
-          if (data.page.unread && !marked.current) {
-            marked.current = true;
-            void act({ action: 'daily', op: { op: 'seen', page: id } }).catch(reportUnscoped);
-          }
+          if (data.page.unread && !markRefused.current)
+            void act({ action: 'daily', op: { op: 'seen', page: id } }).catch((error: unknown) => {
+              markRefused.current = true;
+              reportUnscoped(error);
+            });
         },
         (error: unknown) => {
           if (!active) return;
@@ -896,10 +927,14 @@ function size(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** Unread items on Daily across every day, for the Chief's tab. */
-export function useDailyUnread(): number {
+/**
+ * Unread items on Daily across every day, for the Chief's tab, and its
+ * setter. While the page is `open` it says the count itself (`onUnread`).
+ */
+export function useDailyUnread(open: boolean): [number, (unread: number) => void] {
   const [unread, setUnread] = useState(0);
   useEffect(() => {
+    if (open) return;
     let active = true;
     const read = () =>
       void backend<DailyDay | null>('daily', {}).then(
@@ -915,6 +950,6 @@ export function useDailyUnread(): number {
       void stop.then((unlisten) => unlisten()).catch(() => {});
       void resync.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, []);
-  return unread;
+  }, [open]);
+  return [unread, setUnread];
 }

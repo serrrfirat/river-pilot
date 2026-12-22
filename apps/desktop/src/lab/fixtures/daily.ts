@@ -213,12 +213,19 @@ export function dailyLab(
   ];
 
   const day = (date: string): DailyDay => {
-    const unreadBlocks = blocks.filter((each) => each.unread);
-    const unreadPages = pages.filter((each) => each.unread);
+    // As the host counts them: what is ticked or carried over is done with here.
+    const settled = (id?: string) =>
+      blocks.some((each) => each.id === id && (each.checked || each.carriedTo));
+    const unreadBlocks = blocks.filter(
+      (each) => each.unread && !settled(each.id) && !settled(each.parent),
+    );
+    const unreadPages = pages.filter((each) => each.unread && !settled(each.block));
     return {
       date,
       today,
-      blocks: blocks.filter((each) => each.date === date),
+      blocks: blocks
+        .filter((each) => each.date === date)
+        .map((each) => ({ ...each, unread: unreadBlocks.includes(each) })),
       pages: pages
         .filter((page) => blocks.some((each) => each.date === date && each.page === page.id))
         .map((page) => ({
@@ -226,7 +233,7 @@ export function dailyLab(
           title: page.title,
           author: page.author,
           results: page.results.length,
-          unread: !!page.unread,
+          unread: unreadPages.includes(page),
         })),
       unread: unreadBlocks.length + unreadPages.length,
       unreadDates: [...new Set([...unreadBlocks, ...unreadPages].map((each) => each.date))],
@@ -346,6 +353,11 @@ export function dailyLab(
       case 'seen':
         if (op.block) find(op.block).unread = false;
         if (op.page) view(op.page).page.unread = false;
+        if (op.date)
+          for (const each of blocks.filter((item) => item.date === op.date)) {
+            each.unread = false;
+            if (each.page) view(each.page).page.unread = false;
+          }
         return null;
     }
   };

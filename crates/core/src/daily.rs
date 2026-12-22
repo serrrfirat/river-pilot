@@ -13,7 +13,7 @@
 )]
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashMap, HashSet},
     io::Read,
     path::{Path, PathBuf},
 };
@@ -289,11 +289,13 @@ pub enum DailyOp {
         under: Option<String>,
         after: Option<String>,
     },
-    /// The user opened a block or subpage.
+    /// The user opened a block or subpage, or read a whole day: `date` covers
+    /// every block and subpage on it.
     #[schemars(skip)]
     Seen {
         block: Option<String>,
         page: Option<String>,
+        date: Option<String>,
     },
 }
 
@@ -612,26 +614,27 @@ impl Store {
                 self.save_block(&block)?;
                 Ok(json!(block))
             }
-            DailyOp::Seen { block, page } => {
+            DailyOp::Seen { block, page, date } => {
                 ensure!(actor.is_none(), "seen is for the Daily view");
+                let date = date.as_deref().map(day).transpose()?;
                 self.atomically("daily_seen", |store| {
                     if let Some(block) = block {
-                        let mut block = store.daily_block(&block)?;
-                        if block.unread {
-                            block.unread = false;
-                            store.save_block(&block)?;
-                        }
+                        store.see_block(store.daily_block(&block)?)?;
                     }
                     if let Some(page) = page {
-                        let mut page = store.daily_page(&page)?;
-                        if page.unread {
-                            page.unread = false;
-                            store.save_page(&page)?;
+                        store.see_page(&page)?;
+                    }
+                    if let Some(date) = date {
+                        for block in store.daily_blocks(&date)? {
+                            if let Some(page) = &block.page {
+                                store.see_page(page)?;
+                            }
+                            store.see_block(block)?;
                         }
                     }
                     Ok(())
                 })?;
-                Ok(json!({"unread": self.daily_unread()?.0}))
+                Ok(json!({"unread": self.daily_unread()?.len()}))
             }
             DailyOp::Attach { .. } => bail!("attach stores a file; use daily::run"),
         }
@@ -666,7 +669,8 @@ impl Store {
                 }) {
                     position += 1.0;
                     store.copy_tree(&blocks, original, today, None, position, now)?;
-                    let mut original = original.clone();
+                    // Read it again: copying moved its unread mark to the copy.
+                    let mut original = store.daily_block(&original.id)?;
                     original.carried_to = Some(today.to_owned());
                     store.save_block(&original)?;
                 }
@@ -711,12 +715,19 @@ impl Store {
                 .optional()?;
             let last = match last {
                 Some((date, block, at)) => {
-                    let open = store
-                        .daily_blocks(&date)?
-                        .into_iter()
+                    let blocks = store.daily_blocks(&date)?;
+                    let open = blocks
+                        .iter()
                         .filter(|b| b.parent.as_deref() == Some(&block) && !b.checked)
-                        .map(|b| b.text)
+                        .map(|b| b.text.clone())
                         .collect();
+                    // Today's inbox takes its place, so nothing on it is new.
+                    for old in subtree(&blocks, &block) {
+                        if let Some(page) = &old.page {
+                            store.see_page(page)?;
+                        }
+                        store.see_block(old.clone())?;
+                    }
                     Some(LastInbox { date, at, open })
                 }
                 None => None,
@@ -759,8 +770,9 @@ impl Store {
         })
     }
 
-    /// Copies `block` and everything under it to `date`. Subpages follow the
-    /// copy.
+    /// Copies `block` and everything under it to `date`. Subpages and unread
+    /// marks follow the copy, so what the user has not seen yet waits for them
+    /// on the day they open next.
     fn copy_tree(
         &self,
         blocks: &[Block],
@@ -780,7 +792,6 @@ impl Store {
                 block: block.id.clone(),
             }),
             carried_to: None,
-            unread: false,
             touched: Vec::new(),
             created_at: now.to_owned(),
             updated_at: now.to_owned(),
@@ -794,6 +805,7 @@ impl Store {
             self.save_page(&page)?;
         }
         self.save_block(&copy)?;
+        self.see_block(block.clone())?;
         for child in blocks
             .iter()
             .filter(|b| b.parent.as_deref() == Some(&block.id))
@@ -804,7 +816,11 @@ impl Store {
     }
 
     fn daily_day(&self, date: &str, today: &str, actor: Option<&str>) -> Result<Value> {
-        let blocks = self.daily_blocks(date)?;
+        let mut blocks = self.daily_blocks(date)?;
+        let unread = self.daily_unread()?;
+        for block in &mut blocks {
+            block.unread = unread.contains_key(&block.id);
+        }
         let mut pages = Vec::new();
         let mut seen = HashSet::new();
         for page in blocks.iter().filter_map(|b| b.page.as_deref()) {
@@ -815,17 +831,17 @@ impl Store {
                     "title": page.title,
                     "author": page.author,
                     "results": page.results.len(),
-                    "unread": page.unread,
+                    "unread": unread.contains_key(&page.id),
                 }));
             }
         }
-        let (unread, unread_dates) = self.daily_unread()?;
+        let unread_dates: BTreeSet<&String> = unread.values().collect();
         let mut view = json!({
             "date": date,
             "today": today,
             "blocks": outline(&blocks, None),
             "pages": pages,
-            "unread": unread,
+            "unread": unread.len(),
             "unreadDates": unread_dates,
         });
         if let Some(thread) = actor {
@@ -849,23 +865,46 @@ impl Store {
         }))
     }
 
-    /// How many blocks and subpages are unread, and on which days.
-    fn daily_unread(&self) -> Result<(usize, Vec<String>)> {
+    /// Every block and subpage with something new for the user, and its day.
+    /// A ticked item is done with, along with its subpage and the items right
+    /// under it; one carried over counts on the day it went to.
+    fn daily_unread(&self) -> Result<HashMap<String, String>> {
         let mut query = self.conn.prepare(
-            "SELECT date FROM daily_blocks WHERE json_extract(body,'$.unread')=1
-            UNION ALL SELECT json_extract(body,'$.date') FROM daily_pages WHERE json_extract(body,'$.unread')=1",
+            "SELECT b.id, b.date FROM daily_blocks b
+            WHERE json_extract(b.body,'$.unread')=1 AND NOT EXISTS (
+                SELECT 1 FROM daily_blocks s
+                WHERE s.id IN (b.id, json_extract(b.body,'$.parent'))
+                    AND (json_extract(s.body,'$.checked')=1
+                        OR json_extract(s.body,'$.carriedTo') IS NOT NULL))
+            UNION ALL
+            SELECT p.id, json_extract(p.body,'$.date') FROM daily_pages p
+            WHERE json_extract(p.body,'$.unread')=1 AND NOT EXISTS (
+                SELECT 1 FROM daily_blocks s
+                WHERE s.id=json_extract(p.body,'$.block')
+                    AND json_extract(s.body,'$.checked')=1)",
         )?;
-        let dates = query
-            .query_map([], |row| row.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        let count = dates.len();
-        let mut days: Vec<String> = dates
-            .into_iter()
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
-        days.sort();
-        Ok((count, days))
+        Ok(query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// The user has seen `block`.
+    fn see_block(&self, mut block: Block) -> Result<()> {
+        if block.unread {
+            block.unread = false;
+            self.save_block(&block)?;
+        }
+        Ok(())
+    }
+
+    /// The user has seen the subpage `id`.
+    fn see_page(&self, id: &str) -> Result<()> {
+        let mut page = self.daily_page(id)?;
+        if page.unread {
+            page.unread = false;
+            self.save_page(&page)?;
+        }
+        Ok(())
     }
 
     /// Every block and subpage `thread` changed, at its latest change by
@@ -887,17 +926,18 @@ impl Store {
                 [thread],
             )
         };
+        let unread = self.daily_unread()?;
         let mut moments = Vec::new();
         for value in query("daily_blocks")? {
             let block: Block = serde_json::from_value(value)?;
             if let Some(at) = touched(&block.touched) {
                 moments.push(Moment {
+                    unread: unread.contains_key(&block.id),
                     id: block.id,
                     kind: "block",
                     date: block.date,
                     label: block.text,
                     at,
-                    unread: block.unread,
                 });
             }
         }
@@ -905,12 +945,12 @@ impl Store {
             let page: Page = serde_json::from_value(value)?;
             if let Some(at) = touched(&page.touched) {
                 moments.push(Moment {
+                    unread: unread.contains_key(&page.id),
                     id: page.id,
                     kind: "page",
                     date: page.date,
                     label: page.title,
                     at,
-                    unread: page.unread,
                 });
             }
         }
