@@ -158,6 +158,7 @@ pub(crate) const REPLAY: &[(&str, Replay)] = &[
     ("detach_pr", Replay::Unsafe),
     ("pr_preview", Replay::Safe),
     ("pr_rundown", Replay::Safe),
+    ("carry_preview", Replay::Safe),
     ("github_repositories", Replay::Safe),
     ("github_commits", Replay::Safe),
     ("pr_status", Replay::Unsafe),
@@ -3606,6 +3607,8 @@ async fn execute_inner(
         "pr_rundown" if agent || peer_policy.is_some() => {
             bail!("Only a Needs-you card asks for a pull request's rundown")
         }
+        "carry_preview" if agent => bail!("Only the user moves a thread to another computer"),
+        "carry_preview" => crate::carry::preview(core, id).await?,
         "pr_rundown" => crate::pr_rundown::pr_rundown(core, required(&input, "url")?).await?,
         "github_repositories" => {
             let owner = crate::github_repositories::owner(required(&input, "owner")?)?;
@@ -3824,6 +3827,7 @@ async fn execute_inner(
         "pr_index",
         "pr_preview",
         "pr_rundown",
+        "carry_preview",
         "github_repositories",
         "github_commits",
         "revisions",
@@ -4494,7 +4498,7 @@ pub(crate) async fn bind_existing_workspace(
     Ok((thread, workspace))
 }
 
-fn remove_intent(path: &Path) -> Result<()> {
+pub(crate) fn remove_intent(path: &Path) -> Result<()> {
     match fs_err::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -4907,6 +4911,9 @@ pub(crate) fn finish_setup(
                 store.journal(id, "worktree", &format!("Worktree ready on {branch}"), data)?;
             }
             remove_intent(path)?;
+            if let Some(bundle) = input.and_then(|input| input["bundle"].as_str()) {
+                remove_intent(Path::new(bundle))?;
+            }
             Ok(Some(thread))
         }
         Err(error) => {
@@ -4946,6 +4953,9 @@ async fn setup(
             check,
         )
         .await;
+    }
+    if input["operation"] == "carry" {
+        return crate::carry::land(input, limit, check).await;
     }
     // A build without `fork` reads it as a create, which fails for want
     // of `destination` rather than ignore `from`.
@@ -5003,7 +5013,7 @@ pub(crate) async fn recreate_worktree_in_mode(
     recreate_worktree_with(machine, input, limit, check).await
 }
 
-async fn run_recreate_git(
+pub(crate) async fn run_recreate_git(
     machine: &Machine,
     operation: &Operation,
     limit: Duration,
@@ -5021,7 +5031,7 @@ async fn run_recreate_git(
     }
 }
 
-async fn enter_worktree_git_mode(
+pub(crate) async fn enter_worktree_git_mode(
     check: Option<(&crate::team_sharing::SandboxedGitCheck, Option<&str>)>,
     cwds: &[&str],
 ) -> Result<(Option<crate::team_sharing::UnsandboxedGitGuard>, bool)> {
@@ -5050,7 +5060,7 @@ async fn enter_worktree_git_mode(
     clippy::too_many_arguments,
     reason = "internal worktree add helper forwarding command context"
 )]
-async fn worktree_add_checked(
+pub(crate) async fn worktree_add_checked(
     machine: &Machine,
     operation: &Operation,
     limit: Duration,
@@ -6697,7 +6707,7 @@ pub(crate) fn run_raw<'a>(
     ))
 }
 
-async fn run_raw_with_stdin(
+pub(crate) async fn run_raw_with_stdin(
     operation: &Operation,
     limit: Duration,
     program: &str,

@@ -3,6 +3,7 @@ import { act, workflow } from '../../api';
 import { copyText } from '../../clipboard';
 import { deletable } from '../../DeleteDialog';
 import { useOwnerSupports } from '../../HostChip';
+import { isLocal, useHostDirectory } from '../../hosts';
 import { reportUnscoped } from '../../report';
 import { busyStatus } from '../../threadMenu';
 import { mentionToken } from '../../threadMentions';
@@ -10,14 +11,16 @@ import { localDateTime, sleepDeadline, sleepPreset } from '../../threadSleep';
 import { showToast } from '../../Toast';
 import type { Thread } from '../../types';
 import { forkThread } from '../data/actions';
+import { listed, thisComputer, useBackBlocked, useCarries, useCloud } from '../data/cloud';
 import { titleOf } from '../data/model';
-import { go } from '../data/route';
+import { go, openSettings } from '../data/route';
 import { actOnThread } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon, type IconName } from '../ui/icons';
 import { Sheet } from '../ui/Sheet';
+import { CarrySheet } from './CarrySheet';
 
-type Asking = 'rename' | 'sleep' | 'kill' | 'delete';
+type Asking = 'carry' | 'rename' | 'sleep' | 'kill' | 'delete';
 
 /**
  * A thread's own settings and actions, in the "More" menu of its header:
@@ -38,6 +41,18 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
   const closed = thread.placement === 'retired';
   const worker = !!thread.parent;
   const busy = busyStatus(thread.status);
+  const local = useHostDirectory((hosts) => isLocal(thread, hosts));
+  const selfId = useHostDirectory((hosts) => hosts.self.id);
+  const cloud = useCloud();
+  const backBlocked = useBackBlocked(thread);
+  const carries = useCarries();
+  const going = local ? cloud : { id: selfId, name: thisComputer(), blocked: backBlocked };
+  // A thread others here lean on stays; the sheet says any other reason.
+  const stays = worker
+    ? 'Not while it works for another thread'
+    : thread.persistent
+      ? 'Not while it keeps going on its own'
+      : undefined;
 
   const run = (work: () => unknown) => {
     setOpen(false);
@@ -94,7 +109,25 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
           >
             {forking ? 'Forking…' : 'Fork'}
           </Item>
-          {thread.forkedFrom && (
+          {carries && !closed && !thread.delegate && (
+            <Item
+              icon={local ? 'cloud' : 'laptop'}
+              disabled={!made || !!stays || !!going?.blocked}
+              note={
+                stays ??
+                going?.blocked ??
+                (!going
+                  ? 'Choose your cloud in Settings first'
+                  : local
+                    ? `On ${going.name}, with its unfinished work`
+                    : 'Bring it back, with its unfinished work')
+              }
+              onClick={() => run(() => (going ? setAsking('carry') : openSettings('computers')))}
+            >
+              {local ? 'Continue in cloud…' : `Continue on ${thisComputer()}…`}
+            </Item>
+          )}
+          {thread.forkedFrom && listed(thread.forkedFrom.threadId) && (
             <Item
               icon="arrow"
               onClick={() => run(() => go({ page: 'thread', id: thread.forkedFrom!.threadId }))}
@@ -265,6 +298,9 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
             </Item>
           )}
         </div>
+      )}
+      {asking === 'carry' && going && (
+        <CarrySheet thread={thread} to={going} back={!local} close={() => setAsking(null)} />
       )}
       {asking === 'rename' && <RenameSheet thread={thread} close={() => setAsking(null)} />}
       {asking === 'sleep' && <SleepSheet thread={thread} close={() => setAsking(null)} />}

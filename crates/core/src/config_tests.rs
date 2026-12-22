@@ -1918,6 +1918,7 @@ fn config_serializes_round_trip() {
     file.as_table_mut().unwrap().remove("titleBar");
     file.as_table_mut().unwrap().remove("sidebar");
     file.as_table_mut().unwrap().remove("sidebarTabs");
+    file.as_table_mut().unwrap().remove("cloud");
     file.as_table_mut().unwrap().remove("webLinks");
     file.as_table_mut().unwrap().remove("prLinks");
     file.as_table_mut().unwrap().remove("briefs");

@@ -23,6 +23,7 @@ export const groups: Record<string, SceneName[]> = {
     'loose',
     'where',
     'where-down',
+    'cloud',
     'crowded',
     'mirrored',
     'flight',

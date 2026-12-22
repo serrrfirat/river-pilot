@@ -81,6 +81,7 @@ fn replay_safe_before(request: &Request) -> bool {
                 | "pr_index"
                 | "pr_preview"
                 | "pr_rundown"
+                | "carry_preview"
                 | "github_repositories"
                 | "github_commits"
                 | "projects"

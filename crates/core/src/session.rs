@@ -886,6 +886,12 @@ impl Request {
             | Request::HandoffOffer {
                 has_flags: true, ..
             } => Some(crate::link::wire::THREAD_FLAGS),
+            Request::Act {
+                action: crate::action::Action::ForkToHost { carry: true, .. },
+            } => Some(crate::link::wire::THREAD_CARRY),
+            Request::Workflow { operation, .. } if operation == "carry_preview" => {
+                Some(crate::link::wire::THREAD_CARRY)
+            }
             Request::ImportThread { .. }
             | Request::HandoffOffer { .. }
             | Request::Act {

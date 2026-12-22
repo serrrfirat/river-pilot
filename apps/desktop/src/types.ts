@@ -144,7 +144,8 @@ export interface Thread {
   published?: { agent: string; conversation: string; caller: { login: string } } | null;
   /** Set on a thread an older build published to the team directory. */
   publication?: Publication | null;
-  forkedFrom?: { threadId: string; eventSeq: number } | null;
+  /** `moved`: carried here from another computer, where the thread named closed. */
+  forkedFrom?: { threadId: string; eventSeq: number; moved?: boolean } | null;
   /** Counts the owner's writes from user edits; absent from owners before it. */
   rev?: number;
   /** Counts the host's own moves of the thread; absent from hosts before it. */
@@ -1562,6 +1563,11 @@ export interface Config {
    */
   sidebarTabs?: { needsYou: boolean };
   /**
+   * The linked computer "Continue in cloud" sends a thread to, by its host id, `''` while none
+   * is chosen (`cloud.toml`). Absent on older daemons, which carry no thread.
+   */
+  cloud?: { host: string };
+  /**
    * Whether a web link the user opens goes to the default browser instead of a browser tab
    * (`web-links.toml`). Absent on older daemons: links open in a browser tab, and Settings does
    * not offer the setting.
@@ -1941,6 +1947,7 @@ export const defaultConfig: Config = {
   titleBar: { warpName: true },
   sidebar: { foldIdle: true },
   sidebarTabs: { needsYou: false },
+  cloud: { host: '' },
   webLinks: { defaultBrowser: false },
   prLinks: { defaultBrowser: false },
   briefs: { richHtml: true },
@@ -2032,7 +2039,7 @@ export type Action =
       glance?: boolean;
     }
   | { action: 'fork_thread'; id: string; item?: string }
-  | { action: 'fork_to_host'; id: string; item?: string; host: string }
+  | { action: 'fork_to_host'; id: string; item?: string; host: string; carry?: boolean }
   | {
       action: 'set_model';
       id: string;

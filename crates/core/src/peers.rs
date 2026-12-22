@@ -2093,6 +2093,7 @@ pub const DIAL_CAPABILITIES: &[&str] = &[
     link::PULL,
     link::wire::PEER_TAIL,
     link::wire::THREAD_HANDOFF,
+    link::wire::THREAD_CARRY,
     link::wire::THREAD_FLAGS,
     link::HOST_RUN,
     link::DATA_CALLS,

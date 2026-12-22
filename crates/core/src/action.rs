@@ -188,6 +188,11 @@ pub enum Action {
         #[serde(default)]
         item: Option<String>,
         host: String,
+        /// Carries the thread over instead of copying it: its unfinished work
+        /// goes along, and once it is there the one here closes
+        /// (`crate::carry`). Needs `link::wire::THREAD_CARRY` on both hosts.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        carry: bool,
     },
     CloseThread {
         #[schemars(transform = thread_ref)]
@@ -1151,7 +1156,19 @@ pub(crate) async fn dispatch_with_receipt(
             }
             json!(fork)
         }
-        Action::ForkToHost { id, item, host } => {
+        Action::ForkToHost {
+            id,
+            host,
+            carry: true,
+            ..
+        } => {
+            anyhow::ensure!(
+                !matches!(actor, Actor::Agent(_)),
+                "Only the user moves a thread to another computer"
+            );
+            json!(Box::pin(crate::carry::carry(core, &id, &host)).await?)
+        }
+        Action::ForkToHost { id, item, host, .. } => {
             json!(crate::handoff::fork_to_host(core, &id, item.as_deref(), &host).await?)
         }
         Action::MakeIndependent { id } => {
@@ -2036,7 +2053,7 @@ const KILLS_RUN_FOR: chrono::TimeDelta = chrono::TimeDelta::days(6);
 const KILLS_AHEAD: chrono::TimeDelta = chrono::TimeDelta::days(1);
 
 /// The user's Stop: pauses the thread's queue and ends its turn.
-async fn stop(core: &Core, id: &str) -> Result<()> {
+pub(crate) async fn stop(core: &Core, id: &str) -> Result<()> {
     admit_stop(core, &mut core.state.store.lock(), id)?;
     end_turn(core, id).await
 }

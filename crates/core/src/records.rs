@@ -3098,6 +3098,7 @@ impl Store {
         fork.forked_from = Some(crate::model::ForkSource {
             thread_id: local.id.clone(),
             event_seq: boundary,
+            moved: false,
         });
         fork.placement = crate::model::Placement::Active;
         fork.position = self

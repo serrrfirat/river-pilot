@@ -7,6 +7,8 @@ import type { Thread } from '../../types';
 import { Composer } from '../conversation/Composer';
 import { Beside } from './ChiefPage';
 import { BrowserButton } from '../browser/BrowserButton';
+import { useMovedTo } from '../data/cloud';
+import { CarryNote } from './CarryNote';
 import { LocalPages } from '../browser/LocalPages';
 import { Conversation, type Speaker } from '../conversation/Conversation';
 import { timeOf } from '../ui/time';
@@ -90,6 +92,8 @@ export function ThreadPage({
     if (unread) void markRead(id);
   }, [id, unread]);
   const where = useWhere(thread ?? {});
+  // A thread carried to another computer is written to there: here it only says where.
+  const movedOn = !!useMovedTo(id) && thread?.placement === 'retired';
   if (!thread) return null;
   const project = projectOfThread(projects, id);
   const speaker: Speaker = project && captainOf(project)?.id === id ? 'captain' : 'worker';
@@ -160,16 +164,19 @@ export function ThreadPage({
             <LocalPages thread={thread}>
               <Conversation thread={thread} speaker={speaker} hue={project?.hue} />
             </LocalPages>
-            <Composer
-              thread={thread}
-              placeholder={
-                speaker === 'captain'
-                  ? 'Message the captain'
-                  : thread.parent
-                    ? 'Reply to the worker'
-                    : 'Reply'
-              }
-            />
+            <CarryNote thread={thread} />
+            {!movedOn && (
+              <Composer
+                thread={thread}
+                placeholder={
+                  speaker === 'captain'
+                    ? 'Message the captain'
+                    : thread.parent
+                      ? 'Reply to the worker'
+                      : 'Reply'
+                }
+              />
+            )}
           </>
         ) : (
           <ThreadDocument thread={thread} kind={tab} />

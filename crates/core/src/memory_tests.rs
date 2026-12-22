@@ -1119,6 +1119,7 @@ fn participation_follows_the_setting_the_thread_and_where_its_history_goes() -> 
     fork.forked_from = Some(crate::model::ForkSource {
         thread_id: agent_id.clone(),
         event_seq: 0,
+        moved: false,
     });
     store.save_thread(&fork)?;
     store.choose_memory(
@@ -2081,6 +2082,7 @@ fn a_fork_made_without_the_mark_is_exposed_through_its_ancestry() -> Result<()> 
     fork.forked_from = Some(crate::model::ForkSource {
         thread_id: id.clone(),
         event_seq: 0,
+        moved: false,
     });
     store.save_thread(&fork)?;
     assert!(store.consumed_memory(&fork_id)?);
@@ -2089,6 +2091,7 @@ fn a_fork_made_without_the_mark_is_exposed_through_its_ancestry() -> Result<()> 
     nested.forked_from = Some(crate::model::ForkSource {
         thread_id: fork_id.clone(),
         event_seq: 0,
+        moved: false,
     });
     store.save_thread(&nested)?;
     assert!(store.consumed_memory(&grandchild)?);

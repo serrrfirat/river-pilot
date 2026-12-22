@@ -98,6 +98,11 @@ pub struct Config {
     /// reads both.
     #[serde(skip_deserializing)]
     pub sidebar_tabs: SidebarTabs,
+    /// Where "Run in cloud" sends threads, from `cloud.toml`: its own file,
+    /// so builds that reject unknown keys in `config.toml` still read the
+    /// rest after a rollback.
+    #[serde(skip_deserializing)]
+    pub cloud: Cloud,
     /// Where a web link the user opens goes, from `web-links.toml`: its own
     /// file, so builds that reject unknown keys in `config.toml` still read
     /// the rest after a rollback.
@@ -1275,6 +1280,17 @@ pub struct SidebarTabs {
 
 impl_side_file!(SidebarTabs, "sidebar-tabs.toml", "sidebar tabs");
 
+/// What the user calls the cloud, from `cloud.toml`: for now one of the
+/// computers this one links to.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Cloud {
+    /// The linked host's id; empty while none is chosen.
+    pub host: String,
+}
+
+impl_side_file!(Cloud, "cloud.toml", "cloud");
+
 /// Where a web link the user opens goes, from `web-links.toml`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -1826,6 +1842,7 @@ impl Default for Config {
             title_bar: TitleBar::default(),
             sidebar: Sidebar::default(),
             sidebar_tabs: SidebarTabs::default(),
+            cloud: Cloud::default(),
             web_links: WebLinks::default(),
             pr_links: PrLinks::default(),
             briefs: Briefs::default(),
@@ -2388,6 +2405,7 @@ fn load_side_files(config: &mut Config, path: &Path) -> Result<()> {
     config.title_bar = TitleBar::load(path)?;
     config.sidebar = Sidebar::load(path)?;
     config.sidebar_tabs = SidebarTabs::load(path)?;
+    config.cloud = Cloud::load(path)?;
     config.web_links = WebLinks::load(path)?;
     config.pr_links = PrLinks::load(path)?;
     config.briefs = Briefs::load(path)?;
@@ -2475,6 +2493,7 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     root.remove("titleBar");
     root.remove("sidebar");
     root.remove("sidebarTabs");
+    root.remove("cloud");
     root.remove("webLinks");
     root.remove("prLinks");
     root.remove("briefs");
@@ -4491,6 +4510,7 @@ impl WatchedSettings {
                 TitleBar::path(path),
                 Sidebar::path(path),
                 SidebarTabs::path(path),
+                Cloud::path(path),
                 WebLinks::path(path),
                 PrLinks::path(path),
                 Briefs::path(path),
@@ -5408,6 +5428,7 @@ fn patch_locked(
         ("titleBar", TitleBar::path, TitleBar::patch),
         ("sidebar", Sidebar::path, Sidebar::patch),
         ("sidebarTabs", SidebarTabs::path, SidebarTabs::patch),
+        ("cloud", Cloud::path, Cloud::patch),
         ("webLinks", WebLinks::path, WebLinks::patch),
         ("prLinks", PrLinks::path, PrLinks::patch),
         ("briefs", Briefs::path, Briefs::patch),

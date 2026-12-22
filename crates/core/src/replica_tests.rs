@@ -259,6 +259,7 @@ fn a_fork_replica_read_while_copying_is_never_stored_complete() -> Result<()> {
     fork.forked_from = Some(crate::model::ForkSource {
         thread_id: T1.into(),
         event_seq: 9,
+        moved: false,
     });
     fork.setup = Some(crate::model::Setup {
         state: crate::model::SetupState::Preparing,
@@ -296,6 +297,7 @@ fn a_snapshot_of_a_copied_fork_reads_history_below_a_live_items_cursor_again() -
     fork.forked_from = Some(crate::model::ForkSource {
         thread_id: T1.into(),
         event_seq: 9,
+        moved: false,
     });
     fork.setup = Some(crate::model::Setup {
         state: crate::model::SetupState::Preparing,
@@ -335,6 +337,7 @@ fn a_reconnect_reads_a_retired_fork_again_after_a_missed_copy_completion() -> Re
     fork.forked_from = Some(crate::model::ForkSource {
         thread_id: T1.into(),
         event_seq: 9,
+        moved: false,
     });
     fork.setup = Some(crate::model::Setup {
         state: crate::model::SetupState::Preparing,

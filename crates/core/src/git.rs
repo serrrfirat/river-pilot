@@ -840,6 +840,25 @@ pub(crate) async fn run_sandboxed_with_transport(
     run_sandboxed_core(operation, limit, cwd, cwd, args, allow_remote_transport).await
 }
 
+/// [`run_sandboxed_with_transport`] without a remote, with `envs` and `stdin`
+/// of its own, and the output exactly as Git wrote it.
+pub(crate) async fn run_sandboxed_raw(
+    operation: &Operation,
+    limit: Duration,
+    cwd: &str,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    stdin: Option<&[u8]>,
+) -> Result<String> {
+    let helpers = disabled_helpers_with_transport(operation, limit, cwd, false).await?;
+    let (extra, mut all) = (helpers.arg_refs(), helpers.env_refs());
+    all.extend_from_slice(envs);
+    let mut full = SAFE_INSPECT_ARGS.to_vec();
+    full.extend_from_slice(&extra);
+    full.extend_from_slice(args);
+    crate::workflow::run_raw_with_stdin(operation, limit, "git", cwd, &full, &all, stdin).await
+}
+
 /// Runs a Git command in `cwd` with helpers enumerated from `helper_cwd` disabled.
 pub(crate) async fn run_sandboxed_within(
     operation: &Operation,

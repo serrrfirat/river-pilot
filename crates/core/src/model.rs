@@ -446,6 +446,10 @@ pub struct ScrollAnchor {
 pub struct ForkSource {
     pub thread_id: String,
     pub event_seq: i64,
+    /// The conversation goes on in this thread, which was carried over from
+    /// another computer; the one it came from closed (`crate::carry`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]

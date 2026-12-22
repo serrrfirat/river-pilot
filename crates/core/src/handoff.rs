@@ -53,7 +53,7 @@ pub async fn fork_to_host(core: &Core, id: &str, item: Option<&str>, host: &str)
 }
 
 /// The link to `host` that thread `id` can be handed over on.
-fn target(core: &Core, id: &str, host: &str) -> Result<Arc<Peer>> {
+pub(crate) fn target(core: &Core, id: &str, host: &str) -> Result<Arc<Peer>> {
     let thread = {
         let store = core.state.store.lock();
         let thread = store.thread(id)?;
@@ -146,7 +146,7 @@ pub(crate) fn manifest_has_flags(manifest: &Value) -> bool {
 
 /// Sends `manifest` to `peer` to keep; its answer names the outcome and
 /// carries the thread it made or kept.
-async fn send(peer: &Peer, manifest: Value) -> Result<Value> {
+pub(crate) async fn send(peer: &Peer, manifest: Value) -> Result<Value> {
     crate::remote_control::fits(&manifest)?;
     let flags = manifest_flags(&manifest);
     require_peer_supports_flags(peer, &flags)?;
@@ -246,7 +246,7 @@ pub async fn fetch_offer(core: &Core, host: &str, token: String, has_flags: bool
 /// `credentials::repository`: no credential it carries leaves this host.
 /// Null when the workspace is in no repository with an origin on this host,
 /// or its origin is not a form that can be sent without one.
-async fn workspace_origin(manifest: &Value) -> Value {
+pub(crate) async fn workspace_origin(manifest: &Value) -> Value {
     // One operation: its git commands share one reading in each checkout.
     let operation = Operation::new();
     let workspace = &manifest["details"]["workspaces"][0];
@@ -313,7 +313,8 @@ pub async fn import(core: &Core, host: &str, mut manifest: Value) -> Result<Valu
         .get(host)
         .map_or_else(|| host.to_owned(), |peer| peer.name.clone());
     let _naming = crate::worktree_cleanup::NAMING.lock().await;
-    let landing = landing(core, &manifest, &name).await;
+    let mut landing = landing(core, &manifest, &name).await;
+    let bundle = manifest["carry"]["bundle"].take();
     manifest["details"]["thread"]["setup"] = json!(Setup {
         state: SetupState::Failed,
         detail: landing.setup.detail.clone(),
@@ -331,7 +332,17 @@ pub async fn import(core: &Core, host: &str, mut manifest: Value) -> Result<Valu
         .context("joining the thread import")??
     };
     let thread = match landing.intent {
-        Some((intent, journal)) if outcome == crate::records::Import::Created => {
+        Some((mut intent, journal)) if outcome == crate::records::Import::Created => {
+            if let Some(encoded) = bundle.as_str() {
+                match crate::carry::keep_bundle(&core.state.root, &thread.id, encoded) {
+                    Ok(path) => intent["bundle"] = json!(path),
+                    Err(error) => {
+                        landing.setup.state = SetupState::Failed;
+                        landing.setup.detail =
+                            format!("Keeping the work that came along failed: {error:#}");
+                    }
+                }
+            }
             crate::workflow::begin_setup(core, &thread.id, intent, &journal, landing.setup)
                 .or_else(|error| {
                     let failed = Setup {
@@ -395,8 +406,13 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
             None,
         );
     };
+    let carried = manifest["carry"].is_object().then(|| &manifest["carry"]);
     let root = match checkout_of(core, url).await {
         Ok(Some(root)) => root,
+        Ok(None) if carried.is_some() => match crate::carry::place(core, url).await {
+            Ok(root) => root,
+            Err(error) => return failed(format!("{error:#}"), None),
+        },
         Ok(None) => {
             return failed(
                 format!(
@@ -410,21 +426,36 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
     let title = manifest["details"]["thread"]["title"]
         .as_str()
         .unwrap_or_default();
+    // A carried thread's repository may still have to be cloned there.
+    let here_already = Path::new(&root).is_dir();
+    let inspected = if here_already {
+        root.clone()
+    } else {
+        core.state.root.to_string_lossy().into_owned()
+    };
     let sandbox_policy =
         crate::team_sharing::load_sandboxed_git_check(&core.state.root, &core.state.store).await;
-    let risky_reason = crate::git::checkout_risky_git_config_reason(Path::new(&root), false).await;
-    if let Err(w2_reason) = crate::git::kernel_no_exec_supported()
+    let risky_reason = if here_already {
+        crate::git::checkout_risky_git_config_reason(Path::new(&root), false).await
+    } else {
+        None
+    };
+    if here_already
+        && let Err(w2_reason) = crate::git::kernel_no_exec_supported()
         && (risky_reason.is_some() || sandbox_policy.matches_async(None, &root, None).await)
     {
         return failed(risky_reason.unwrap_or(w2_reason), None);
     }
-    let branch = origin["branch"].as_str();
+    // Work on the default branch goes on under a name of its own.
+    let branch = origin["branch"]
+        .as_str()
+        .filter(|branch| carried.is_none_or(|work| work["default"].as_str() != Some(*branch)));
     if let Some(branch) = branch
         && (branch.starts_with('-')
             || crate::git::run_inspect(
                 &crate::machine::Machine,
                 &operation,
-                &root,
+                &inspected,
                 &["check-ref-format", "--branch", branch],
             )
             .await
@@ -436,7 +467,7 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
         );
     }
     let pushed = match branch {
-        Some(branch) => {
+        Some(branch) if carried.is_none() => {
             let refspec = format!("refs/heads/{branch}");
             let ls_args = ["ls-remote", "--heads", "origin", &refspec];
             let unsandboxed_guard = if risky_reason.is_some() {
@@ -469,7 +500,7 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
             };
             Some(res)
         }
-        None => None,
+        _ => None,
     };
     let settings = core.state.config.lock().worktrees.clone();
     let defaults = match crate::project::defaults(&root, branch.unwrap_or(title), &settings) {
@@ -506,13 +537,17 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
         }
         destination = format!("{}-{n}", defaults.destination);
     }
-    let listed = crate::git::run_inspect(
-        &crate::machine::Machine,
-        &operation,
-        &root,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )
-    .await;
+    let listed = if here_already {
+        crate::git::run_inspect(
+            &crate::machine::Machine,
+            &operation,
+            &root,
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        )
+        .await
+    } else {
+        Ok(String::new())
+    };
     let taken: HashSet<String> = match listed {
         Ok(listed) => listed
             .lines()
@@ -529,6 +564,30 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
             branch.to_owned()
         }
     };
+    if let Some(work) = carried {
+        let local = unused(branch.unwrap_or(&defaults.branch));
+        let intent = json!({
+            "operation": "carry",
+            "requestId": Uuid::new_v4().to_string(),
+            "cwd": destination,
+            "repository": root,
+            "url": url,
+            "branch": local,
+            "track": branch.filter(|_| work["pushed"] == true),
+            "head": work["head"],
+            "tip": work["tip"],
+            "needs": work["needs"],
+        });
+        let detail = if here_already {
+            format!("Laying out the work from {sender} on {local}")
+        } else {
+            format!("Cloning {url}, then laying out the work from {sender} on {local}")
+        };
+        return Landing {
+            setup: preparing(detail.clone()),
+            intent: Some((intent, detail)),
+        };
+    }
     let Some((branch, pushed)) = branch.zip(pushed) else {
         let branch = unused(&defaults.branch);
         return Landing {
@@ -606,7 +665,7 @@ fn create_intent(root: &str, destination: &str, branch: &str) -> (Value, String)
 
 /// The main checkout here, among the repositories this host's threads
 /// have worked in, whose origin is `url`.
-async fn checkout_of(core: &Core, url: &str) -> Result<Option<String>> {
+pub(crate) async fn checkout_of(core: &Core, url: &str) -> Result<Option<String>> {
     for project in crate::project::known(core)? {
         if let Ok(theirs) = crate::git::run_inspect(
             &crate::machine::Machine,
@@ -625,7 +684,7 @@ async fn checkout_of(core: &Core, url: &str) -> Result<Option<String>> {
 
 /// Whether two origin URLs name one repository: GitHub's in any form git
 /// accepts, any other up to a trailing `/` or `.git`.
-fn same_repository(a: &str, b: &str) -> bool {
+pub(crate) fn same_repository(a: &str, b: &str) -> bool {
     let (Some(a), Some(b)) = (
         crate::credentials::repository(a),
         crate::credentials::repository(b),
@@ -659,7 +718,7 @@ const CARRIED: [&str; 4] = ["/transcript", "/history", "/fullHistory", "/details
 /// queued messages name. A file that is gone is left out, as a preview here
 /// would miss it. Refuses, before reading more, files past what this
 /// machine can hold (`machine_memory::share`).
-fn pack(root: &Path, manifest: &mut Value) -> Result<()> {
+pub(crate) fn pack(root: &Path, manifest: &mut Value) -> Result<()> {
     let root = root.to_string_lossy().trim_end_matches('/').to_owned();
     let mut paths = BTreeSet::new();
     for pointer in CARRIED {

@@ -2819,6 +2819,7 @@ fn copying_fork(core: &Core, host: &str, id: &str) -> Result<crate::model::Threa
     fork.forked_from = Some(crate::model::ForkSource {
         thread_id: "source".into(),
         event_seq: 9,
+        moved: false,
     });
     fork.setup = Some(crate::model::Setup {
         state: crate::model::SetupState::Preparing,
@@ -9593,6 +9594,7 @@ async fn peer_plans_with_since_does_not_leak_private_rows() -> Result<()> {
         row.forked_from = Some(crate::model::ForkSource {
             thread_id: fx.private_owner.clone(),
             event_seq: 1,
+            moved: false,
         });
         store.save_thread(&row)?;
     }
@@ -10274,6 +10276,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
         child_row.forked_from = Some(crate::model::ForkSource {
             thread_id: fx.private_owner.clone(),
             event_seq: 1,
+            moved: false,
         });
         store.save_thread(&child_row)?;
         store.save_pr(
@@ -10985,6 +10988,7 @@ async fn every_peer_callable_workflow_op_withholds_private_data() -> Result<()> 
             | "ask_artifact_model"
             | "artifact_tool"
             | "pr_rundown"
+            | "carry_preview"
             | "start_voice_call"
             | "voice_talk"
             | "voice_transcribe"

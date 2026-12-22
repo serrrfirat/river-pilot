@@ -22,7 +22,7 @@ impl Events for Silent {
     }
 }
 
-fn core(root: &Path) -> Result<Core> {
+pub(crate) fn core(root: &Path) -> Result<Core> {
     core_with(root, Arc::new(Silent))
 }
 
@@ -53,7 +53,7 @@ fn core_with(root: &Path, events: Arc<dyn Events>) -> Result<Core> {
 }
 
 /// How a linked peer answers: as its daemon would, or refusing.
-enum Answer {
+pub(crate) enum Answer {
     Runs(WeakCore),
     /// Runs on the linked daemon, and keeps each request as it was sent and
     /// each answer as it came back.
@@ -110,17 +110,23 @@ impl crate::peers::Session for Link {
     }
 }
 
-fn host(core: &Core) -> String {
+pub(crate) fn host(core: &Core) -> String {
     core.state.store.lock().host.clone()
 }
 
 /// Links `from` to `to` under the name `name`, answering as `answer`,
 /// over a link `from` dialed.
-fn link(from: &Core, to: &Core, name: &str, answer: Answer, capabilities: Vec<&'static str>) {
+pub(crate) fn link(
+    from: &Core,
+    to: &Core,
+    name: &str,
+    answer: Answer,
+    capabilities: Vec<&'static str>,
+) {
     link_as(from, to, name, answer, capabilities, true);
 }
 
-fn link_as(
+pub(crate) fn link_as(
     from: &Core,
     to: &Core,
     name: &str,
@@ -143,7 +149,7 @@ fn link_as(
         .unwrap();
 }
 
-const HANDOFF: [&str; 2] = [
+pub(crate) const HANDOFF: [&str; 2] = [
     crate::session::HOSTS_CAPABILITY,
     crate::link::wire::THREAD_HANDOFF,
 ];
@@ -234,7 +240,7 @@ fn all(core: &Core) -> Result<Vec<String>> {
 }
 
 /// The threads `core` owns.
-fn owned(core: &Core) -> Result<Vec<String>> {
+pub(crate) fn owned(core: &Core) -> Result<Vec<String>> {
     let store = core.state.store.lock();
     Ok(store
         .threads()?
@@ -244,7 +250,7 @@ fn owned(core: &Core) -> Result<Vec<String>> {
         .collect())
 }
 
-fn texts(core: &Core, id: &str) -> Result<Vec<Value>> {
+pub(crate) fn texts(core: &Core, id: &str) -> Result<Vec<Value>> {
     rows(
         &core.state.store.lock().conn,
         "SELECT json_quote(json_extract(body,'$.text')) FROM items WHERE thread_id=?1 ORDER BY seq",
@@ -260,6 +266,7 @@ async fn fork_to(a: &Core, id: &str, item: Option<&str>, b: &Core) -> Result<Val
             id: id.into(),
             item: item.map(str::to_owned),
             host: host(b),
+            carry: false,
         },
     )
     .await
@@ -475,7 +482,7 @@ fn moving(core: &Core, id: &str, pending: bool) -> Result<()> {
     Ok(())
 }
 
-fn blank(core: &Core, title: &str) -> Result<String> {
+pub(crate) fn blank(core: &Core, title: &str) -> Result<String> {
     let id = Uuid::new_v4().to_string();
     core.state.store.lock().create(
         &id,
@@ -586,7 +593,7 @@ async fn a_moving_sender_still_learns_its_recipient_was_deleted_once_the_move_en
     Ok(())
 }
 
-fn git(cwd: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String> {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(cwd)
@@ -611,16 +618,16 @@ fn git(cwd: &Path, args: &[&str]) -> Result<String> {
 
 /// An origin with one commit on `main`, host a's checkout of it with a
 /// worktree on `branch` one commit ahead, and host b's own checkout.
-struct Repos {
+pub(crate) struct Repos {
     _dir: tempfile::TempDir,
-    origin: String,
-    origin_dir: std::path::PathBuf,
-    a_checkout: std::path::PathBuf,
-    a_worktree: std::path::PathBuf,
-    b_checkout: std::path::PathBuf,
+    pub(crate) origin: String,
+    pub(crate) origin_dir: std::path::PathBuf,
+    pub(crate) a_checkout: std::path::PathBuf,
+    pub(crate) a_worktree: std::path::PathBuf,
+    pub(crate) b_checkout: std::path::PathBuf,
 }
 
-fn repos(branch: &str, pushed: bool) -> Result<Repos> {
+pub(crate) fn repos(branch: &str, pushed: bool) -> Result<Repos> {
     let dir = tempfile::tempdir()?;
     let root =
         river_pilot_installer::ipc::strip_windows_verbatim(fs_err::canonicalize(dir.path())?);
@@ -673,7 +680,7 @@ fn repos(branch: &str, pushed: bool) -> Result<Repos> {
 }
 
 /// A thread on `repos`' worktree on host a.
-fn source_on(a: &Core, repos: &Repos, branch: &str) -> Result<String> {
+pub(crate) fn source_on(a: &Core, repos: &Repos, branch: &str) -> Result<String> {
     let common = repos.a_checkout.join(".git");
     source_in(
         a,
@@ -686,7 +693,7 @@ fn source_on(a: &Core, repos: &Repos, branch: &str) -> Result<String> {
 }
 
 /// Gives host b a thread on its checkout, so it knows the repository.
-fn knows_checkout(b: &Core, repos: &Repos) -> Result<()> {
+pub(crate) fn knows_checkout(b: &Core, repos: &Repos) -> Result<()> {
     let common = repos.b_checkout.join(".git");
     b.state.store.lock().create(
         &Uuid::new_v4().to_string(),

@@ -65,6 +65,9 @@ mod board_tests;
 pub mod briefs;
 #[cfg(test)]
 mod briefs_tests;
+pub mod carry;
+#[cfg(test)]
+mod carry_tests;
 /// ChatGPT sign-in, in a build whose `RIVER_PILOT_PROVIDER_SIGNIN` names `openai`
 /// (`build_settings.rs`).
 #[cfg(river_pilot_chatgpt_sign_in)]

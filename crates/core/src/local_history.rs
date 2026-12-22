@@ -182,7 +182,8 @@ fn history_entry(name: &str) -> bool {
         || name == crate::store::BOOT_STATE_FILE
         || TREES.contains(&name)
         || FILES.contains(&name)
-        || (name.starts_with("worktree-") && name.ends_with(".json"))
+        || (name.starts_with("worktree-")
+            && (name.ends_with(".json") || name.ends_with(crate::carry::BUNDLE)))
         || name.starts_with("replaced-")
         || name.starts_with("before-mac-move-")
         || name.starts_with("restoring-")

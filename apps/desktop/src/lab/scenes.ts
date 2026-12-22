@@ -771,6 +771,73 @@ function whereScene(down = false): Scene {
 }
 
 /**
+ * `where` with build-box as the cloud: a thread's menu continues it there, or brings one back,
+ * and Start a project asks where the first thread runs. One thread was already carried: the one
+ * it came from is closed and says where it goes on.
+ */
+function cloudScene(): Scene {
+  const base = whereScene();
+  const snapshot = base.commands.snapshot as StartupSnapshot;
+  const batch = base.commands.rows as Batch;
+  const config = { ...snapshot.config, cloud: { host: 'box-host' } };
+  const attach = base.backend.attach as typeof recorded.backend.attach;
+  const capabilities = [...attach.daemon.capabilities, 'thread_carry'];
+  const gone = snapshot.threads.find((thread) => thread.title === 'Fix formatDuration rounding')!;
+  const next = snapshot.threads.find((thread) => thread.title === 'Triage the flaky checkout e2e')!;
+  const carried = (thread: Thread): Thread =>
+    thread.id === gone.id
+      ? { ...thread, host: undefined, placement: 'retired' }
+      : thread.id === next.id
+        ? { ...thread, forkedFrom: { threadId: gone.id, eventSeq: 1, moved: true } }
+        : thread;
+  const preview = {
+    repository: 'https://github.com/example/tidewatch',
+    changed: 3,
+    unpushed: 2,
+    left: ['.env', 'certs/dev.pem'],
+    leftCount: 2,
+  };
+  const linked = base.backend.hosts as { hosts: { daemon?: object }[] };
+  return {
+    ...base,
+    about:
+      'Run in cloud (open with &app=next), with build-box chosen as the cloud: a thread’s menu continues it there or brings it back, the dialog says what goes along, and a closed thread says where it goes on. Start a project asks where the first thread runs.',
+    commands: {
+      ...base.commands,
+      snapshot: { ...snapshot, config, threads: snapshot.threads.map(carried) },
+      rows: {
+        ...batch,
+        entries: batch.entries.map((entry) =>
+          entry.row && [gone.id, next.id].includes(entry.key)
+            ? { ...entry, row: { ...entry.row, body: carried(entry.row.body as Thread) } }
+            : entry,
+        ),
+      },
+      act: ({ action }: { action: { action: string } }) =>
+        action.action === 'fork_to_host'
+          ? new Promise((_, refuse) =>
+              setTimeout(() => refuse(new Error('build-box has no room left on its disk')), 4000),
+            )
+          : null,
+    },
+    threads: Object.fromEntries(
+      snapshot.threads.map((thread) => [
+        thread.id,
+        { ...base.threads[thread.id], carry_preview: () => preview },
+      ]),
+    ),
+    backend: {
+      ...base.backend,
+      attach: { ...attach, daemon: { ...attach.daemon, capabilities } },
+      hosts: {
+        ...linked,
+        hosts: linked.hosts.map((link) => ({ ...link, daemon: { ...link.daemon, capabilities } })),
+      },
+    },
+  };
+}
+
+/**
  * The busy week with threads in no project: three quick asks started outside any project stand
  * on their own under Threads, after the projects, and one the Chief started sits under it.
  */
@@ -1558,6 +1625,7 @@ export const scenes = {
   loose: looseThreads(),
   where: whereScene(),
   'where-down': whereScene(true),
+  cloud: cloudScene(),
   schedules: schedulesScene(),
   'schedules-down': schedulesScene(true),
   'schedules-empty': {

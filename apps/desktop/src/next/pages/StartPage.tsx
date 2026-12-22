@@ -4,9 +4,10 @@ import { DEFAULT_CLONE_PARENT, repositoryName } from '../../CloneRepository';
 import { openFileDialog } from '../../fileDialog';
 import { isMac } from '../../keys';
 import { act } from '../../api';
-import { report, reportUnscoped } from '../../report';
+import { errorText, report, reportUnscoped } from '../../report';
 import { ModelChooser, ModelPill, type ModelChoice } from '../conversation/ModelMenu';
 import { createThread, send } from '../data/actions';
+import { startInCloud, thisComputer, useCloud, type Destination } from '../data/cloud';
 import type { Project } from '../data/model';
 import { go, goBack, openSettings } from '../data/route';
 import { useApp } from '../data/store';
@@ -31,6 +32,13 @@ interface Chosen {
 export function StartPage({ projects }: { projects: readonly Project[] }) {
   const config = useApp((state) => state.config);
   const home = useApp((state) => state.home);
+  const shown = useRef(true);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   const [chosen, setChosen] = useState<Chosen | null>(null);
   const [ask, setAsk] = useState('');
   // The first thread's model: the default for new threads until the user picks another.
@@ -40,8 +48,34 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
     effort: config.defaultEffort,
     contextWindow: null,
   };
+  const cloud = useCloud();
+  const [inCloud, setInCloud] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [problem, setProblem] = useState('');
+  // The cloud can go away while the page is open; Start says so rather than run it here.
+  const there = inCloud ? cloud : undefined;
   const start = () => {
-    if (!chosen) return;
+    if (!chosen || starting) return;
+    if (there) {
+      setStarting(true);
+      setProblem('');
+      startInCloud(
+        { cwd: chosen.path, model: runOn.model, effort: runOn.effort },
+        ask.trim(),
+        there.id,
+        runOn.contextWindow,
+      ).then(
+        (id) => {
+          if (shown.current) go({ page: 'thread', id }, { replace: true });
+        },
+        (error: unknown) => {
+          if (!shown.current) return reportUnscoped(error);
+          setStarting(false);
+          setProblem(errorText(error));
+        },
+      );
+      return;
+    }
     const { id, created } = createThread({
       cwd: chosen.path,
       model: runOn.model,
@@ -113,7 +147,18 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
               <div>
                 <div className="wp-head">
                   <span className="wp-label">First thread</span>
-                  {chosen && <RunsOn value={runOn} onChoose={setPicked} />}
+                  {chosen && (
+                    <RunsOn
+                      value={runOn}
+                      onChoose={setPicked}
+                      cloud={cloud}
+                      inCloud={!!there}
+                      onPlace={(next) => {
+                        setInCloud(next);
+                        setProblem('');
+                      }}
+                    />
+                  )}
                   {!chosen && (
                     <span className="wp-value">
                       <span className="muted">After the project</span>
@@ -131,6 +176,11 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
                       placeholder="What should it do first? Leave this empty to say it in the thread."
                       onChange={(event) => setAsk(event.target.value)}
                     />
+                    {problem && (
+                      <p className="sp-problem" role="alert">
+                        {problem}
+                      </p>
+                    )}
                     {!runOn.model && (
                       <p className="hint">
                         No model is chosen for new threads yet.{' '}
@@ -154,12 +204,23 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
             Cancel
           </button>
           <span className="st-note">
-            {chosen
-              ? 'Start makes the thread and opens it.'
-              : 'Pick a folder, or clone a repository.'}
+            {there && starting
+              ? `Sending the project’s work to ${there.name}…`
+              : there
+                ? `Runs on ${there.name}, with this folder’s unfinished work.`
+                : chosen
+                  ? 'Start makes the thread and opens it.'
+                  : 'Pick a folder, or clone a repository.'}
           </span>
-          <button className="btn lg pri" type="button" disabled={!chosen} onClick={start}>
-            Start <kbd>{isMac() ? '⌘↵' : 'Ctrl ↵'}</kbd>
+          <button
+            className="btn lg pri"
+            type="button"
+            disabled={!chosen || starting || !!there?.blocked}
+            aria-busy={starting}
+            onClick={start}
+          >
+            {starting && <span className="spin sm" />}
+            {starting ? 'Starting…' : 'Start'} <kbd>{isMac() ? '⌘↵' : 'Ctrl ↵'}</kbd>
           </button>
         </div>
       </div>
@@ -500,19 +561,55 @@ const baseName = (path: string) =>
     .split(/[/\\]/)
     .pop() || path;
 
-/** The model the first thread runs on, and its chooser, under what it should do. */
-function RunsOn({ value, onChoose }: { value: ModelChoice; onChoose(choice: ModelChoice): void }) {
+/**
+ * Where the first thread runs, once Settings names a cloud, and on what model: that computer's
+ * own models, since they are signed in there.
+ */
+function RunsOn({
+  value,
+  onChoose,
+  cloud,
+  inCloud,
+  onPlace,
+}: {
+  value: ModelChoice;
+  onChoose(choice: ModelChoice): void;
+  cloud: Destination | undefined;
+  inCloud: boolean;
+  onPlace(inCloud: boolean): void;
+}) {
+  const host = inCloud ? cloud?.id : undefined;
+  const here = thisComputer();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useDismiss(wrap, open, () => setOpen(false));
   return (
     <div className="sp-run" ref={wrap}>
       <span>Runs on</span>
-      <ModelPill host={undefined} value={value} open={open} onClick={() => setOpen(!open)} />
+      {cloud && (
+        <div className="seg sm" role="radiogroup" aria-label="Where it runs">
+          {[false, true].map((there) => (
+            <button
+              key={String(there)}
+              className={inCloud === there ? 'is-on' : ''}
+              type="button"
+              role="radio"
+              aria-checked={inCloud === there}
+              disabled={there && !!cloud.blocked && !inCloud}
+              title={there ? (cloud.blocked ?? `On ${cloud.name}`) : undefined}
+              onClick={() => onPlace(there)}
+            >
+              <Icon name={there ? 'cloud' : 'laptop'} size={13} />
+              {there ? 'Cloud' : here.replace('this', 'This')}
+            </button>
+          ))}
+        </div>
+      )}
+      <ModelPill host={host} value={value} open={open} onClick={() => setOpen(!open)} />
       {open && (
         <ModelChooser
           label="Model for the first thread"
-          host={undefined}
+          host={host}
           value={value}
           onChoose={(choice, done) => {
             onChoose(choice);

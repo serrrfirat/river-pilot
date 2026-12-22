@@ -234,6 +234,7 @@ impl Store {
         thread.forked_from = Some(ForkSource {
             thread_id: history_source.clone(),
             event_seq: boundary,
+            moved: false,
         });
         let workspace: Option<String> = tx
             .query_row(

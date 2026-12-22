@@ -408,6 +408,30 @@ thread titled `<title> (from <host>)`, forked at the common prefix so
 neither history is lost. A thread running locally refuses imports until it
 stops.
 
+### Continuing a thread in the cloud
+
+In the new app a thread can continue on another computer with its unfinished
+work. **Settings › Computers and phones › Cloud** picks which linked computer
+is "the cloud"; then **Continue in cloud…** in a thread's menu sends it there,
+**Continue on this Mac…** brings it back, and Start a project asks where the
+first thread runs. Both computers need a build with `thread_carry`.
+
+- The thread there has the whole conversation, the same title and its
+  scratchpad. The one here closes and links to it. A turn under way stops
+  first and picks up there; if the thread can't be sent, it resumes here.
+- Commits origin doesn't have and changes not committed yet travel as a Git
+  bundle (at most 256 MB), and the changes are uncommitted there too. Nothing
+  is pushed.
+- The other computer makes a worktree of its own checkout, on the same branch
+  name, with a number added when that branch is checked out there already.
+  Work on the default branch gets a branch of its own. With no checkout, it
+  clones the repository into `~/Projects` with its own Git sign-in.
+- Ignored files, and files named like keys (`.env`, `*.pem`, `id_ed25519` and
+  the like), stay. The dialog names the ones that look like keys.
+- A thread stays when it works for another thread, has open threads of its
+  own, keeps going on its own, has schedules or queued messages, or when its
+  folder isn't in a repository with an origin.
+
 ### Schedules on other hosts
 
 Work scheduled on a thread (the `schedule` tool,

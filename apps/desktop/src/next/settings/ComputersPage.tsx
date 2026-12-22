@@ -1,6 +1,7 @@
 import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { backend } from '../../api';
 import { useHostInstall, type HostFound, type HostStep } from '../../AddHost';
+import { DaemonCapabilities } from '../../hooks';
 import {
   hostMigration,
   isHostRefusal,
@@ -13,13 +14,14 @@ import {
 import { openWebUrl } from '../../openLink';
 import { errorText, reportUnscoped } from '../../report';
 import { setConfig } from '../data/actions';
+import { cloudLinks, cloudOf, useCarries } from '../data/cloud';
 import { HOST_MARKS, setHostMark, useHostMark } from '../data/hostMarks';
 import { useApp } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon, type IconName } from '../ui/icons';
 import { Sheet } from '../ui/Sheet';
 import { since } from '../ui/time';
-import { Group, Row, SettingsContext } from './parts';
+import { Group, Row, Select, SettingsContext } from './parts';
 
 /** A computer in the list: one this one links to over SSH, or one that linked to it. */
 interface Computer {
@@ -192,6 +194,7 @@ export function ComputersGroups() {
             </div>
           ))}
       </Group>
+      {!shared && <CloudGroup />}
       {allowed.length > 0 && (
         <Group title="Computers that reach this one" aside={`${allowed.length} allowed`}>
           {allowed.map((entry) => (
@@ -219,6 +222,51 @@ export function ComputersGroups() {
         />
       )}
     </>
+  );
+}
+
+/**
+ * What "the cloud" is: the linked computer "Continue in cloud" sends a thread to. The user picks
+ * it, since a linked laptop is no place to leave work running. An older host has no such setting.
+ */
+function CloudGroup() {
+  const hosts = useHosts();
+  const chosen = useApp((state) => state.config.cloud?.host);
+  const own = useContext(DaemonCapabilities);
+  if (!useCarries() || chosen === undefined) return null;
+  const links = cloudLinks(hosts);
+  const cloud = cloudOf(chosen, hosts, own);
+  const options = [
+    ['', 'Not chosen'] as const,
+    ...links.map((link) => [link.id!, link.name] as const),
+    ...(chosen && !links.some((link) => link.id === chosen)
+      ? [[chosen, 'A computer not linked now'] as const]
+      : []),
+  ];
+  return (
+    <Group title="Cloud">
+      <Row
+        id="cloud"
+        title="Continue in cloud on"
+        about={
+          !links.length && !chosen
+            ? 'Add a computer that stays on, such as a server, to continue threads there.'
+            : cloud?.blocked
+              ? `${cloud.blocked}. Threads can’t continue there until then.`
+              : cloud
+                ? `A thread you send to the cloud continues on ${cloud.name}, also while this computer sleeps.`
+                : 'Pick one that stays on, so a thread keeps working while this computer sleeps.'
+        }
+      >
+        <Select
+          label="Your cloud"
+          value={chosen}
+          options={options}
+          disabled={options.length < 2}
+          onChange={(host) => void setConfig({ cloud: { host } }).catch(reportUnscoped)}
+        />
+      </Row>
+    </Group>
   );
 }
 

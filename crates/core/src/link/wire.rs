@@ -514,6 +514,11 @@ pub const WINDOWS_PATHS: &str = "windows_paths";
 /// `fork_to_host` on its own threads.
 pub const THREAD_HANDOFF: &str = "thread_handoff";
 
+/// A daemon capability: it carries its own threads to another host with their
+/// unfinished work (`fork_to_host` with `carry`, `carry_preview`), and takes
+/// one so carried, cloning the repository when it has no checkout of it.
+pub const THREAD_CARRY: &str = "thread_carry";
+
 /// A daemon capability: it persists, validates, and enforces extension-owned
 /// `Thread.flags` on `set_flag`, `create`, `import`, remote `warp spawn`, and
 /// `fork_to_host`.
@@ -664,11 +669,12 @@ pub const TEAM_SHARING_PEERS: &str = "team_sharing_peers";
 
 /// Capabilities that require a mutual `Actor::Peer` session and are withheld
 /// from one-way shared-daemon client links.
-pub const PEER_ONLY_CAPABILITIES: [&str; 13] = [
+pub const PEER_ONLY_CAPABILITIES: [&str; 14] = [
     ATTACHMENT_SLICE,
     HOST_RUN,
     ROOT_WARP_MOVES,
     THREAD_HANDOFF,
+    THREAD_CARRY,
     PEER_ANSWER,
     PEER_AGENT_READS,
     PHONE_PAIR_OFFER,
