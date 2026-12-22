@@ -110,7 +110,7 @@ export function fromTurns(
 }
 
 /** A row drops the copy of an item's text its `message` holds; this puts it back. */
-function withText(entry: Omit<Item, 'threadId'>): Item['message'] {
+export function withText(entry: Omit<Item, 'threadId'>): Item['message'] {
   const { message } = entry;
   if (!message) return message;
   if (message.type === 'text' || message.type === 'request')

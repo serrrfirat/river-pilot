@@ -30,7 +30,7 @@ import { ArtifactCard } from '../artifacts/ArtifactCard';
 import { besideOf, BROWSER, openBeside } from '../artifacts/beside';
 import { madeDocument } from '../artifacts/library';
 import { askInBranch, forkThread } from '../data/actions';
-import { isWorking, titleOf } from '../data/model';
+import { chiefOf, isWorking, titleOf } from '../data/model';
 import { markSending } from '../data/sending';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
@@ -45,6 +45,7 @@ import { asksLast } from './asks';
 import { RetryMenu } from './ModelMenu';
 import { branchPoints, type BranchPoint } from './branches';
 import { HeldMessage } from './HeldMessage';
+import { useEarlier } from './useEarlier';
 import { WorkFold } from './WorkFold';
 import { foldTalk, isTalk, talkItems, type TalkRun } from './talk';
 import { TalkFold } from './TalkFold';
@@ -139,14 +140,33 @@ export const Conversation = memo(function Conversation({
         })
       : 'none';
   const working = isWorking(thread);
-  // A captain's orders come from the thread it answers to, and its reports go back there.
-  const caller =
-    speaker === 'captain' ? (thread.reportsTo ?? thread.parent ?? undefined) : undefined;
+  // A thread's orders come from the ones it answers to, and its reports go back there. The Chief
+  // is always one: a thread on another computer isn't marked as reporting to it.
+  const chief = chiefOf(threads)?.id;
+  const { reportsTo, parent } = thread;
+  const callers = useMemo(
+    () => new Set([chief, reportsTo, parent].filter((id): id is string => !!id)),
+    [chief, reportsTo, parent],
+  );
+  // What was said before the loaded items, in brief, until they load.
+  const earlier = useEarlier(thread.id, history.loaded ? history.before : undefined);
+  const brief = useMemo(() => {
+    const held = new Set(items.map((item) => item.id));
+    return earlier.items.filter((item) => !held.has(item.id));
+  }, [earlier.items, items]);
+  const briefly = useMemo(() => new Set(brief.map((item) => item.id)), [brief]);
+  const all = useMemo(
+    () =>
+      brief.length
+        ? [...brief, ...items].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity))
+        : items,
+    [brief, items],
+  );
   // Between the user and the Chief, what threads say to each other folds away: one quiet line
   // for each stretch of it, which opens on asking.
   const entries = useMemo(
-    () => asksLast(foldTalk(groupWork(items, working), speaker, caller)),
-    [items, working, speaker, caller],
+    () => asksLast(foldTalk(groupWork(all, working), speaker, callers)),
+    [all, working, speaker, callers],
   );
   // Questions sit at their turn's end; what the turn does now is the entry before them.
   const latestEntry = entries.findLast(
@@ -220,9 +240,10 @@ export const Conversation = memo(function Conversation({
       [...items]
         .reverse()
         .find(
-          (item) => item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker, caller),
+          (item) =>
+            item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker, callers),
         )?.id,
-    [items, speaker, caller],
+    [items, speaker, callers],
   );
 
   const branches = useMemo(
@@ -253,8 +274,23 @@ export const Conversation = memo(function Conversation({
     kept.current = element.scrollTop;
     size.current = { width: element.clientWidth, height: element.clientHeight };
   }, []);
-  // Where the user read when earlier messages landed above.
-  const reading = useRef<{ top: number; height: number } | null>(null);
+  // What the user read when earlier messages landed: the entry at the top of the view, and where.
+  const reading = useRef<{ entry?: Element; at: number; top: number; height: number } | null>(null);
+  const landing = useCallback(() => {
+    const element = scroller.current;
+    if (!element) return;
+    const edge = element.getBoundingClientRect().top;
+    const entry = [...(element.firstElementChild?.children ?? [])].find(
+      (each) =>
+        each.getBoundingClientRect().bottom > edge && !each.matches('.conv-note, .hist-mark'),
+    );
+    reading.current = {
+      entry,
+      at: entry?.getBoundingClientRect().top ?? 0,
+      top: element.scrollTop,
+      height: element.scrollHeight,
+    };
+  }, []);
   // Keeps to the latest while the user is there: after each change, and on open. Elsewhere,
   // earlier messages land above and the view stays where the user reads.
   useLayoutEffect(() => {
@@ -263,25 +299,34 @@ export const Conversation = memo(function Conversation({
     reading.current = null;
     if (!element) return;
     if (pinned.current) keepLatest(element);
-    else if (place) element.scrollTop = place.top + (element.scrollHeight - place.height);
+    else if (place)
+      element.scrollTop =
+        place.top +
+        (place.entry?.isConnected
+          ? place.entry.getBoundingClientRect().top - place.at
+          : element.scrollHeight - place.height);
   }, [entries, pending, history.before, keepLatest]);
   const { load, loaded, loading, error } = history;
   const more = loaded && history.before !== null;
-  const loadEarlier = useCallback(() => {
-    void load(() => {
-      const element = scroller.current;
-      if (element) reading.current = { top: element.scrollTop, height: element.scrollHeight };
-    });
-  }, [load]);
+  const loadEarlier = useCallback(() => void load(landing), [load, landing]);
+  // Where the loaded items begin, under what shows in brief.
+  const mark = useRef<HTMLDivElement>(null);
+  const { more: moreBrief, read: readBrief } = earlier;
   // A page of history is a count of steps, and most steps don't show: a long turn's page can
   // hold next to nothing to read, and too little to scroll. So earlier pages load for as long as
-  // the view is near the top of what shows, not only when the user scrolls there.
+  // the view is near the top of what they show, not only when the user scrolls there. What was
+  // said shows in brief meanwhile.
   const fill = useCallback(() => {
     const element = scroller.current;
     // An element with no height is not on screen, and would never fill.
-    if (!element?.clientHeight || !more || loading || error) return;
-    if (element.scrollTop < NEAR_TOP) loadEarlier();
-  }, [more, loading, error, loadEarlier]);
+    if (!element?.clientHeight) return;
+    if (moreBrief && element.scrollTop < NEAR_TOP) readBrief(landing);
+    if (!more || loading || error) return;
+    const above = mark.current
+      ? element.getBoundingClientRect().top - mark.current.getBoundingClientRect().top
+      : element.scrollTop;
+    if (above < NEAR_TOP) loadEarlier();
+  }, [more, loading, error, loadEarlier, moreBrief, readBrief, landing]);
   useEffect(() => fill(), [fill, entries, history.before]);
   // What went wrong is for the log; the conversation only offers to try again.
   useEffect(() => {
@@ -386,6 +431,18 @@ export const Conversation = memo(function Conversation({
     }
     return starts;
   }, [shown]);
+  // The first entry of the loaded items, when some before it show in brief.
+  const begins = useMemo(() => {
+    if (!briefly.size) return undefined;
+    const last = shown.findLastIndex((entry) =>
+      entry.kind === 'talk'
+        ? talkItems(entry as TalkRun).some((item) => briefly.has(item.id))
+        : briefly.has(entry.id),
+    );
+    return shown[last + 1]?.id ?? 'end';
+  }, [shown, briefly]);
+  const markOf = (id: string) =>
+    begins === id ? <div className="hist-mark" ref={mark} aria-hidden="true" /> : null;
   const dayOf = (id: string) => {
     const label = days.get(id);
     return label ? (
@@ -402,8 +459,8 @@ export const Conversation = memo(function Conversation({
           <CodeHeader value>
             <div className="th-body tail" ref={scroller} onScroll={onScroll}>
               <div className="th-col">
-                {loading && !items.length && <p className="conv-note">Opening…</p>}
-                {more && !error && items.length > 0 && (
+                {loading && !all.length && <p className="conv-note">Opening…</p>}
+                {more && !error && !brief.length && items.length > 0 && (
                   // Its place is kept while nothing loads, so the messages under it don't move.
                   <p
                     className="conv-note"
@@ -426,6 +483,7 @@ export const Conversation = memo(function Conversation({
                   if (entry.kind === 'talk')
                     return (
                       <Fragment key={entry.id}>
+                        {markOf(entry.id)}
                         {dayOf(entry.id)}
                         <TalkFold run={entry as TalkRun} names={names} cwd={thread.cwd} />
                       </Fragment>
@@ -434,6 +492,7 @@ export const Conversation = memo(function Conversation({
                     const answer = owners?.get(entry.id);
                     return (
                       <Fragment key={entry.id}>
+                        {markOf(entry.id)}
                         {dayOf(entry.id)}
                         <WorkFold
                           run={entry as WorkRun}
@@ -449,6 +508,7 @@ export const Conversation = memo(function Conversation({
                   const item = entry as Item;
                   return (
                     <Fragment key={item.id}>
+                      {markOf(item.id)}
                       {dayOf(item.id)}
                       <Entry
                         item={item}
@@ -459,6 +519,7 @@ export const Conversation = memo(function Conversation({
                         cwd={thread.cwd}
                         references={references}
                         latest={item.id === lastAnswer}
+                        brief={briefly.has(item.id)}
                         branch={branches.get(item.id)}
                         branching={branching === item.id}
                         onBranch={branch}
@@ -478,6 +539,7 @@ export const Conversation = memo(function Conversation({
                     </Fragment>
                   );
                 })}
+                {markOf('end')}
                 {pending.map((send) => {
                   const { item, state } = send;
                   const words = <MyWords item={item} cwd={thread.cwd} references={references} />;
@@ -518,7 +580,7 @@ export const Conversation = memo(function Conversation({
                       </span>
                     </div>
                   ))}
-                {!items.length && !pending.length && history.loaded && !before && (
+                {!all.length && !pending.length && history.loaded && !before && (
                   <p className="conv-note">
                     {!history.stale
                       ? 'Nothing here yet. Say what you need below.'
@@ -583,6 +645,11 @@ function MyWords({
   );
 }
 
+/** A message's buttons. One shown in brief keeps their place, so nothing moves as it loads. */
+function Bar({ brief, children }: { brief: boolean; children: ReactNode }) {
+  return brief ? <div className="bar-brief">{children}</div> : children;
+}
+
 interface BranchOptions {
   model?: string;
   attachments?: Item['attachments'];
@@ -597,6 +664,7 @@ function Entry({
   cwd,
   references,
   latest,
+  brief,
   branch,
   branching,
   onBranch,
@@ -612,6 +680,8 @@ function Entry({
   cwd: string;
   references: ReturnType<typeof useThreadReferences>;
   latest: boolean;
+  /** Shown before the item itself loads, perhaps cut short: nothing to copy or act on yet. */
+  brief: boolean;
   branch?: BranchPoint;
   branching: boolean;
   onBranch(key: string, before: string | undefined, text: string, options: BranchOptions): void;
@@ -641,12 +711,14 @@ function Entry({
             From {from}
           </small>
           <MyWords item={item} cwd={cwd} references={references} />
-          <MeBar text={item.text} at={item.at} />
+          <Bar brief={brief}>
+            <MeBar text={item.text} at={item.at} />
+          </Bar>
         </div>
       );
     }
     case 'user': {
-      const from = item.from && names[item.from];
+      const from = item.from && (names[item.from] ?? 'another thread');
       if (editing && branch)
         return (
           <EditBox
@@ -667,11 +739,13 @@ function Entry({
             </small>
           )}
           <MyWords item={item} cwd={cwd} references={references} />
-          <MeBar
-            text={userMessageText(item)}
-            at={item.at}
-            onEdit={branch ? () => setEditing(true) : undefined}
-          />
+          <Bar brief={brief}>
+            <MeBar
+              text={userMessageText(item)}
+              at={item.at}
+              onEdit={branch ? () => setEditing(true) : undefined}
+            />
+          </Bar>
         </div>
       );
     }
@@ -691,16 +765,18 @@ function Entry({
               </div>
               <div className="say-t md-body">{body}</div>
               {!streaming && (
-                <AnswerBar
-                  thread={thread}
-                  text={item.text}
-                  at={item.at}
-                  latest={latest}
-                  retrying={branching}
-                  onRetry={retry}
-                  onQuote={onQuote}
-                  work={work}
-                />
+                <Bar brief={brief}>
+                  <AnswerBar
+                    thread={thread}
+                    text={item.text}
+                    at={item.at}
+                    latest={latest}
+                    retrying={branching}
+                    onRetry={retry}
+                    onQuote={onQuote}
+                    work={work}
+                  />
+                </Bar>
               )}
             </div>
           </div>
@@ -713,17 +789,19 @@ function Entry({
             {body}
           </div>
           {!streaming && (
-            <AnswerBar
-              thread={thread}
-              text={item.text}
-              at={item.at}
-              latest={latest}
-              retrying={branching}
-              onRetry={retry}
-              onQuote={onQuote}
-              onFork={onFork}
-              work={work}
-            />
+            <Bar brief={brief}>
+              <AnswerBar
+                thread={thread}
+                text={item.text}
+                at={item.at}
+                latest={latest}
+                retrying={branching}
+                onRetry={retry}
+                onQuote={onQuote}
+                onFork={onFork}
+                work={work}
+              />
+            </Bar>
           )}
         </>
       );

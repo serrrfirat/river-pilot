@@ -14,6 +14,7 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) })
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 const AT = '2026-12-20T15:54:00.000Z';
+const CHIEF = new Set(['chief']);
 const later = (seconds: number) => new Date(Date.parse(AT) + seconds * 1000).toISOString();
 
 const chief = {
@@ -74,25 +75,27 @@ it('tells talk between threads from talk with the user', () => {
   // A worker's own task and its answer to it are its conversation; reports to it are not.
   expect(isTalk(request('chief', 'Fix the retries'), 'worker')).toBe(false);
   expect(isTalk(answer('Fixed', { to: 'chief' }), 'worker')).toBe(false);
-  expect(isTalk(report('chief', 'FYI'), 'worker')).toBe(true);
+  expect(isTalk(report('w2', 'FYI'), 'worker', CHIEF)).toBe(true);
+  // What the Chief relays to it is part of its orders.
+  expect(isTalk(report('chief', 'Firat says go'), 'worker', CHIEF)).toBe(false);
 });
 
 it("keeps a captain's orders and reports with the thread it answers to", () => {
   // The Chief started the captain: its orders and the captain's reports are the conversation.
-  expect(isTalk(request('chief', 'Run /warp-captain for Evals'), 'captain', 'chief')).toBe(false);
-  expect(isTalk(answer('Evals is verified', { to: 'chief' }), 'captain', 'chief')).toBe(false);
-  expect(isTalk(report('chief', 'Firat approves more agents'), 'captain', 'chief')).toBe(false);
+  expect(isTalk(request('chief', 'Run /warp-captain for Evals'), 'captain', CHIEF)).toBe(false);
+  expect(isTalk(answer('Evals is verified', { to: 'chief' }), 'captain', CHIEF)).toBe(false);
+  expect(isTalk(report('chief', 'Firat approves more agents'), 'captain', CHIEF)).toBe(false);
   // Its workers' reports, what it hears from watching them, and ticks fold away.
-  expect(isTalk(report('w1', 'Review found nothing'), 'captain', 'chief')).toBe(true);
+  expect(isTalk(report('w1', 'Review found nothing'), 'captain', CHIEF)).toBe(true);
   const watched = item({ kind: 'peer', from: 'chief', text: 'Settled', peer: { kind: 'watch' } });
-  expect(isTalk(watched, 'captain', 'chief')).toBe(true);
-  expect(isTalk(request('w1', 'May I?'), 'captain', 'chief')).toBe(true);
-  expect(isTalk(answer('Yes', { to: 'w1' }), 'captain', 'chief')).toBe(true);
-  expect(isTalk(item({ kind: 'user', text: 'tick', scheduled: true }), 'captain', 'chief')).toBe(
+  expect(isTalk(watched, 'captain', CHIEF)).toBe(true);
+  expect(isTalk(request('w1', 'May I?'), 'captain', CHIEF)).toBe(true);
+  expect(isTalk(answer('Yes', { to: 'w1' }), 'captain', CHIEF)).toBe(true);
+  expect(isTalk(item({ kind: 'user', text: 'tick', scheduled: true }), 'captain', CHIEF)).toBe(
     true,
   );
   // The Chief's own conversation still folds it all.
-  expect(isTalk(request('chief', 'Run it'), 'chief', 'chief')).toBe(true);
+  expect(isTalk(request('chief', 'Run it'), 'chief', CHIEF)).toBe(true);
 });
 
 it('folds each stretch of talk, leaving the work before an answer with that answer', () => {

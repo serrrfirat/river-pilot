@@ -150,6 +150,16 @@
 }
 
 /* the conversation */
+/* where the loaded messages begin under those shown in brief: measured, never seen, and it takes
+   back the column's gap so it holds no space */
+.rp .hist-mark {
+  height: 0;
+  margin-top: -16px;
+}
+.rp .bar-brief {
+  display: contents;
+  visibility: hidden;
+}
 .rp .conv-note {
   margin: 8px auto;
   font-size: 13.5px;

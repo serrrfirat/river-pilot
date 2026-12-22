@@ -6662,7 +6662,8 @@
   left: 0;
   right: auto;
 }
-.rp .me > .me-b {
+.rp .me > .me-b,
+.rp .me > .bar-brief > .me-b {
   min-height: 28px;
   margin: -2px -6px -6px 0;
   justify-content: flex-end;

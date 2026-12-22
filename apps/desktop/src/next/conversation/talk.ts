@@ -16,16 +16,21 @@ export interface TalkRun {
 /** Who a conversation belongs to: the Chief and captains run other threads; a worker does the work. */
 export type Listener = 'chief' | 'captain' | 'worker';
 
+/** The threads one answers to: whatever passed with them is its own conversation. */
+export type Callers = ReadonlySet<string>;
+
 /**
- * Whether `item` passed between threads rather than between the thread and the user. A worker's
- * conversation keeps the requests it was given and its answers to them, which are its work; the
- * Chief's keeps only what was said with the user. A captain's keeps that and what passed with
- * `caller`, the thread it answers to (most often the Chief): its orders, the notes it relays from
- * the user, and the captain's reports back. Without those a captain the Chief started has next to
- * nothing of its own to show. Its workers' reports, and what it hears from watching them, fold.
+ * Whether `item` passed between threads rather than between the thread and the user. The Chief's
+ * conversation keeps only what was said with the user. A captain's keeps that and what passed
+ * with its `callers`, the threads it answers to (the Chief, and the one it reports to): its
+ * orders, the notes they relay from the user, and its reports back. Without those a captain the
+ * Chief started has next to nothing of its own to show. A worker's keeps the same, and every
+ * request it was given with its answer, which are its work. Reports from threads under it, and
+ * what it hears from watching them, fold.
  */
-export function isTalk(item: Item, listener: Listener, caller?: string): boolean {
-  const withCaller = listener === 'captain' && !!caller && (item.from ?? item.to) === caller;
+export function isTalk(item: Item, listener: Listener, callers?: Callers): boolean {
+  const other = item.from ?? item.to;
+  const withCaller = listener !== 'chief' && !!other && !!callers?.has(other);
   if (item.kind === 'peer') return !withCaller || item.peer?.kind === 'watch';
   if (listener === 'worker') return false;
   if (item.kind === 'user') return !!item.scheduled || (!!item.from && !withCaller);
@@ -42,7 +47,7 @@ export function isTalk(item: Item, listener: Listener, caller?: string): boolean
 export function foldTalk(
   entries: readonly (Item | WorkRun)[],
   listener: Listener,
-  caller?: string,
+  callers?: Callers,
 ): (Item | WorkRun | TalkRun)[] {
   const out: (Item | WorkRun | TalkRun)[] = [];
   let run: TalkRun | null = null;
@@ -66,7 +71,7 @@ export function foldTalk(
       continue;
     }
     const item = entry as Item;
-    if (isTalk(item, listener, caller)) {
+    if (isTalk(item, listener, callers)) {
       if (run) run.entries.push(item);
       else run = { kind: 'talk', id: `talk-${item.id}`, entries: [item] };
       continue;

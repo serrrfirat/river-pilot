@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invoke } from '@tauri-apps/api/core';
 import { Conversation, type Speaker } from '../src/next/conversation/Conversation';
+import { DaemonCapabilities } from '../src/hooks';
 import { appStore } from '../src/next/data/store';
 import type { Item, Thread } from '../src/types';
 
@@ -21,6 +22,10 @@ let root: ReturnType<typeof createRoot>;
 let stored: Item[] = [];
 let reads: (number | undefined)[] = [];
 let failing = false;
+/** The host's `turns` rows, and what holds its pages of items back. */
+let turns: { key: string; entries: unknown[] }[] | undefined;
+let pulls: (number | undefined)[] = [];
+let gate: Promise<void> | undefined;
 const tops = new WeakMap<Element, number>();
 
 const isScroller = (element: Element) => element.classList.contains('th-body');
@@ -53,8 +58,24 @@ beforeEach(() => {
   });
   reads = [];
   failing = false;
+  turns = undefined;
+  pulls = [];
+  gate = undefined;
   vi.mocked(invoke).mockImplementation(async (name: string, args?: unknown) => {
+    if (name === 'pull' && turns) {
+      const { before } = (args as { args: { before?: number } }).args;
+      pulls.push(before);
+      const older = turns.filter(({ key }) => before === undefined || JSON.parse(key)[1] < before);
+      const row = older.at(-1);
+      return {
+        entries: row
+          ? [{ seq: 1, tbl: 'turns', key: row.key, row: { body: { entries: row.entries } } }]
+          : [],
+        before: older.length > 1 ? JSON.parse(row!.key)[1] : null,
+      };
+    }
     if (name !== 'transcript_page') return null;
+    await gate;
     const { threadId, before } = args as { threadId: string; before?: number };
     reads.push(before);
     if (failing && before !== undefined) throw new Error('link dropped');
@@ -111,7 +132,11 @@ async function open(id: string, speaker: Speaker) {
   } as Thread;
   appStore.set({ threads: [thread], items: [] });
   await act(async () => {
-    root.render(<Conversation thread={thread} speaker={speaker} />);
+    root.render(
+      <DaemonCapabilities value={turns ? ['pull'] : []}>
+        <Conversation thread={thread} speaker={speaker} />
+      </DaemonCapabilities>,
+    );
   });
   await settle();
 }
@@ -185,4 +210,39 @@ it('offers to try again when earlier messages do not load, and stops asking on i
   await settle();
   expect(host.textContent).toContain('Add the security gate.');
   expect(host.textContent).not.toContain('didn’t load');
+});
+
+const copies = () =>
+  [...host.querySelectorAll('[aria-label="Copy"]')].filter((each) => !each.closest('.bar-brief'));
+
+it('shows what was said at once, in brief, and whole once the steps load', async () => {
+  const whole = `Add the security gate. ${'Every release must pass it. '.repeat(60)}To the end.`;
+  history('remote', [
+    { kind: 'user', text: whole },
+    { kind: 'assistant', text: 'I will start with the audit.' },
+    ...steps(350),
+  ]);
+  const [asked, said] = stored;
+  turns = [
+    {
+      key: '["remote",1]',
+      entries: [{ ...asked, text: whole.slice(0, 1024), textBytes: whole.length }, said],
+    },
+    { key: '["remote",3]', entries: [{ kind: 'work', id: 'w', seq: 3, through: 352 }] },
+  ];
+  let open_ = () => {};
+  gate = new Promise((resolve) => (open_ = resolve));
+  await open('remote', 'worker');
+  // Not one page of steps has come over the link yet.
+  expect(host.textContent).toContain('Add the security gate.');
+  expect(host.textContent).toContain('I will start with the audit.');
+  expect(host.textContent).not.toContain('To the end.');
+  expect(copies()).toHaveLength(0);
+  expect(pulls).toEqual([undefined, 3]);
+
+  open_();
+  await settle();
+  expect(host.textContent).toContain('To the end.');
+  expect(host.textContent?.split('I will start with the audit.')).toHaveLength(2);
+  expect(copies()).not.toHaveLength(0);
 });
