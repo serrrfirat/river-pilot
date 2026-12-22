@@ -62,12 +62,14 @@ const STATUS_WORDS = {
   delegating: 'Waiting on its threads',
 } as const;
 const AT_BOTTOM = 24;
+/** How near the top of what is loaded the view comes before earlier messages load. */
+const NEAR_TOP = 400;
 
 /**
  * A thread's conversation as the Claude app reads: the user's messages on
  * the right, the thread's answers in full width, and the work between them
- * folded into one line each. Earlier history loads as the user scrolls up;
- * the view keeps to the latest while it is there.
+ * folded into one line each. Earlier history loads until it fills the view,
+ * then as the user scrolls up; the view keeps to the latest while it is there.
  */
 export const Conversation = memo(function Conversation({
   thread,
@@ -251,22 +253,52 @@ export const Conversation = memo(function Conversation({
     kept.current = element.scrollTop;
     size.current = { width: element.clientWidth, height: element.clientHeight };
   }, []);
-  // Keeps to the latest while the user is there: after each change, and on open.
+  // Where the user read when earlier messages landed above.
+  const reading = useRef<{ top: number; height: number } | null>(null);
+  // Keeps to the latest while the user is there: after each change, and on open. Elsewhere,
+  // earlier messages land above and the view stays where the user reads.
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element && pinned.current) keepLatest(element);
-  }, [entries, pending, keepLatest]);
+    const place = reading.current;
+    reading.current = null;
+    if (!element) return;
+    if (pinned.current) keepLatest(element);
+    else if (place) element.scrollTop = place.top + (element.scrollHeight - place.height);
+  }, [entries, pending, history.before, keepLatest]);
+  const { load, loaded, loading, error } = history;
+  const more = loaded && history.before !== null;
+  const loadEarlier = useCallback(() => {
+    void load(() => {
+      const element = scroller.current;
+      if (element) reading.current = { top: element.scrollTop, height: element.scrollHeight };
+    });
+  }, [load]);
+  // A page of history is a count of steps, and most steps don't show: a long turn's page can
+  // hold next to nothing to read, and too little to scroll. So earlier pages load for as long as
+  // the view is near the top of what shows, not only when the user scrolls there.
+  const fill = useCallback(() => {
+    const element = scroller.current;
+    // An element with no height is not on screen, and would never fill.
+    if (!element?.clientHeight || !more || loading || error) return;
+    if (element.scrollTop < NEAR_TOP) loadEarlier();
+  }, [more, loading, error, loadEarlier]);
+  useEffect(() => fill(), [fill, entries, history.before]);
+  // What went wrong is for the log; the conversation only offers to try again.
+  useEffect(() => {
+    if (error) reportUnscoped(error);
+  }, [error]);
   // ...and when the column changes size, as when an artifact opens beside it or a picture loads.
   useEffect(() => {
     const element = scroller.current;
     if (!element || typeof ResizeObserver === 'undefined') return;
     const keep = new ResizeObserver(() => {
       if (pinned.current) keepLatest(element);
+      fill();
     });
     keep.observe(element);
     if (element.firstElementChild) keep.observe(element.firstElementChild);
     return () => keep.disconnect();
-  }, [keepLatest]);
+  }, [keepLatest, fill]);
   const onScroll = useCallback(() => {
     const element = scroller.current;
     if (!element) return;
@@ -280,19 +312,8 @@ export const Conversation = memo(function Conversation({
       element.scrollHeight - element.scrollTop - element.clientHeight < AT_BOTTOM;
     pinned.current = bottom;
     setAway(!bottom);
-    if (element.scrollTop < 400 && history.before !== null && !history.loading) {
-      const height = element.scrollHeight;
-      const top = element.scrollTop;
-      void history
-        .load(() => {
-          // Earlier messages land above: the view stays where the user reads.
-          requestAnimationFrame(() => {
-            element.scrollTop = top + (element.scrollHeight - height);
-          });
-        })
-        .catch(reportUnscoped);
-    }
-  }, [history, keepLatest]);
+    fill();
+  }, [fill, keepLatest]);
 
   // Work the user asked an answer for opens where they read: above that answer, in view.
   const revealing = useRef<string | null>(null);
@@ -381,7 +402,25 @@ export const Conversation = memo(function Conversation({
           <CodeHeader value>
             <div className="th-body tail" ref={scroller} onScroll={onScroll}>
               <div className="th-col">
-                {history.loading && !items.length && <p className="conv-note">Opening…</p>}
+                {loading && !items.length && <p className="conv-note">Opening…</p>}
+                {more && !error && items.length > 0 && (
+                  // Its place is kept while nothing loads, so the messages under it don't move.
+                  <p
+                    className="conv-note"
+                    role={loading ? 'status' : undefined}
+                    style={{ visibility: loading ? 'visible' : 'hidden' }}
+                  >
+                    Loading earlier messages…
+                  </p>
+                )}
+                {error && (
+                  <p className="conv-note" role="status">
+                    {loaded ? 'Earlier messages didn’t load.' : 'The messages didn’t load.'}{' '}
+                    <button className="link" type="button" onClick={loadEarlier}>
+                      Try again
+                    </button>
+                  </p>
+                )}
                 {before}
                 {shown.map((entry) => {
                   if (entry.kind === 'talk')
@@ -480,7 +519,13 @@ export const Conversation = memo(function Conversation({
                     </div>
                   ))}
                 {!items.length && !pending.length && history.loaded && !before && (
-                  <p className="conv-note">Nothing here yet. Say what you need below.</p>
+                  <p className="conv-note">
+                    {!history.stale
+                      ? 'Nothing here yet. Say what you need below.'
+                      : history.stale.state === 'offline'
+                        ? `${history.stale.host} isn’t answering. The messages show once it does.`
+                        : `Getting the messages from ${history.stale.host}…`}
+                  </p>
                 )}
                 <div className="jump-w">
                   <button

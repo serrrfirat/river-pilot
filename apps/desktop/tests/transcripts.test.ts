@@ -2302,3 +2302,38 @@ describe('startup metadata', () => {
     expect(state.items).toHaveLength(3);
   });
 });
+
+it('reads the older page asked for between rereads that never stop', async () => {
+  const stored = Array.from(
+    { length: 250 },
+    (_, index) =>
+      ({
+        id: `s${index + 1}`,
+        threadId: 'linked',
+        kind: 'user',
+        state: 'complete',
+        text: '',
+        seq: index + 1,
+      }) as Item,
+  );
+  const reads: (number | undefined)[] = [];
+  const cache = createTranscriptCache(async (threadId, before) => {
+    reads.push(before);
+    await Promise.resolve();
+    // The owner's log moves during every read, so each one asks for the next.
+    if (reads.length > 1 && reads.length < 12) cache.reread([threadId], true);
+    const upTo = stored.filter((item) => before === undefined || item.seq! < before);
+    const items = upTo.slice(-100);
+    return { threadId, items, before: upTo.length > items.length ? items[0].seq! : null };
+  });
+  cache.subscribe('linked', () => {});
+  await cache.ensure('linked', []);
+  cache.reread(['linked'], true);
+  void cache.earlier('linked');
+  await vi.waitFor(() => expect(reads.length).toBeGreaterThan(10));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reads.slice(0, 4)).toEqual([undefined, undefined, 151, undefined]);
+  // The rereads after it keep what it brought.
+  expect(cache.get('linked').items[0].seq).toBe(51);
+  expect(cache.get('linked').before).toBe(51);
+});

@@ -271,6 +271,12 @@ export function createTranscriptCache(
     updates: Update[];
     /** Read the latest page again once `request` settles. */
     again?: 'latest' | 'rebuild';
+    /**
+     * Older history asked for while a reread was in flight: read once it
+     * settles, before `again`. A busy linked thread rereads back to back,
+     * and would otherwise never let an older page through.
+     */
+    older?: { beforeCommit?: () => void };
     /** Clear `readThrough` before starting the queued rebuild (e.g. fork completion). */
     resetReadThrough?: boolean;
     /** A reread failed: its retry reads the latest page, not older history. */
@@ -476,6 +482,13 @@ export function createTranscriptCache(
           void load(threadId, [], true, beforeCommit);
           return;
         }
+        const older = target.older;
+        target.older = undefined;
+        if (older && !target.stale && !target.state.error && target.state.before !== null) {
+          // `again` waits for this read, and runs when it settles.
+          void load(threadId, [], true, older.beforeCommit);
+          return;
+        }
         if (!target.again) return;
         const staleGap =
           target.state.stale?.state === 'fetching' ||
@@ -639,8 +652,13 @@ export function createTranscriptCache(
       );
     },
     earlier(threadId: string, beforeCommit?: () => void) {
-      const stale = entries.get(threadId)?.stale;
-      if (stale) return load(threadId, [], false, beforeCommit, stale);
+      const entry = entries.get(threadId);
+      // While an older page itself is in flight this asks for that same page.
+      if (entry?.request && entry.state.loaded && !entry.state.loading) {
+        entry.older = { beforeCommit };
+        return entry.request;
+      }
+      if (entry?.stale) return load(threadId, [], false, beforeCommit, entry.stale);
       return load(threadId, [], true, beforeCommit);
     },
     /**
