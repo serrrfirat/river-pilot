@@ -706,11 +706,12 @@ function whereScene(down = false): Scene {
         : entry,
     ),
   };
+  const capabilities = [...recorded.backend.attach.daemon.capabilities, 'page_tunnel'];
   return {
     ...base,
     about: down
       ? 'Which computer a thread runs on (open with &app=next), with build-box not answering: its thread’s mark turns amber and its header says it was last seen working.'
-      : 'Which computer a thread runs on (open with &app=next): a thread on build-box and one on mac-mini wear their computer’s mark at the end of the row; the header names the computer and opens to its link.',
+      : 'Which computer a thread runs on (open with &app=next): a thread on build-box and one on mac-mini wear their computer’s mark at the end of the row; the header names the computer and opens to its link. Its browser opens a page of mac-mini’s own.',
     commands: {
       ...base.commands,
       rows: rowsPlaced,
@@ -718,6 +719,14 @@ function whereScene(down = false): Scene {
     },
     backend: {
       ...base.backend,
+      attach: {
+        ...recorded.backend.attach,
+        daemon: { ...recorded.backend.attach.daemon, capabilities },
+      },
+      // What mac-mini serves on its own localhost comes through another port here.
+      host_page: { answers: true, port: 61234 },
+      host_page_answers: { answers: true },
+      host_page_close: null,
       hosts: {
         self: { ...recorded.backend.hosts.self, os: 'macos' },
         hosts: [
@@ -746,7 +755,7 @@ function whereScene(down = false): Scene {
             transport: 'iroh',
             irohPath: 'direct',
             synced: true,
-            daemon: { os: 'macos' },
+            daemon: { os: 'macos', capabilities },
           },
         ],
         config: {

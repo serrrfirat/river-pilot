@@ -1,12 +1,26 @@
 import { useSyncExternalStore } from 'react';
 import { browserCall } from '../../BrowserPage';
+import { backend } from '../../api';
 import { NEXT_BROWSER_KEY } from '../../localHistory';
 import { reportUnscoped } from '../../report';
 import { browserTab, type WorkspaceTab } from '../../workspace';
 import { besideOf, BROWSER, closeBeside, openBeside } from '../artifacts/beside';
 import { isFolded, setFolded } from '../data/panels';
 
-export type Tab = Extract<WorkspaceTab, { kind: 'browser' }>;
+/**
+ * The page is another computer's own, a server on its `localhost`. The host carries it over the
+ * link between the two (`crates/core/src/page_tunnel.rs`), to a port here.
+ */
+export interface Elsewhere {
+  /** The computer's host id. */
+  host: string;
+  /** The server's origin there: `http://localhost:5173`. */
+  there: string;
+  /** The origin that leads to it here, once it is open: the same one when its port is free. */
+  here?: string;
+}
+
+export type Tab = Extract<WorkspaceTab, { kind: 'browser' }> & { on?: Elsewhere };
 type Tabs = Readonly<Record<string, Tab>>;
 
 /**
@@ -23,7 +37,19 @@ function read(): Tabs {
     return Object.fromEntries(
       Object.entries(saved as Record<string, Partial<Tab> | null>).flatMap(([thread, tab]) =>
         typeof tab?.id === 'string' && typeof tab.url === 'string'
-          ? [[thread, { id: tab.id, kind: 'browser', url: tab.url, title: tab.title }]]
+          ? [
+              [
+                thread,
+                {
+                  id: tab.id,
+                  kind: 'browser',
+                  url: tab.url,
+                  title: tab.title,
+                  ...(typeof tab.on?.host === 'string' &&
+                    typeof tab.on.there === 'string' && { on: tab.on }),
+                },
+              ],
+            ]
           : [],
       ),
     );
@@ -42,14 +68,76 @@ function save(next: Tabs) {
   listeners.forEach((listener) => listener());
 }
 
-const closePage = (tab: Tab) => void browserCall('browser_close', tab.id).catch(reportUnscoped);
+const swap = (url: string, from: string | undefined, to: string | undefined) =>
+  from && to && (url === from || url.startsWith(`${from}/`)) ? to + url.slice(from.length) : url;
 
-/** Opens the browser beside `thread`'s conversation, at `url` or where it was. */
-export function openBrowser(thread: string, url?: string) {
+/** Whether `tab` shows the other computer's page now, and hasn't gone on to another site. */
+export const isElsewhere = (tab: Tab): boolean =>
+  !!tab.on && (!tab.on.here || swap(tab.url, tab.on.here, '#') !== tab.url);
+
+/** An address of `tab`'s as it reads on the computer it comes from. */
+export const thereUrl = (tab: Tab, url = tab.url) => swap(url, tab.on?.here, tab.on?.there);
+
+/** An address on that computer, as it is reached here. */
+export const hereUrl = (tab: Tab, url: string) => swap(url, tab.on?.there, tab.on?.here);
+
+/** The port of an origin, which leaves it out when it is its scheme's own. */
+export const portOf = (origin: string) => {
+  const { port, protocol } = new URL(origin);
+  return Number(port) || (protocol === 'https:' ? 443 : 80);
+};
+
+const way = ({ host, there }: Elsewhere) => `${host} ${portOf(there)}`;
+/** Pages also opened in the user's own browser: their way stays open when the pane closes. */
+const outside = new Set<string>();
+/** The tabs whose page was reached in this window: one shown again doesn't wait for that. */
+const reached = new Set<string>();
+
+export const wasReached = (tab: Tab) => reached.has(tab.id);
+export const keepOutside = (on: Elsewhere) => void outside.add(way(on));
+
+/** Closes a tab's page, and the way to it from another computer once no other tab uses it. */
+function closePage(tab: Tab) {
+  reached.delete(tab.id);
+  void browserCall('browser_close', tab.id).catch(reportUnscoped);
+  const { on } = tab;
+  if (!on || outside.has(way(on))) return;
+  if (Object.values(tabs).some((each) => each.id !== tab.id && each.on && way(each.on) === way(on)))
+    return;
+  backend('host_page_close', { host: on.host, port: portOf(on.there) }).catch((error: unknown) =>
+    // The host closes one nobody uses by itself.
+    console.debug('closing the way to a page:', error),
+  );
+}
+
+/** `thread`'s page `id` is reached at `here`: it opens there. */
+export function reach(thread: string, id: string, here: string) {
+  const tab = tabs[thread];
+  if (tab?.id !== id || !tab.on) return;
+  // A page loaded through a port that has since changed starts over at the new one.
+  const moved = tab.on.here && tab.on.here !== here && reached.has(id);
+  if (moved) void browserCall('browser_close', id).catch(reportUnscoped);
+  const next = moved ? browserTab().id : id;
+  reached.delete(id);
+  reached.add(next);
+  const url = swap(thereUrl(tab), tab.on.there, here);
+  save({ ...tabs, [thread]: { ...tab, id: next, url, on: { ...tab.on, here } } });
+}
+
+/**
+ * Opens the browser beside `thread`'s conversation, at `url` or where it was. `host` names the
+ * computer whose own page `url` is, when that is not this one.
+ */
+export function openBrowser(thread: string, url?: string, host?: string) {
   const open = tabs[thread];
-  if (!open || (url && open.url !== url)) {
+  if (
+    !open ||
+    (url && (thereUrl(open) !== url || (isElsewhere(open) ? open.on?.host : undefined) !== host))
+  ) {
+    const tab: Tab = browserTab(url);
+    if (url && host) tab.on = { host, there: new URL(url).origin };
+    save({ ...tabs, [thread]: tab });
     if (open) closePage(open);
-    save({ ...tabs, [thread]: browserTab(url) });
   }
   openBeside(thread, BROWSER);
   setFolded('artifact', false);
@@ -59,10 +147,10 @@ export function openBrowser(thread: string, url?: string) {
 export function closeBrowser(thread: string) {
   const open = tabs[thread];
   if (open) {
-    closePage(open);
     const next = { ...tabs };
     delete next[thread];
     save(next);
+    closePage(open);
   }
   if (besideOf(thread) === BROWSER) closeBeside(thread);
 }
@@ -94,4 +182,6 @@ export function useTab(thread: string): Tab | undefined {
 /** Forgets every page, for tests. */
 export function resetBrowserForTest() {
   tabs = {};
+  outside.clear();
+  reached.clear();
 }

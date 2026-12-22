@@ -337,6 +337,24 @@ them from every computer linked to it. Both daemons must say `host_providers`
 (`host_connectors` for connectors); a host that runs an older River Pilot
 shows in the picker, unavailable, with **Update River Pilot on it**.
 
+## Opening a host's local pages
+
+In the new app, a `localhost` link in a thread on another host opens beside the
+chat, as one on this machine does. The page is the host's: its server keeps
+listening on the host's own loopback, and this machine's daemon carries the
+connection over the link that already joins the two (`page_tunnel.rs`), to a
+port on this machine's loopback. That port has the same number when it is free.
+WebSockets pass too, so live reload works. The address bar shows the address as
+the host has it, with the host's name beside it. While the pane shows such a
+page, any program on this machine can reach the server through that port, as any
+program on the host can. The port closes with the pane, or after half an hour
+without use when the page was also opened in the default browser.
+
+A host opens its pages only for a personal computer that links to it, on the
+terms it takes providers from one, and only to its own loopback: never to
+another machine on its network. Both daemons must say `page_tunnel`; the pane
+says so when the host runs an older River Pilot.
+
 ## When a host goes offline
 
 When a host goes offline only its threads are affected: a line above the

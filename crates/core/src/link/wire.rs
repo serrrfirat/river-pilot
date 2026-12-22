@@ -439,6 +439,11 @@ pub const HOST_PROVIDERS: &str = "host_providers";
 /// `host`, passes those calls on to that linked host.
 pub const HOST_CONNECTORS: &str = "host_connectors";
 
+/// A daemon capability: it opens a page a linked host serves on its own
+/// loopback (`host_page`), and serves its own to a computer that links to it
+/// (`page_tunnel_*`, `crate::page_tunnel`).
+pub const PAGE_TUNNEL: &str = "page_tunnel";
+
 /// `provider_limits` accepts an explicit opt-in to account-scoped ChatGPT usage.
 pub const CHATGPT_USAGE: &str = "chatgpt_usage";
 

@@ -1,8 +1,7 @@
-import { invoke } from '@tauri-apps/api/core';
 import { useEffect, useRef, useState } from 'react';
 import { browserCall, BrowserPage } from '../../BrowserPage';
 import { devServerUrl } from '../../devServer';
-import { isLocal, useHostDirectory } from '../../hosts';
+import { fileHost, useHostDirectory } from '../../hosts';
 import { isMac } from '../../keys';
 import { loopbackUrl } from '../../loopback';
 import { openWebUrl } from '../../openLink';
@@ -14,6 +13,8 @@ import { transcripts } from '../data/store';
 import { Item as MenuItem } from '../pages/ThreadMenu';
 import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
+import { useWhere } from '../ui/ThreadHost';
+import { answers, answersOn, useElsewhere, type Standing } from './elsewhere';
 import {
   awaitsSignIns,
   findBrowsers,
@@ -22,14 +23,17 @@ import {
   useSignInsDenied,
 } from './signIns';
 import { SignInsSheet } from './SignInsSheet';
-import { closeBrowser, openBrowser, patchTab, useTab, type Tab } from './tab';
-
-/** Whether a server on this computer answers at `url`; one that can't be asked is taken to. */
-const answers = (url: string) =>
-  invoke<boolean>('local_page_answers', { url }).catch((error: unknown) => {
-    console.debug('asking a local server:', error);
-    return true;
-  });
+import {
+  closeBrowser,
+  hereUrl,
+  isElsewhere,
+  keepOutside,
+  openBrowser,
+  patchTab,
+  thereUrl,
+  useTab,
+  type Tab,
+} from './tab';
 
 /** How many of a thread's newest items are looked at for a server it started. */
 const LOOKED_AT = 200;
@@ -73,7 +77,7 @@ export function BrowserPane({ thread }: { thread: Thread }) {
   }, [tab, thread.id]);
   return (
     <SideFrame
-      label={tab?.title || (tab?.url && short(tab.url)) || 'Browser'}
+      label={tab?.title || (tab?.url && short(thereUrl(tab))) || 'Browser'}
       noun="browser"
       onClose={() => closeBrowser(thread.id)}
     >
@@ -84,7 +88,13 @@ export function BrowserPane({ thread }: { thread: Thread }) {
 
 function Web({ thread, tab }: { thread: Thread; tab: Tab }) {
   const local = loopbackUrl(tab.url);
-  const origin = local && new URL(local).origin;
+  const away = isElsewhere(tab);
+  /** The computer the thread runs on, when that is not this one: `localhost` means its own. */
+  const host = useHostDirectory((hosts) => fileHost(thread, hosts));
+  const { standing, retry: reachAgain } = useElsewhere(thread.id, tab);
+  const where = useWhere(thread);
+  // Another computer's page is asked after there: the way to it always answers here.
+  const origin = away ? undefined : local && new URL(local).origin;
   /** The local server that did not answer: the web view would show only a blank page for it. */
   const [silent, setSilent] = useState<string>();
   const [asking, setAsking] = useState(false);
@@ -145,13 +155,34 @@ function Web({ thread, tab }: { thread: Thread; tab: Tab }) {
     <>
       <BrowserPage
         tab={tab}
-        active={!stopped && !held}
+        active={!stopped && !held && !(away && standing !== 'open')}
+        names={
+          away ? { show: (url) => thereUrl(tab, url), read: (url) => hereUrl(tab, url) } : undefined
+        }
+        takes={(url) => {
+          const typed = host && loopbackUrl(url);
+          // Another address of the page on show is gone to in it.
+          if (!typed || (away && standing === 'open' && hereUrl(tab, typed) !== typed))
+            return false;
+          openBrowser(thread.id, typed, host);
+          return true;
+        }}
         beforeReload={link && !local ? () => within(keepInStep(url.current, true)) : undefined}
         update={(patch) => patchTab(thread.id, tab.id, patch)}
         fail={reportUnscoped}
         actions={
           <span className="rec-acts">
-            <More url={tab.url} choose={() => setChoosing(true)} />
+            {away && (
+              <span className="web-on" title={`This page runs on ${where.name}`}>
+                <Icon name={where.mark} size={14} />
+                <span>{where.name}</span>
+              </span>
+            )}
+            <More
+              url={away && standing !== 'open' ? '' : tab.url}
+              opened={() => tab.on && away && keepOutside(tab.on)}
+              choose={() => setChoosing(true)}
+            />
             <button
               className="sq-btn"
               type="button"
@@ -174,7 +205,14 @@ function Web({ thread, tab }: { thread: Thread; tab: Tab }) {
           </span>
         }
       >
-        {stopped ? (
+        {away && standing !== 'open' ? (
+          <Unreached
+            standing={standing}
+            address={short(tab.on!.there)}
+            name={where.name}
+            retry={reachAgain}
+          />
+        ) : stopped ? (
           <div className="web-note" role="status">
             <b>Nothing is running at {short(origin)}</b>
             <p>Its server may have stopped. Ask this thread to start it again.</p>
@@ -208,8 +246,57 @@ function Web({ thread, tab }: { thread: Thread; tab: Tab }) {
   );
 }
 
+/** Another computer's page that isn't on show: on its way, or what keeps it. */
+function Unreached({
+  standing,
+  address,
+  name,
+  retry,
+}: {
+  standing: Exclude<Standing, 'open'>;
+  address: string;
+  name: string;
+  retry(): void;
+}) {
+  if (standing === 'opening')
+    return (
+      <div className="web-note is-late" role="status">
+        <p>
+          Opening {address} from {name}…
+        </p>
+      </div>
+    );
+  const [title, words] = {
+    stopped: [
+      `Nothing is running at ${address} on ${name}`,
+      'Its server may have stopped. Ask this thread to start it again.',
+    ],
+    away: [`${name} isn’t answering`, 'The page opens once it is back.'],
+    old: [
+      `${name} needs a newer River Pilot`,
+      'Update it there, and its pages open here beside the chat.',
+    ],
+    refused: [
+      `${name} didn’t open this page`,
+      'A computer opens its pages only for one of yours that links to it.',
+    ],
+  }[standing];
+  return (
+    <div className="web-note" role="status">
+      <b>{title}</b>
+      <p>{words}</p>
+      {(standing === 'stopped' || standing === 'refused') && (
+        <button className="btn sm ring" type="button" onClick={retry}>
+          <Icon name="refresh" size={14} />
+          Try again
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** The rest of what the browser does: the way out to the user's own, and their sign-ins. */
-function More({ url, choose }: { url: string; choose(): void }) {
+function More({ url, opened, choose }: { url: string; opened(): void; choose(): void }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLSpanElement>(null);
   useDismiss(wrap, open, () => setOpen(false));
@@ -237,7 +324,12 @@ function More({ url, choose }: { url: string; choose(): void }) {
           <MenuItem
             icon="external"
             disabled={!url}
-            onClick={() => run(() => void openWebUrl(url).catch(reportUnscoped))}
+            onClick={() =>
+              run(() => {
+                opened();
+                void openWebUrl(url).catch(reportUnscoped);
+              })
+            }
           >
             Open in your default browser
           </MenuItem>
@@ -274,24 +366,27 @@ function Blank({ thread, choose }: { thread: Thread; choose(): void }) {
       left = true;
     };
   }, [link]);
-  const here = useHostDirectory((hosts) => isLocal(thread, hosts));
+  /** The computer the thread runs on, when that is not this one. */
+  const host = useHostDirectory((hosts) => fileHost(thread, hosts));
+  const where = useWhere(thread);
   const [servers, setServers] = useState<string[]>([]);
   useEffect(() => {
-    if (!here) return;
     let left = false;
     const urls = serversOf(transcripts.get(thread.id).items);
-    void Promise.all(urls.map(answers)).then((there) => {
-      if (!left) setServers(urls.filter((_, index) => there[index]));
-    });
+    void Promise.all(urls.map((url) => (host ? answersOn(host, url) : answers(url)))).then(
+      (there) => {
+        if (!left) setServers(urls.filter((_, index) => there[index]));
+      },
+    );
     return () => {
       left = true;
     };
-  }, [here, thread.id]);
+  }, [host, thread.id]);
   return (
     <div className="web-note">
       <p>
         {servers.length
-          ? 'Type an address, or open what this thread has running.'
+          ? `Type an address, or open what this thread has running${host ? ` on ${where.name}` : ''}.`
           : 'Type an address to open it here, beside the conversation.'}
       </p>
       {servers.map((url) => (
@@ -299,7 +394,7 @@ function Blank({ thread, choose }: { thread: Thread; choose(): void }) {
           key={url}
           className="btn sm ring"
           type="button"
-          onClick={() => openBrowser(thread.id, url)}
+          onClick={() => openBrowser(thread.id, url, host)}
         >
           <Icon name="globe" size={14} />
           {short(url)}

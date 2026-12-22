@@ -3,6 +3,8 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { anyBrowserPage, browserCall, hideBrowserPages } from '../src/BrowserPage';
+import { DaemonCapabilities } from '../src/hooks';
+import { setHostsForTest } from '../src/hosts';
 import { NEXT_BROWSER_KEY, NEXT_SIGN_INS_KEY } from '../src/localHistory';
 import { loopbackUrl } from '../src/loopback';
 import { openLink } from '../src/openLink';
@@ -340,4 +342,89 @@ it('asks for Safari’s folder first, then lists its sites', async () => {
   ]);
   expect(button('github.com')).toBeDefined();
   expect(document.body.textContent).not.toContain('Always Allow');
+});
+
+/** A thread on the Mac mini, which `daemon` says runs what. */
+const far = { ...thread, id: 't9', host: 'mini' } as Thread;
+const link = (state: string, capabilities = ['page_tunnel']) =>
+  act(async () =>
+    setHostsForTest({
+      self: { id: 'self', name: 'MacBook' },
+      hosts: [{ id: 'mini', name: 'Mac mini', state, daemon: { capabilities } }],
+    } as never),
+  );
+const onDaemon = (node: ReactNode) => (
+  <DaemonCapabilities value={['page_tunnel']}>{node}</DaemonCapabilities>
+);
+const asked = (method: string) =>
+  calls('backend')
+    .filter((args) => args?.method === method)
+    .map((args) => args?.params);
+
+it('opens another computer’s page through a port here, written as it is there', async () => {
+  let running = true;
+  host.invoke.mockImplementation(async (command, args) => {
+    if (command === 'local_page_answers') return true;
+    if (command === 'backend' && args?.method === 'host_page')
+      return running ? { answers: true, port: 61234 } : { answers: false };
+    return null;
+  });
+  await link('connected');
+  openBrowser('t9', 'http://localhost:5173/about', 'mini');
+  await show(onDaemon(<BrowserPane thread={far} />));
+  expect(asked('host_page')).toEqual([{ host: 'mini', port: 5173 }]);
+  expect(saved().t9.url).toBe('http://localhost:61234/about');
+  expect(calls('browser_show').at(-1)?.url).toBe('http://localhost:61234/about');
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+  expect(field.value).toBe('http://localhost:5173/about');
+  expect(document.querySelector('.web-on')?.textContent).toBe('Mac mini');
+  // Another page of the same server is gone to in place; another of its servers opens afresh.
+  const type = (text: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, text);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      field.form!.requestSubmit();
+    });
+  await type('localhost:5173/team');
+  expect(asked('host_page')).toHaveLength(1);
+  expect(calls('browser_navigate').at(-1)?.url).toBe('http://localhost:61234/team');
+  await type('localhost:3000');
+  expect(asked('host_page').at(-1)).toEqual({ host: 'mini', port: 3000 });
+  expect(asked('host_page_close')).toEqual([{ host: 'mini', port: 5173 }]);
+  await act(async () => openBrowser('t9', 'http://localhost:5173/about', 'mini'));
+  host.invoke.mockClear();
+  // The same link again keeps the page.
+  const { id } = saved().t9;
+  openBrowser('t9', 'http://localhost:5173/about', 'mini');
+  expect(saved().t9.id).toBe(id);
+  closeBrowser('t9');
+  expect(asked('host_page_close')).toEqual([{ host: 'mini', port: 5173 }]);
+  // A server that has stopped says so, and is asked again.
+  running = false;
+  await act(async () => openBrowser('t9', 'http://localhost:5173/', 'mini'));
+  await act(async () => {});
+  expect(document.body.textContent).toContain('Nothing is running at localhost:5173 on Mac mini');
+  running = true;
+  await press('Try again');
+  expect(saved().t9.url).toBe('http://localhost:61234/');
+});
+
+it('says when the other computer is away or too old, and opens the page once it can', async () => {
+  host.invoke.mockImplementation(async (command, args) =>
+    command === 'backend' && args?.method === 'host_page'
+      ? { answers: true, port: 5173 }
+      : command === 'local_page_answers'
+        ? true
+        : null,
+  );
+  await link('reconnecting');
+  openBrowser('t9', 'http://localhost:5173/', 'mini');
+  await show(onDaemon(<BrowserPane thread={far} />));
+  expect(document.body.textContent).toContain('Mac mini isn’t answering');
+  await link('connected', []);
+  expect(document.body.textContent).toContain('Mac mini needs a newer River Pilot');
+  expect(asked('host_page')).toEqual([]);
+  await link('connected');
+  expect(asked('host_page')).toHaveLength(1);
+  expect(calls('browser_show').at(-1)?.url).toBe('http://localhost:5173/');
 });

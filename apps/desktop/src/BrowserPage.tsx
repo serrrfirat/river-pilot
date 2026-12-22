@@ -151,6 +151,8 @@ export function BrowserPage({
   update,
   fail,
   beforeReload,
+  names,
+  takes,
   actions,
   children,
 }: {
@@ -161,6 +163,10 @@ export function BrowserPage({
   fail(error: unknown): void;
   /** What Reload waits for first, which must settle soon. */
   beforeReload?(): Promise<unknown>;
+  /** How the bar writes an address, when that is not how the page is reached, and back. */
+  names?: { show(url: string): string; read(url: string): string };
+  /** Whether the surface opens a typed address itself, and so did. */
+  takes?(url: string): boolean;
   /** What the surface adds to the end of the address bar. */
   actions?: ReactNode;
   /** What the frame holds while no page is shown in it. */
@@ -169,16 +175,17 @@ export function BrowserPage({
   const id = tab.id;
   const frame = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const [typed, setTyped] = useState(tab.url);
+  const show = (url: string) => names?.show(url) ?? url;
+  const [typed, setTyped] = useState(show(tab.url));
   const [loading, setLoading] = useState(false);
   /** A picture of the page, shown in its place while something of the window's lies over it. */
   const [picture, setPicture] = useState<string>();
   /** Whether the host has a page for this tab, which a new address then navigates. */
   const opened = useRef(false);
   const zoom = useUiZoom() / 100;
-  const latest = useRef({ update, fail, url: tab.url });
+  const latest = useRef({ update, fail, url: tab.url, show });
   useEffect(() => {
-    latest.current = { update, fail, url: tab.url };
+    latest.current = { update, fail, url: tab.url, show };
   });
 
   useEffect(() => {
@@ -204,7 +211,8 @@ export function BrowserPage({
         }, 500);
       }
       const url = payload.url === BLANK ? undefined : payload.url;
-      if (url && window.document.activeElement !== field.current) setTyped(url);
+      if (url && window.document.activeElement !== field.current)
+        setTyped(latest.current.show(url));
       if (url || payload.title !== undefined) latest.current.update({ url, title: payload.title });
     })
       .then((unlisten) => {
@@ -271,7 +279,8 @@ export function BrowserPage({
               return browserCall('browser_navigate', id, { url: latest.current.url });
             // A page that went elsewhere while its tab was out of the window says where it is.
             if (seen && seen.url !== BLANK && seen.url !== latest.current.url) {
-              if (window.document.activeElement !== field.current) setTyped(seen.url);
+              if (window.document.activeElement !== field.current)
+                setTyped(latest.current.show(seen.url));
               latest.current.update({ url: seen.url, title: seen.title });
             }
           });
@@ -335,7 +344,7 @@ export function BrowserPage({
 
   const go = (url: string) => {
     if (!url) return;
-    setTyped(url);
+    setTyped(show(url));
     update({ url });
     if (opened.current) browserCall('browser_navigate', id, { url }).catch(fail);
     field.current?.blur();
@@ -358,7 +367,9 @@ export function BrowserPage({
         className="browser-bar"
         onSubmit={(event) => {
           event.preventDefault();
-          go(address(typed));
+          const url = address(typed);
+          if (url && takes?.(url)) return;
+          go(names?.read(url) ?? url);
         }}
       >
         <button

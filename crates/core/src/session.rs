@@ -674,6 +674,9 @@ impl Request {
                         | "sign_in_sign_out"
                         | "chatgpt_retry"
                 ) || method.starts_with("daily")
+                    // A page's bytes, which nothing the user waits on should queue behind.
+                    || crate::page_tunnel::METHODS.contains(&method.as_str())
+                    || crate::page_tunnel::PEER_METHODS.contains(&method.as_str())
                     || crate::modules::backend_module(method).is_some() =>
             {
                 Lane::Data
@@ -922,6 +925,12 @@ impl Request {
                 if crate::host_providers::METHODS.contains(&method.as_str()) =>
             {
                 Some(crate::link::HOST_PROVIDERS)
+            }
+            Request::Backend { method, .. }
+                if crate::page_tunnel::METHODS.contains(&method.as_str())
+                    || crate::page_tunnel::PEER_METHODS.contains(&method.as_str()) =>
+            {
+                Some(crate::link::PAGE_TUNNEL)
             }
             Request::Backend { method, .. }
                 if crate::team_sharing::rpcs::METHODS.contains(&method.as_str()) =>
@@ -3059,6 +3068,9 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "check_provider"
                     | "host_providers"
                     | "host_providers_save"
+                    | "host_page"
+                    | "host_page_answers"
+                    | "host_page_close"
                     | "web_search_set_key"
                     | "web_search_remove_key"
                     | "claude_account_begin"
@@ -5782,6 +5794,17 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("host_providers", Replay::Safe),
     // Saves this host's provider list, or a linked host's.
     ("host_providers_save", Replay::Unsafe),
+    // Opens a port here that leads to a linked host's page (`page_tunnel`).
+    ("host_page", Replay::Unsafe),
+    ("host_page_answers", Replay::Safe),
+    ("host_page_close", Replay::Unsafe),
+    // A linked computer's connections to this one's pages: a read or a write
+    // run twice would lose or repeat bytes.
+    ("page_tunnel_answers", Replay::Safe),
+    ("page_tunnel_open", Replay::Unsafe),
+    ("page_tunnel_read", Replay::Unsafe),
+    ("page_tunnel_write", Replay::Unsafe),
+    ("page_tunnel_close", Replay::Unsafe),
     ("github_cli_status", Replay::Safe),
     // Lists the presets compiled into this build.
     ("provider_presets", Replay::Safe),
@@ -5962,6 +5985,14 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("provider_presets", &[]),
     ("host_providers", &["host"]),
     ("host_providers_save", &["host", "providers"]),
+    ("host_page", &["host", "port"]),
+    ("host_page_answers", &["host", "port"]),
+    ("host_page_close", &["host", "port"]),
+    ("page_tunnel_answers", &["port"]),
+    ("page_tunnel_open", &["port"]),
+    ("page_tunnel_read", &["id"]),
+    ("page_tunnel_write", &["id", "data", "end"]),
+    ("page_tunnel_close", &["id"]),
     ("provider_offer", &["preset"]),
     ("sign_in_status", &["account"]),
     ("sign_in_relay_begin", &["account", "port"]),
@@ -6174,6 +6205,8 @@ fn authorize_backend(actor: &Actor, method: &str) -> Result<()> {
         Actor::Peer(_) if PEER_BACKEND_ALLOWLIST.contains(&method) => Ok(()),
         // Held to `host_providers::may_manage` where each is answered.
         Actor::Peer(_) if crate::host_providers::PEER_METHODS.contains(&method) => Ok(()),
+        // Held to `page_tunnel::may_open`.
+        Actor::Peer(_) if crate::page_tunnel::PEER_METHODS.contains(&method) => Ok(()),
         Actor::Peer(_) if crate::modules::peer_backend_module(method).is_some() => Ok(()),
         _ => {
             if crate::modules::backend_module(method).is_some() {
@@ -7057,6 +7090,16 @@ async fn backend_method(
         }
         "host_providers" | "host_providers_save" => {
             crate::host_providers::backend(core, actor, method, params).await
+        }
+        "host_page" | "host_page_answers" | "host_page_close" => {
+            crate::page_tunnel::backend(core, method, &params).await
+        }
+        "page_tunnel_answers"
+        | "page_tunnel_open"
+        | "page_tunnel_read"
+        | "page_tunnel_write"
+        | "page_tunnel_close" => {
+            crate::page_tunnel::peer_backend(core, actor, method, &params).await
         }
         "host_iroh_status" | "host_iroh_allow" | "host_iroh_disallow" | "host_iroh_enable"
         | "host_iroh_disable" | "host_iroh_probe" | "host_iroh_reach" => {

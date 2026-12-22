@@ -255,6 +255,9 @@ pub mod open_files;
 mod open_files_tests;
 pub mod page_browser;
 pub mod page_storage;
+pub mod page_tunnel;
+#[cfg(test)]
+mod page_tunnel_tests;
 #[cfg(test)]
 mod peer_answer_tests;
 pub mod peer_reads;
