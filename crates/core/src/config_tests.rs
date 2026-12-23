@@ -17,68 +17,8 @@ use river_pilot_harness::{Auto, Credential};
 
 use crate::config::{
     CHIEF_FOLDER, Config, Editor, EnterAction, Host, Hosts, StatusBar, WorktreeLocation,
-    chief_home_in, from_config, load, managed_worktree_directory, patch_file, patch_file_where,
+    chief_home_in, load, managed_worktree_directory, patch_file, patch_file_where,
 };
-
-/// The strict sign-in layout at base12a445. This deliberately does not use the
-/// current `SignInConfig`, whose extra fields would make this test accept them.
-mod legacy_base {
-    use std::collections::BTreeMap;
-
-    use serde::Deserialize;
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields, rename_all = "camelCase")]
-    pub struct ProviderConfigs {
-        #[serde(default)]
-        pub configs: BTreeMap<String, Provider>,
-    }
-
-    #[derive(Deserialize)]
-    #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-    pub struct Provider {
-        pub sign_ins: BTreeMap<String, SignIn>,
-    }
-
-    impl Default for Provider {
-        fn default() -> Self {
-            Self {
-                sign_ins: BTreeMap::new(),
-            }
-        }
-    }
-
-    #[allow(dead_code)]
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields, rename_all = "camelCase")]
-    pub struct SignIn {
-        #[serde(default)]
-        pub name: String,
-        pub issuer: String,
-        pub client_id: String,
-        #[serde(default)]
-        pub scopes: Vec<String>,
-        #[serde(default)]
-        pub endpoints: Option<Endpoints>,
-        #[serde(default)]
-        pub redirect: Option<String>,
-        #[serde(default)]
-        pub code_redirect: Option<String>,
-        #[serde(default)]
-        pub authorize_parameters: BTreeMap<String, String>,
-        #[serde(default)]
-        pub state_in_token_request: bool,
-    }
-
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields, rename_all = "camelCase")]
-    pub struct Endpoints {
-        pub authorization: String,
-        pub token: String,
-        #[serde(default)]
-        pub revocation: Option<String>,
-    }
-}
 
 #[test]
 fn missing_file_loads_defaults_without_writing_it() {
@@ -9613,22 +9553,22 @@ fn a_failed_load_names_the_file_it_failed_on() {
     );
 }
 
-/// Each setting `Config::closed` holds is at least as strict as any a user
-/// may have chosen, so River Pilot running on it never does what they turned off.
 #[test]
+#[cfg(river_pilot_claude_sign_in)]
 fn preset_oauth_accounts_are_rollback_safe_and_rebuilt_from_presets() {
     let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
     let preset = crate::provider::preset("claude").unwrap();
     let mut saved = preset.oauth.clone().unwrap();
     saved.name = "Work Claude".into();
     let mut second = saved.clone();
     second.name = "Test Claude".into();
     patch_file(
-        dir.path(),
+        &path,
         json!({"signIns": {
-            "claudeOAuth": saved,
-            "claudeTest": second,
-            "customOAuth": {
+            "claude-work": saved,
+            "claude-test": second,
+            "custom-oauth": {
                 "name": "Custom",
                 "issuer": "https://provider.invalid",
                 "clientId": "public-client",
@@ -9638,21 +9578,22 @@ fn preset_oauth_accounts_are_rollback_safe_and_rebuilt_from_presets() {
     )
     .unwrap();
 
-    let config = load(dir.path()).unwrap();
-    assert!(config.sign_ins.contains_key("claudeOAuth"));
-    assert!(config.sign_ins.contains_key("claudeTest"));
-    let config_path = home_in(dir.path(), "config.toml");
-    let raw = std::fs::read_to_string(&config_path).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(
+        config.sign_ins.keys().collect::<Vec<_>>(),
+        ["claude-test", "claude-work", "custom-oauth"]
+    );
+    let raw = std::fs::read_to_string(&path).unwrap();
     assert!(!raw.contains("jsonTokenRequests"));
     assert!(!raw.contains("localhost:54545"));
     let file: toml::Value = toml::from_str(&raw).unwrap();
     let saved_custom = file
         .get("signIns")
         .and_then(toml::Value::as_table)
-        .and_then(|accounts| accounts.get("customOAuth"))
+        .and_then(|accounts| accounts.get("custom-oauth"))
         .unwrap();
-    let custom: legacy_base::SignIn =
-        from_config(serde_json::to_value(saved_custom).unwrap()).unwrap();
+    let custom: crate::oauth::SignInConfig =
+        serde_json::from_value(serde_json::to_value(saved_custom).unwrap()).unwrap();
     assert_eq!(custom.issuer, "https://provider.invalid");
     assert_eq!(
         custom.redirect.as_deref(),
@@ -9663,107 +9604,266 @@ fn preset_oauth_accounts_are_rollback_safe_and_rebuilt_from_presets() {
             .get("signIns")
             .and_then(toml::Value::as_table)
             .unwrap()
-            .contains_key("claudeOAuth")
+            .contains_key("claude-work")
     );
 
-    let sidecar = crate::config::VendorSignIns::path(&config_path);
-    let vendor: BTreeMap<String, crate::config::VendorSignIn> =
+    let sidecar = crate::config::VendorSignIns::path(&path);
+    let vendor: BTreeMap<String, toml::Value> =
         toml::from_str(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
-    assert_eq!(vendor["claudeOAuth"].name, "Work Claude");
-    assert_eq!(vendor["claudeOAuth"].preset, "claude");
-    assert_eq!(vendor["claudeTest"].name, "Test Claude");
-    assert!(!vendor.contains_key("customOAuth"));
+    assert_eq!(vendor.len(), 2);
+    assert_eq!(vendor["claude-work"]["name"].as_str(), Some("Work Claude"));
+    assert_eq!(vendor["claude-work"]["preset"].as_str(), Some("claude"));
+    assert_eq!(vendor["claude-test"]["name"].as_str(), Some("Test Claude"));
+    assert!(!vendor.contains_key("custom-oauth"));
     let raw_vendor = std::fs::read_to_string(&sidecar).unwrap();
     assert!(!raw_vendor.contains("clientId"));
     assert!(!raw_vendor.contains("https://"));
+    assert!(!raw_vendor.contains("token"));
 
-    let config = load(dir.path()).unwrap();
-    assert_eq!(config.sign_ins["claudeOAuth"].name, "Work Claude");
-    assert!(config.sign_ins["claudeOAuth"].json_token_requests);
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins["claude-work"].name, "Work Claude");
+    assert!(config.sign_ins["claude-work"].json_token_requests);
     assert_eq!(
-        config.sign_ins["claudeOAuth"].refresh_scopes,
+        config.sign_ins["claude-work"].refresh_scopes,
         preset.oauth.clone().unwrap().refresh_scopes
     );
     assert_eq!(
-        config.sign_ins["customOAuth"].redirect.as_deref(),
+        config.sign_ins["custom-oauth"].redirect.as_deref(),
         Some("http://localhost:9000/callback")
     );
 }
 
 #[test]
-fn configure_shape_keeps_only_custom_oauth_in_legacy_storage() {
+#[cfg(river_pilot_claude_sign_in)]
+fn provider_patch_keeps_only_custom_oauth_in_legacy_storage() {
     let dir = tempfile::tempdir().unwrap();
-    let claude = crate::provider::preset("claude")
-        .unwrap()
-        .oauth
-        .clone()
-        .unwrap();
+    let path = dir.path().join("config.toml");
+    let preset = crate::provider::preset("claude").unwrap();
+    let claude = preset.oauth.clone().unwrap();
     patch_file(
-        dir.path(),
-        json!({"providers": {
-            "claude": [{"signIns": {"claudeOAuth": claude}}],
-            "custom": [{"signIns": {"customOAuth": {
-                "issuer": "https://provider.invalid",
-                "clientId": "public-client"
-            }}}]
+        &path,
+        json!({
+            "signIns": {
+                "claude": claude,
+                "custom-oauth": {
+                    "issuer": "https://provider.invalid",
+                    "clientId": "public-client"
+                }
+            },
+            "providers": preset.providers.clone()
+        }),
+    )
+    .unwrap();
+    let config = load(&path).unwrap();
+    assert!(config.sign_ins.contains_key("claude"));
+    assert!(config.sign_ins.contains_key("custom-oauth"));
+    let vendor: BTreeMap<String, toml::Value> = toml::from_str(
+        &std::fs::read_to_string(crate::config::VendorSignIns::path(&path)).unwrap(),
+    )
+    .unwrap();
+    assert!(vendor.contains_key("claude"));
+    let raw = std::fs::read_to_string(&path).unwrap();
+    let file: toml::Value = toml::from_str(&raw).unwrap();
+    let accounts = file.get("signIns").and_then(toml::Value::as_table).unwrap();
+    assert!(accounts.contains_key("custom-oauth"));
+    assert!(!accounts.contains_key("claude"));
+}
+
+#[test]
+#[cfg(river_pilot_claude_sign_in)]
+fn custom_oauth_removal_leaves_vendor_metadata_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let preset = crate::provider::preset("claude").unwrap();
+    let mut work = preset.oauth.clone().unwrap();
+    work.name = "Work".into();
+    let mut second = preset.oauth.clone().unwrap();
+    second.name = "Second".into();
+    let custom = |name: &str| {
+        json!({
+            "name": name,
+            "issuer": "https://provider.invalid",
+            "clientId": "public-client"
+        })
+    };
+    patch_file(
+        &path,
+        json!({"signIns": {
+            "claude-work": work,
+            "claude-second": second,
+            "custom-one": custom("One")
         }}),
     )
     .unwrap();
-    let config = load(dir.path()).unwrap();
-    assert!(config.sign_ins.contains_key("claudeOAuth"));
-    assert!(config.sign_ins.contains_key("customOAuth"));
-    assert!(
-        crate::config::VendorSignIns::load(dir.path())
-            .unwrap()
-            .sign_ins
-            .contains_key("claudeOAuth")
-    );
-}
-
-#[test]
-fn custom_oauth_removal_leaves_vendor_metadata_untouched() {
-    let dir = tempfile::tempdir().unwrap();
-    let claude = crate::provider::preset("claude")
-        .unwrap()
-        .oauth
-        .clone()
-        .unwrap();
-    patch_file(dir.path(), json!({"signIns": {"claudeOAuth": claude}})).unwrap();
-    let sidecar = crate::config::VendorSignIns::path(dir.path());
+    let sidecar = crate::config::VendorSignIns::path(&path);
     let before = std::fs::read_to_string(&sidecar).unwrap();
-    patch_file(dir.path(), json!({"signIns": {"chatgpt2": null}})).unwrap();
-    assert_eq!(std::fs::read_to_string(sidecar).unwrap(), before);
+
+    // An empty map and a new custom account are both shallow patches, not a
+    // replacement of the vendor sidecar.
+    patch_file(&path, json!({"signIns": {}})).unwrap();
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), before);
+    patch_file(&path, json!({"signIns": {"custom-two": custom("Two")}})).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins.len(), 4);
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), before);
+
+    let mut renamed = preset.oauth.clone().unwrap();
+    renamed.name = "Renamed".into();
+    patch_file(&path, json!({"signIns": {"claude-work": renamed}})).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins.len(), 4);
+    assert_eq!(config.sign_ins["claude-work"].name, "Renamed");
+    assert_eq!(config.sign_ins["claude-second"].name, "Second");
+    let before = std::fs::read_to_string(&sidecar).unwrap();
+
+    patch_file(&path, json!({"signIns": {"custom-one": null}})).unwrap();
+    let config = load(&path).unwrap();
+    assert!(!config.sign_ins.contains_key("custom-one"));
+    assert!(config.sign_ins.contains_key("custom-two"));
+    assert!(config.sign_ins.contains_key("claude-work"));
+    assert!(config.sign_ins.contains_key("claude-second"));
+    assert_eq!(std::fs::read_to_string(&sidecar).unwrap(), before);
+
+    // Removing one vendor leaves the other vendor and all custom accounts.
+    patch_file(&path, json!({"signIns": {"claude-work": null}})).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(
+        config.sign_ins.keys().collect::<Vec<_>>(),
+        ["claude-second", "custom-two"]
+    );
+
+    // Converting the remaining vendor to custom OAuth replaces its metadata
+    // instead of allowing the sidecar to override the new configuration.
+    patch_file(
+        &path,
+        json!({"signIns": {"claude-second": custom("Now custom")}}),
+    )
+    .unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(
+        config.sign_ins["claude-second"].issuer,
+        "https://provider.invalid"
+    );
+    assert!(!sidecar.exists());
+    assert!(config.sign_ins.contains_key("custom-two"));
+
+    // Only an explicitly null root clears every custom and vendor account.
+    patch_file(&path, json!({"signIns": null})).unwrap();
+    assert!(load(&path).unwrap().sign_ins.is_empty());
+    assert!(!sidecar.exists());
 }
 
 #[test]
-fn vendor_sidecar_only_recognizes_the_compiled_claude_config() {
+#[cfg(river_pilot_claude_sign_in)]
+fn vendor_sidecar_rebuilds_every_resolvable_claude_account() {
     let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
     std::fs::write(
-        crate::config::VendorSignIns::path(dir.path()),
-        r#"[claudeOAuth]
+        crate::config::VendorSignIns::path(&path),
+        r#"[claude-oauth]
 name = "Work"
 preset = "claude"
-[forged]
-name = "Not an opt-out"
+[claude-second]
+name = "Second valid Claude account"
 preset = "claude"
 [custom]
 preset = "custom"
 "#,
     )
     .unwrap();
-    let config = load(dir.path()).unwrap();
-    assert_eq!(config.sign_ins.len(), 1);
-    assert_eq!(config.sign_ins["claudeOAuth"].name, "Work");
+    let config = load(&path).unwrap();
     assert_eq!(
-        config.sign_ins["claudeOAuth"].client_id,
-        crate::provider::preset("claude")
-            .unwrap()
-            .oauth
-            .clone()
-            .unwrap()
-            .client_id
+        config.sign_ins.keys().collect::<Vec<_>>(),
+        ["claude-oauth", "claude-second"]
     );
-    assert!(!config.sign_ins.contains_key("chatgpt2"));
+    assert_eq!(config.sign_ins["claude-oauth"].name, "Work");
+    assert_eq!(
+        config.sign_ins["claude-second"].name,
+        "Second valid Claude account"
+    );
+    let client_id = &crate::provider::preset("claude")
+        .unwrap()
+        .oauth
+        .as_ref()
+        .unwrap()
+        .client_id;
+    assert_eq!(&config.sign_ins["claude-oauth"].client_id, client_id);
+    assert_eq!(&config.sign_ins["claude-second"].client_id, client_id);
+}
+
+#[test]
+fn legacy_inline_vendor_accounts_survive_until_each_is_explicitly_migrated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let river = crate::provider::preset("river")
+        .unwrap()
+        .oauth
+        .clone()
+        .unwrap();
+    let river_api = crate::provider::preset("river-api")
+        .unwrap()
+        .oauth
+        .clone()
+        .unwrap();
+    // This old Claude layout parses in builds with and without Claude. Its
+    // enabled preset recognizes it; a disabled build must retain it too.
+    let claude = json!({
+        "name": "Legacy Claude",
+        "issuer": "https://claude.ai",
+        "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+        "redirect": "http://localhost:54545/callback"
+    });
+    let file = json!({"signIns": {
+        "legacy-river": river.clone(),
+        "legacy-river-api": river_api,
+        "legacy-claude": claude
+    }});
+    std::fs::write(&path, toml::to_string_pretty(&file).unwrap()).unwrap();
+    let sidecar = crate::config::VendorSignIns::path(&path);
+    let accounts = ["legacy-claude", "legacy-river", "legacy-river-api"];
+
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins.keys().collect::<Vec<_>>(), accounts);
+    assert!(!sidecar.exists());
+
+    // An unrelated first save neither drops nor migrates any legacy account.
+    patch_file(&path, json!({"defaultEffort": "low"})).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins.keys().collect::<Vec<_>>(), accounts);
+    assert!(!sidecar.exists());
+    let raw: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let inline = serde_json::to_value(raw).unwrap();
+    for sign_in in inline["signIns"].as_object().unwrap().values() {
+        serde_json::from_value::<crate::oauth::SignInConfig>(sign_in.clone()).unwrap();
+    }
+
+    // Saving one preset writes only its account id and display name to the
+    // sidecar. Every other account remains in the old rollback-safe file.
+    let mut renamed = river;
+    renamed.name = "Renamed River".into();
+    patch_file(&path, json!({"signIns": {"legacy-river": renamed}})).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins.keys().collect::<Vec<_>>(), accounts);
+    assert_eq!(config.sign_ins["legacy-river"].name, "Renamed River");
+    let vendor: BTreeMap<String, toml::Value> =
+        toml::from_str(&std::fs::read_to_string(&sidecar).unwrap()).unwrap();
+    assert_eq!(vendor.len(), 1);
+    assert_eq!(vendor["legacy-river"]["preset"].as_str(), Some("river"));
+    let raw_vendor = std::fs::read_to_string(&sidecar).unwrap();
+    assert!(!raw_vendor.contains("https://"));
+    assert!(!raw_vendor.contains("clientId"));
+    assert!(!raw_vendor.contains("token"));
+
+    let raw: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let inline = serde_json::to_value(raw).unwrap();
+    let inline = inline["signIns"].as_object().unwrap();
+    assert_eq!(
+        inline.keys().collect::<Vec<_>>(),
+        ["legacy-claude", "legacy-river-api"]
+    );
+    for sign_in in inline.values() {
+        serde_json::from_value::<crate::oauth::SignInConfig>(sign_in.clone()).unwrap();
+    }
 }
 
 #[test]

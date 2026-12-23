@@ -180,8 +180,8 @@ pub fn vendor_sign_ins() -> Vec<&'static str> {
 /// matching saved configuration is replaced by the preset on every load.
 pub(crate) fn preset_for(sign_in: &SignInConfig) -> Option<(String, SignInConfig)> {
     crate::provider::presets()
-        .into_iter()
-        .filter_map(|preset| preset.oauth.map(|oauth| (preset.id, oauth)))
+        .iter()
+        .filter_map(|preset| preset.oauth.as_ref().map(|oauth| (preset, oauth)))
         .find(|(_, preset)| {
             sign_in.issuer == preset.issuer
                 && sign_in.client_id == preset.client_id
@@ -191,6 +191,7 @@ pub(crate) fn preset_for(sign_in: &SignInConfig) -> Option<(String, SignInConfig
                     .zip(preset.endpoints.as_ref())
                     .is_none_or(|(configured, current)| configured == current)
         })
+        .map(|(preset, oauth)| (preset.id.clone(), oauth.clone()))
 }
 
 /// The vendor sign-in `config` is, by where it signs in, when this build

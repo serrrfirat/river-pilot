@@ -1390,8 +1390,10 @@ impl VendorSignIns {
         Ok(())
     }
 
-    /// Takes a complete signIns patch, writes its built-in entries to the
-    /// sidecar and returns only the user's custom OAuth configurations.
+    /// Takes a shallow `signIns` patch. Built-in entries are migrated to the
+    /// sidecar one account at a time, while the returned custom entries are
+    /// still deep-merged into `config.toml` by `patch_locked`. A null root
+    /// clears both stores; a null account removes only that account.
     fn patch(config_path: &Path, value: Value) -> Result<Value> {
         let entries = match value {
             Value::Object(entries) => entries,
@@ -1406,9 +1408,15 @@ impl VendorSignIns {
             _ => bail!("signIns must be a table of OAuth sign-ins"),
         };
         let mut custom = serde_json::Map::new();
-        let mut vendors = BTreeMap::new();
+        if entries.is_empty() {
+            return Ok(Value::Object(custom));
+        }
+        let mut vendors = Self::load(config_path)?.sign_ins;
+        let mut vendors_changed = false;
         for (account, value) in entries {
             if value.is_null() {
+                vendors_changed |= vendors.remove(&account).is_some();
+                custom.insert(account, Value::Null);
                 continue;
             }
             let sign_in: crate::oauth::SignInConfig = serde_json::from_value(value.clone())
@@ -1416,29 +1424,37 @@ impl VendorSignIns {
             sign_in.validate(&account)?;
             if let Some((preset, _)) = crate::oauth::preset_for(&sign_in) {
                 vendors.insert(
-                    account,
+                    account.clone(),
                     VendorSignIn {
                         preset,
                         name: sign_in.name,
                     },
                 );
+                vendors_changed = true;
+                // Remove any inline copy only as its replacement metadata has
+                // been accepted. An older config remains rollback-safe until
+                // this account itself is saved.
+                custom.insert(account, Value::Null);
             } else {
                 ensure!(
                     crate::oauth::left_out(&sign_in).is_none(),
                     "signIns.{account} uses a provider unavailable in this build"
                 );
+                vendors_changed |= vendors.remove(&account).is_some();
                 custom.insert(account, value);
             }
         }
-        let path = Self::path(config_path);
-        if vendors.is_empty() {
-            match fs_err::remove_file(&path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
+        if vendors_changed {
+            let path = Self::path(config_path);
+            if vendors.is_empty() {
+                match fs_err::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+            } else {
+                replace_file(&path, &toml::to_string_pretty(&vendors)?)?;
             }
-        } else {
-            replace_file(&path, &toml::to_string_pretty(&vendors)?)?;
         }
         Ok(Value::Object(custom))
     }
@@ -2571,7 +2587,9 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     drop_retired_endpoints(&mut settings);
     drop_retired_tables(&mut settings);
     drop_retired_dialect_flags(&mut settings);
-    take_vendor_sign_ins(&mut settings);
+    // Preset-owned inline sign-ins stay where an older build can read them.
+    // Only an explicit patch to an account migrates that account to the
+    // sidecar, so a first load never discards the only copy of its settings.
     let defaults = Config::default();
     let mut base = serde_json::to_value(&defaults)?;
     let root = base.as_object_mut().expect("config object");
@@ -2758,21 +2776,6 @@ fn take_retired_remotes(settings: &mut Value) -> Option<Value> {
         "keeping retired [remotes] settings aside; per-thread ssh remotes were replaced by attachment"
     );
     Some(retired)
-}
-
-fn take_vendor_sign_ins(settings: &mut Value) {
-    let Some(sign_ins) = settings.get_mut("signIns").and_then(Value::as_object_mut) else {
-        return;
-    };
-    sign_ins.retain(|_, value| {
-        // An invalid custom entry is left for Config's strict parser to
-        // diagnose, rather than classifying a parsing failure as generic.
-        let Ok(sign_in) = serde_json::from_value::<crate::oauth::SignInConfig>(value.clone())
-        else {
-            return true;
-        };
-        crate::oauth::preset_for(&sign_in).is_none()
-    });
 }
 
 fn migrate_context_windows(settings: &mut Value) -> Result<()> {

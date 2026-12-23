@@ -111,7 +111,7 @@ async fn token(
     uri: Uri,
     body: axum::body::Bytes,
 ) -> Response {
-    let hold = {
+    let (form, hold) = {
         let mut mock = shared.lock();
         record_user_agent(&mut mock, "token", &headers);
         if mock.json_requests.is_some() {
@@ -123,22 +123,19 @@ async fn token(
             drop(mock);
             return json_token(&shared, &form);
         }
-        let (form, hold) = {
-            let url = Url::parse("http://form.invalid/?").unwrap();
-            let query = String::from_utf8(body.to_vec()).unwrap();
-            let form = Url::parse(&format!("{url}{query}"))
-                .unwrap()
-                .query_pairs()
-                .into_owned()
-                .collect::<HashMap<_, _>>();
-            mock.token_requests.push(form.clone());
-            let hold = mock
-                .hold
-                .clone()
-                .filter(|_| form.get("grant_type").map(String::as_str) == Some("refresh_token"));
-            (form, hold)
-        };
-        hold
+        let url = Url::parse("http://form.invalid/?").unwrap();
+        let query = String::from_utf8(body.to_vec()).unwrap();
+        let form = Url::parse(&format!("{url}{query}"))
+            .unwrap()
+            .query_pairs()
+            .into_owned()
+            .collect::<HashMap<_, _>>();
+        mock.token_requests.push(form.clone());
+        let hold = mock
+            .hold
+            .clone()
+            .filter(|_| form.get("grant_type").map(String::as_str) == Some("refresh_token"));
+        (form, hold)
     };
     if let Some(hold) = hold {
         hold.notified().await;
@@ -990,6 +987,15 @@ async fn configured_sign_ins_register_their_accounts() {
     assert!(first.credentials(None).await.is_err());
     sign_ins.configure(&configured);
     assert!(Arc::ptr_eq(&first.0, &sign_ins.get("service").unwrap().0));
+}
+
+#[test]
+fn preset_lookup_clones_the_river_and_river_api_configs() {
+    for id in ["river", "river-api"] {
+        let preset = crate::provider::preset(id).unwrap();
+        let sign_in = preset.oauth.as_ref().unwrap();
+        assert_eq!(preset_for(sign_in), Some((id.to_owned(), sign_in.clone())));
+    }
 }
 
 /// A sign-in at a vendor's own account, as a build that had it saved it:
