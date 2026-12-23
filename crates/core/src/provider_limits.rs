@@ -13,12 +13,16 @@
 
 pub(crate) mod phone;
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+};
 
 use chrono::{DateTime, SecondsFormat};
 use reqwest::{Method, StatusCode};
-use river_pilot_harness::auth::{AuthScheme, Endpoint, SessionAuth, json_at};
+use river_pilot_harness::auth::{AuthScheme, Endpoint, SessionAuth, SessionCredentials, json_at};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -38,6 +42,37 @@ const MAX_POOLS: usize = 32;
 const MAX_POOL_LABEL_CHARS: usize = 80;
 /// Maximum length (in Unicode scalar values) of a model ID listed on a pool.
 const MAX_MODEL_ID_CHARS: usize = 256;
+/// Claude requires these headers on its usage request, not on its Messages or
+/// model-listing requests.
+const CLAUDE_USAGE_HEADERS: [(&str, &str); 3] = [
+    ("anthropic-beta", "claude-code-20250219,oauth-2025-04-20"),
+    ("user-agent", "claude-cli/2.1.76 (external, cli)"),
+    ("x-app", "cli"),
+];
+
+/// Adds usage-only headers after the bound session resolves its credential.
+/// `json_at` still checks the sign-in epoch before sending each request.
+struct UsageSession {
+    session: Arc<dyn SessionAuth>,
+    headers: &'static [(&'static str, &'static str)],
+}
+
+impl SessionAuth for UsageSession {
+    fn credentials<'a>(
+        &'a self,
+        rejected: Option<&'a str>,
+    ) -> Pin<Box<dyn Future<Output = anyhow::Result<SessionCredentials>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut credentials = self.session.credentials(rejected).await?;
+            credentials.headers.extend(
+                self.headers
+                    .iter()
+                    .map(|(name, value)| ((*name).into(), (*value).into())),
+            );
+            Ok(credentials)
+        })
+    }
+}
 
 /// What `read_all` answers: every configured account whose preset reports
 /// usage limits (signed in or not), the non-empty limit snapshots read from
@@ -356,18 +391,21 @@ async fn read_one(core: &Core, source: &BoundAccount<'_, Limits>) -> Outcome {
             sign_in: source.sign_in,
         };
     }
-    let session = core.state.sign_in(source.account.clone());
-    let mut endpoint = source.account.provider.endpoint();
+    let mut endpoint = source.provider.endpoint();
+    endpoint.base_url = source.config.url.clone();
     endpoint.auth = AuthScheme::Bearer;
-    if source.account == "claude" {
-        endpoint.headers = vec![(
-            "anthropic-beta".into(),
-            "claude-code-20250219,oauth-2025-04-20".into(),
-        )];
-    }
+    endpoint.credential = Credential::Session(source.account.clone());
+    let session = UsageSession {
+        session: source.session.clone(),
+        headers: if source.provider.preset == "claude" {
+            &CLAUDE_USAGE_HEADERS
+        } else {
+            &[]
+        },
+    };
     let response = json_at(
         endpoint,
-        Some(session as Arc<dyn SessionAuth>),
+        Some(Arc::new(session) as Arc<dyn SessionAuth>),
         Method::GET,
         &source.config.url,
         None,
@@ -377,7 +415,7 @@ async fn read_one(core: &Core, source: &BoundAccount<'_, Limits>) -> Outcome {
         return Outcome::Stale;
     }
     match response {
-        Ok((status, text)) if status.is_success() => match if source.account == "claude" {
+        Ok((status, text)) if status.is_success() => match if source.provider.preset == "claude" {
             claude_answer(source, &text)
         } else {
             parse_answer(source, &text)
@@ -555,32 +593,43 @@ struct ClaudeAnswer {
     seven_day_opus: Option<ClaudeWindow>,
     #[serde(default)]
     seven_day_sonnet: Option<ClaudeWindow>,
+    #[serde(default)]
+    limits: Vec<ClaudeLimit>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeLimit {
+    #[serde(alias = "id", alias = "pool_key")]
+    key: String,
+    window: ClaudeWindow,
 }
 
 #[derive(Deserialize)]
 struct ClaudeWindow {
-    utilization: f64,
+    utilization: u64,
     #[serde(default)]
-    resets_at: Option<String>,
+    resets_at: Option<i64>,
 }
 
 fn claude_window(
     window: Option<ClaudeWindow>,
     id: &str,
     label: &str,
-    seconds: u64,
+    seconds: i64,
 ) -> Option<Vec<UsageLimitWindow>> {
     let window = window?;
-    if !window.utilization.is_finite() || !(0.0..=100.0).contains(&window.utilization) {
-        return None;
-    }
-    let used_percent = window.utilization.round() as u8;
+    let used_percent = u8::try_from(window.utilization)
+        .ok()
+        .filter(|used| *used <= 100)?;
     parse_windows(vec![AnswerWindow {
         id: id.into(),
         label: label.into(),
         used_percent,
         remaining_percent: 100 - used_percent,
-        resets_at: window.resets_at.filter_map(|at| canonical_rfc3339(&at)),
+        resets_at: window
+            .resets_at
+            .and_then(|at| DateTime::from_timestamp(at, 0))
+            .map(|at| at.to_rfc3339_opts(SecondsFormat::Secs, true)),
         window_seconds: Some(seconds),
     }])
 }
@@ -600,19 +649,50 @@ fn claude_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<Provid
         claude_window(answer.five_hour, "five_hour", "5h", 5 * 3600).unwrap_or_default();
     windows
         .extend(claude_window(answer.seven_day, "seven_day", "7d", 7 * 86400).unwrap_or_default());
-    let pools = [
+    let mut pools: BTreeMap<String, UsageLimitPool> = [
         claude_pool(answer.seven_day_opus, "seven_day_opus", "Opus 7d"),
         claude_pool(answer.seven_day_sonnet, "seven_day_sonnet", "Sonnet 7d"),
     ]
     .into_iter()
     .flatten()
+    .map(|pool| (pool.pool_key.clone(), pool))
     .collect();
+    for limit in answer.limits {
+        let (label, seconds) = match limit.key.as_str() {
+            "five_hour" => ("5h", 5 * 3600),
+            "seven_day" => ("7d", 7 * 86400),
+            "seven_day_opus" => ("Opus 7d", 7 * 86400),
+            "seven_day_sonnet" => ("Sonnet 7d", 7 * 86400),
+            _ => continue,
+        };
+        let Some(windows) = claude_window(Some(limit.window), &limit.key, label, seconds) else {
+            continue;
+        };
+        let windows: Vec<_> = windows
+            .into_iter()
+            .filter(|new| {
+                !pools
+                    .get(&limit.key)
+                    .is_some_and(|pool| pool.windows.iter().any(|old| old.id == new.id))
+            })
+            .collect();
+        pools
+            .entry(limit.key.clone())
+            .or_insert_with(|| UsageLimitPool {
+                pool_key: limit.key.clone(),
+                label: label.into(),
+                models: Vec::new(),
+                windows: Vec::new(),
+            })
+            .windows
+            .extend(windows);
+    }
     Some(ProviderLimitSnapshot {
         account: source.account.to_owned(),
         name: source.name.to_owned(),
         sign_in: source.sign_in,
         windows,
-        pools,
+        pools: pools.into_values().collect(),
         primary_pool_key: None,
         checked_at: None,
         credits: None,

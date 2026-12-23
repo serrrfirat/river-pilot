@@ -645,22 +645,21 @@ async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
         listener,
         Router::new().route(
             "/usage",
-            get(move |headers: axum::http::HeaderMap| {
+            get(move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
                 let received = received.clone();
                 async move {
-                    *received.lock() = Some((
-                        headers["authorization"].to_str().unwrap().to_owned(),
-                        headers["anthropic-beta"].to_str().unwrap().to_owned(),
-                    ));
+                    assert_eq!(uri.path(), "/usage");
+                    *received.lock() = Some(headers);
                     Json(json!({
-                        "five_hour": {"utilization": 12.5, "resets_at": "2026-12-23T15:22:10.3047379+00:00", "extra": "ignored"},
-                        "seven_day": {"utilization": 20.0, "resets_at": "2026-12-23T18:00:00Z"},
-                        "seven_day_opus": {"utilization": 80.0, "resets_at": null},
-                        "seven_day_sonnet": {"utilization": 30.0},
-                "seven_day_extra": null,
+                        "five_hour": {"utilization": 13, "resets_at": 1_788_064_930, "extra": "ignored"},
+                        "seven_day": {"utilization": 20, "resets_at": 1_788_103_200},
+                        "seven_day_opus": {"utilization": 80, "resets_at": null},
+                        "seven_day_sonnet": {"utilization": 30},
+                        "limits": [{"key": "seven_day_opus", "window": {"utilization": 91, "resets_at": 1_788_235_200}}],
+                        "seven_day_extra": null,
                         "extra_usage": {"is_enabled": true, "monthly_limit": 50, "used_credits": 2, "utilization": 4.0},
                         "extra_spend": {"credits": 1.2},
-                        "future_window": {"utilization": 99.0}
+                        "future_window": {"utilization": 99}
                     }))
                 }
             }),
@@ -668,34 +667,154 @@ async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
     ));
     let root = tempfile::tempdir().unwrap();
     let mut stand = stand().await;
-    stand.preset.sign_in = "claude".into();
+    stand.preset.id = "claude".into();
+    for provider in &mut stand.preset.providers {
+        provider.preset = "claude".into();
+    }
     stand.preset.limits.as_mut().unwrap().url = format!("http://{base}/usage");
     let core = core_with_preset(&stand, root.path(), true).await;
     let read = read_all_in(&core, &[stand.preset.clone()]).await;
     task.abort();
-    assert_eq!(seen.lock().as_ref().unwrap().0, "Bearer access-1");
+    let seen = seen.lock();
+    let seen = seen.as_ref().unwrap();
+    assert_eq!(seen["authorization"], "Bearer access-1");
     assert_eq!(
-        seen.lock().as_ref().unwrap().1,
+        seen["anthropic-beta"],
         "claude-code-20250219,oauth-2025-04-20"
     );
+    assert_eq!(seen["user-agent"], "claude-cli/2.1.76 (external, cli)");
+    assert_eq!(seen["x-app"], "cli");
     assert_eq!(read.limits.len(), 1);
+    assert!(read.transient.is_empty());
     let windows = &read.limits[0].windows;
     assert_eq!(windows.len(), 2);
-    assert_eq!(windows[0].used_percent, 12);
+    assert_eq!(windows[0].used_percent, 13);
+    assert_eq!(windows[0].remaining_percent, 87);
     assert_eq!(
         windows[0].resets_at.as_deref(),
-        Some("2026-12-23T15:22:10Z")
+        Some("2026-08-30T04:42:10Z")
     );
-    assert_eq!(windows[0].window_seconds, None);
+    assert_eq!(windows[0].window_seconds, Some(18_000));
     assert_eq!(windows[1].used_percent, 20);
+    assert_eq!(windows[1].remaining_percent, 80);
+    assert_eq!(
+        windows[1].resets_at.as_deref(),
+        Some("2026-08-30T15:20:00Z")
+    );
+    assert_eq!(windows[1].window_seconds, Some(604_800));
     let pools = &read.limits[0].pools;
     assert_eq!(pools.len(), 2);
     assert_eq!(pools[0].pool_key, "seven_day_opus");
     assert_eq!(pools[0].label, "Opus 7d");
     assert!(pools[0].models.is_empty());
     assert!(pools[0].windows[0].resets_at.is_none());
+    assert_eq!(pools[0].windows[0].used_percent, 80);
+    assert_eq!(pools[0].windows[0].remaining_percent, 20);
+    assert_eq!(pools[0].windows[0].window_seconds, Some(604_800));
+    assert_eq!(pools[0].windows[1].used_percent, 91);
+    assert_eq!(pools[0].windows[1].remaining_percent, 9);
+    assert_eq!(
+        pools[0].windows[1].resets_at.as_deref(),
+        Some("2026-09-01T04:00:00Z")
+    );
     assert_eq!(pools[1].pool_key, "seven_day_sonnet");
+    assert_eq!(pools[1].windows[0].used_percent, 30);
     assert_eq!(pools[1].windows[0].remaining_percent, 70);
+    assert_eq!(pools[1].windows[0].window_seconds, Some(604_800));
+    assert_eq!(read.limits[0].credits, None);
+}
+
+#[tokio::test]
+async fn claude_usage_reads_an_additional_account_through_its_own_session() {
+    use axum::{Json, Router, routing::get};
+
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let received = seen.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = listener.local_addr().unwrap();
+    let task = tokio::spawn(axum::serve(
+        listener,
+        Router::new().route(
+            "/usage",
+            get(move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+                let received = received.clone();
+                async move {
+                    assert_eq!(uri.path(), "/usage");
+                    received.lock().push((
+                        headers["authorization"].to_str().unwrap().to_owned(),
+                        headers["anthropic-beta"].to_str().unwrap().to_owned(),
+                        headers["user-agent"].to_str().unwrap().to_owned(),
+                        headers["x-app"].to_str().unwrap().to_owned(),
+                    ));
+                    Json(json!({
+                        "five_hour": {"utilization": 17, "resets_at": 1_788_064_930},
+                        "seven_day": {"utilization": 27, "resets_at": 1_788_103_200},
+                        "limits": [
+                            {"pool_key": "five_hour", "window": {"utilization": 17, "resets_at": 1_788_064_930}},
+                            {"key": "seven_day", "window": {"utilization": 27, "resets_at": 1_788_103_200}}
+                        ],
+                        "extra_usage": {"is_enabled": true, "utilization": 4, "remaining_percent": 96},
+                        "limits_note": "overage is not a rolling window"
+                    }))
+                }
+            }),
+        ),
+    ));
+    let root = tempfile::tempdir().unwrap();
+    let account = "claude-account-2";
+    let mut stand = stand().await;
+    signed_in_as(&stand, root.path(), account).await;
+    stand.preset.id = "claude".into();
+    stand.preset.limits.as_mut().unwrap().url = format!("http://{base}/usage");
+    stand.preset.providers.truncate(1);
+    stand.preset.providers[0].preset = "claude".into();
+    stand.preset.providers[0].credential =
+        river_pilot_harness::auth::Credential::Session(account.into());
+    let core = core_with_preset(&stand, root.path(), false).await;
+    core.state
+        .sign_ins
+        .configure(&core.state.config.lock().sign_ins.clone());
+    core.state.config.lock().providers = stand.preset.providers.clone();
+
+    let read = read_all_in(&core, &[stand.preset.clone()]).await;
+    task.abort();
+    assert_eq!(
+        seen.lock().as_slice(),
+        &[(
+            "Bearer access-2".into(),
+            "claude-code-20250219,oauth-2025-04-20".into(),
+            "claude-cli/2.1.76 (external, cli)".into(),
+            "cli".into(),
+        )]
+    );
+    assert_eq!(read.accounts, vec![account]);
+    assert!(read.transient.is_empty());
+    assert_eq!(read.limits.len(), 1);
+    let snapshot = &read.limits[0];
+    assert_eq!(snapshot.account, account);
+    assert_eq!(
+        snapshot.sign_in,
+        core.state.sign_ins.get(account).unwrap().epoch()
+    );
+    assert_eq!(snapshot.windows[0].used_percent, 17);
+    assert_eq!(snapshot.windows[0].remaining_percent, 83);
+    assert_eq!(
+        snapshot.windows[0].resets_at.as_deref(),
+        Some("2026-08-30T04:42:10Z")
+    );
+    assert_eq!(snapshot.windows[1].used_percent, 27);
+    assert_eq!(snapshot.windows[1].remaining_percent, 73);
+    assert_eq!(
+        snapshot.windows[1].resets_at.as_deref(),
+        Some("2026-08-30T15:20:00Z")
+    );
+    assert_eq!(snapshot.windows[0].window_seconds, Some(18_000));
+    assert_eq!(snapshot.windows[1].window_seconds, Some(604_800));
+    assert_eq!(snapshot.pools.len(), 2);
+    for (pool, window) in snapshot.pools.iter().zip(&snapshot.windows) {
+        assert_eq!(pool.pool_key, window.id);
+        assert_eq!(pool.windows.as_slice(), std::slice::from_ref(window));
+    }
 }
 
 #[tokio::test]
