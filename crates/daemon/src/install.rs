@@ -1941,7 +1941,7 @@ pub fn seed(config: &Config) -> Result<String> {
     let mut seed = json!({
         "defaultEffort": config.default_effort,
         "providers": providers,
-        "signIns": config.sign_ins,
+        "signIns": config.custom_sign_ins(),
         "keepAwake": false,
     });
     // A fresh host can choose from its own providers unless the user chose a model.
@@ -2252,6 +2252,56 @@ printf '%s' \"$prev\"\n",
         let loaded = river_pilot_core::config::load(&path)?;
         assert!(loaded.default_model_explicit);
         assert_eq!(loaded.default_model, model);
+        Ok(())
+    }
+
+    #[test]
+    fn seeds_keep_only_custom_sign_ins_and_preserve_unrelated_configuration() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("config.toml");
+        let preset = river_pilot_core::provider::preset("river").unwrap();
+        let custom = json!({
+            "name": "Generic OAuth",
+            "issuer": "https://provider.invalid",
+            "clientId": "public-client",
+            "scopes": ["openid"]
+        });
+        river_pilot_core::config::patch_file(
+            &path,
+            json!({
+                "defaultEffort": "low",
+                "providers": preset.providers.clone(),
+                "signIns": {
+                    "reconstructed-vendor": preset.oauth.clone().unwrap(),
+                    "generic-custom": custom,
+                }
+            }),
+        )?;
+        let config = river_pilot_core::config::load(&path)?;
+        assert!(config.sign_ins.contains_key("reconstructed-vendor"));
+        assert!(config.sign_ins.contains_key("generic-custom"));
+
+        let seeded = seed(&config)?;
+        let parsed: Config = toml::from_str(&seeded)?;
+        assert_eq!(
+            parsed
+                .sign_ins
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["generic-custom"]
+        );
+        assert_eq!(parsed.sign_ins["generic-custom"].name, "Generic OAuth");
+        assert_eq!(parsed.sign_ins["generic-custom"].scopes, ["openid"]);
+        assert_eq!(parsed.default_effort, config.default_effort);
+        assert_eq!(parsed.providers, config.providers);
+        assert!(!seeded.contains("token:"), "{seeded}");
+        assert!(
+            !seeded.contains("[signIns.reconstructed-vendor]"),
+            "{seeded}"
+        );
+        assert!(!seeded.contains("uses="), "{seeded}");
+        assert!(!seeded.contains("serverId="), "{seeded}");
         Ok(())
     }
 

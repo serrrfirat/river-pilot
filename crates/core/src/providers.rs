@@ -3966,12 +3966,7 @@ fn patch_missing_sign_in(
     account: &str,
     oauth: &crate::oauth::SignInConfig,
 ) -> Option<Value> {
-    if current.sign_ins.contains_key(account) {
-        return None;
-    }
-    let mut sign_ins = current.sign_ins.clone();
-    sign_ins.insert(account.to_owned(), oauth.clone());
-    Some(json!({ "signIns": sign_ins }))
+    (!current.sign_ins.contains_key(account)).then(|| json!({ account: oauth }))
 }
 
 /// Resolves a built-in preset matching `account`.
@@ -4029,7 +4024,8 @@ where
     };
     let account_owned = account.to_owned();
     let added = patch_config(Box::new(move |current: &Config| {
-        Ok(patch_missing_sign_in(current, &account_owned, &oauth))
+        Ok(patch_missing_sign_in(current, &account_owned, &oauth)
+            .map(|sign_ins| json!({ "signIns": sign_ins })))
     }))
     .await?;
     Ok(json!({
@@ -4107,14 +4103,11 @@ pub async fn ensure_wallet_preset(core: &Core, preset_id: &str) -> Result<Value>
         if let Some(first) = added_ids.first() {
             resolved_provider = first.clone();
         }
-        let mut sign_ins = current.sign_ins.clone();
-        sign_ins
-            .entry(resolved_account.clone())
-            .or_insert_with(|| oauth.clone());
-        Ok(Some(json!({
-            "signIns": sign_ins,
-            "providers": providers,
-        })))
+        let mut patch = json!({ "providers": providers });
+        if let Some(sign_ins) = patch_missing_sign_in(current, &resolved_account, &oauth) {
+            patch["signIns"] = sign_ins;
+        }
+        Ok(Some(patch))
     })
     .await?;
     Ok(json!({

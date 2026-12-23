@@ -1412,6 +1412,11 @@ impl VendorSignIns {
             return Ok(Value::Object(custom));
         }
         let mut vendors = Self::load(config_path)?.sign_ins;
+        let inline = config_value(read_file(config_path)?, "config")?
+            .get("signIns")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
         let mut vendors_changed = false;
         for (account, value) in entries {
             if value.is_null() {
@@ -1419,6 +1424,23 @@ impl VendorSignIns {
                 custom.insert(account, Value::Null);
                 continue;
             }
+            // Classify the complete account, not the shallow patch. Rebuilt
+            // vendors need the same treatment: their inline copy is gone.
+            let current = inline.get(&account).cloned().unwrap_or_else(|| {
+                vendors
+                    .get(&account)
+                    .and_then(|saved| {
+                        crate::provider::preset(&saved.preset)
+                            .and_then(|preset| preset.oauth.clone())
+                    })
+                    .map(|mut sign_in| {
+                        sign_in.name = vendors[&account].name.clone();
+                        serde_json::to_value(sign_in).expect("preset sign-in serializes")
+                    })
+                    .unwrap_or(Value::Null)
+            });
+            let patch = value;
+            let value = merge(current, patch.clone());
             let sign_in: crate::oauth::SignInConfig = serde_json::from_value(value.clone())
                 .with_context(|| format!("signIns.{account}"))?;
             sign_in.validate(&account)?;
@@ -1441,7 +1463,17 @@ impl VendorSignIns {
                     "signIns.{account} uses a provider unavailable in this build"
                 );
                 vendors_changed |= vendors.remove(&account).is_some();
-                custom.insert(account, value);
+                // Keep nested null deletions for the real deep merge below.
+                // A sidecar-only account turning custom needs its complete
+                // config because config.toml has no old account to merge with.
+                custom.insert(
+                    account.clone(),
+                    if inline.contains_key(&account) {
+                        patch
+                    } else {
+                        serde_json::to_value(sign_in)?
+                    },
+                );
             }
         }
         if vendors_changed {
@@ -1855,6 +1887,17 @@ fn deserialize_line_height<'de, D: Deserializer<'de>>(deserializer: D) -> Result
 }
 
 impl Config {
+    /// Custom sign-ins safe to write into an older, strict `config.toml`.
+    /// Preset-built entries belong in the vendor sidecar on this host; another
+    /// host rebuilds its own preset when that account signs in there.
+    pub fn custom_sign_ins(&self) -> BTreeMap<String, crate::oauth::SignInConfig> {
+        self.sign_ins
+            .iter()
+            .filter(|(_, sign_in)| crate::oauth::preset_for(sign_in).is_none())
+            .map(|(account, sign_in)| (account.clone(), sign_in.clone()))
+            .collect()
+    }
+
     /// What River Pilot runs on when its settings did not load (`degrade`): the
     /// defaults, closed wherever a user may have chosen stricter: every edit
     /// and command asks, no provider or sign-in, shared mode (no host link,

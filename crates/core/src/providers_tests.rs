@@ -8984,3 +8984,46 @@ async fn explicit_epoch_rejected_or_failed_patch_preserves_or_invalidates_secret
         "failing Secrets::save that already committed a key must still invalidate epoch"
     );
 }
+
+#[test]
+fn missing_sign_in_patch_leaves_unrelated_legacy_records_inline() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path().join("config.toml");
+    // This parses in enabled and disabled builds. A whole-map patch would
+    // classify or reject it incidentally while adding an unrelated account.
+    let legacy = json!({
+        "name": "Legacy Claude",
+        "issuer": "https://claude.ai",
+        "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+        "redirect": "http://localhost:54545/callback"
+    });
+    fs_err::write(
+        &path,
+        toml::to_string_pretty(&json!({"signIns": {"legacy-claude": legacy}}))?,
+    )?;
+    let current = crate::config::load(&path)?;
+    let oauth = crate::provider::preset("river")
+        .unwrap()
+        .oauth
+        .clone()
+        .unwrap();
+    let account = crate::provider::preset("river").unwrap().sign_in.as_str();
+
+    let sign_ins =
+        patch_missing_sign_in(&current, account, &oauth).expect("missing account produces a patch");
+    assert_eq!(sign_ins, json!({account: oauth}));
+    crate::config::patch_file(&path, json!({"signIns": sign_ins}))?;
+
+    let raw: toml::Value = toml::from_str(&fs_err::read_to_string(&path)?)?;
+    let inline = serde_json::to_value(&raw)?;
+    assert_eq!(inline["signIns"]["legacy-claude"]["name"], "Legacy Claude");
+    assert_eq!(
+        inline["signIns"]["legacy-claude"]["redirect"],
+        "http://localhost:54545/callback"
+    );
+    assert!(inline["signIns"].get(account).is_none());
+    assert!(crate::config::load(&path)?.sign_ins.contains_key(account));
+    let current = crate::config::load(&path)?;
+    assert!(patch_missing_sign_in(&current, account, &oauth).is_none());
+    Ok(())
+}

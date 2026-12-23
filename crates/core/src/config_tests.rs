@@ -9867,6 +9867,134 @@ fn legacy_inline_vendor_accounts_survive_until_each_is_explicitly_migrated() {
 }
 
 #[test]
+fn vendor_only_and_mixed_patches_do_not_rebuild_inline_accounts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let sidecar = crate::config::VendorSignIns::path(&path);
+    let oauth = crate::provider::preset("river")
+        .unwrap()
+        .oauth
+        .clone()
+        .unwrap();
+    let inline = || {
+        let raw = std::fs::read_to_string(&path).unwrap_or_default();
+        let file: toml::Value = toml::from_str(&raw).unwrap();
+        file.get("signIns")
+            .and_then(toml::Value::as_table)
+            .cloned()
+            .unwrap_or_default()
+    };
+
+    // A missing account on a fresh file deletes nothing and creates no table.
+    patch_file(&path, json!({"signIns": {"absent": null}})).unwrap();
+    assert!(load(&path).unwrap().sign_ins.is_empty());
+    assert!(inline().is_empty());
+    assert!(!sidecar.exists());
+
+    // A vendor-only patch needs no inline account to merge or classify against.
+    patch_file(&path, json!({"signIns": {"vendor-one": oauth}})).unwrap();
+    assert!(load(&path).unwrap().sign_ins.contains_key("vendor-one"));
+    assert!(inline().is_empty());
+    assert!(sidecar.exists());
+    patch_file(&path, json!({"signIns": {}})).unwrap();
+    assert!(inline().is_empty());
+
+    // A mixed fresh patch writes only its actual custom account. Vendors stay
+    // reconstructed from the sidecar, with no hidden whole-map duplication.
+    let custom = json!({
+        "name": "Custom",
+        "issuer": "https://provider.invalid",
+        "clientId": "public-client"
+    });
+    patch_file(
+        &path,
+        json!({"signIns": {"vendor-two": oauth, "custom": custom}}),
+    )
+    .unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(
+        config.sign_ins.keys().collect::<Vec<_>>(),
+        ["custom", "vendor-one", "vendor-two"]
+    );
+    assert_eq!(inline().keys().collect::<Vec<_>>(), ["custom"]);
+
+    // An absent deletion does not resurrect anything, and removing the last
+    // vendors leaves the custom account without an empty sidecar behind.
+    patch_file(&path, json!({"signIns": {"still-absent": null}})).unwrap();
+    assert_eq!(inline().keys().collect::<Vec<_>>(), ["custom"]);
+    patch_file(
+        &path,
+        json!({"signIns": {"vendor-one": null, "vendor-two": null}}),
+    )
+    .unwrap();
+    assert_eq!(load(&path).unwrap().sign_ins.len(), 1);
+    assert!(load(&path).unwrap().sign_ins.contains_key("custom"));
+    assert_eq!(inline().keys().collect::<Vec<_>>(), ["custom"]);
+    assert!(!sidecar.exists());
+}
+
+#[test]
+fn partial_custom_sign_in_patches_merge_before_validation_and_keep_null_deletions() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let custom = json!({
+        "name": "Before",
+        "issuer": "https://provider.invalid",
+        "clientId": "public-client",
+        "scopes": ["openid", "profile"],
+        "redirect": "http://localhost:9000/callback"
+    });
+    std::fs::write(
+        &path,
+        toml::to_string_pretty(&json!({"signIns": {"work": custom}})).unwrap(),
+    )
+    .unwrap();
+
+    patch_file(&path, json!({"signIns": {"work": {"name": "After"}}})).unwrap();
+    let config = load(&path).unwrap();
+    let work = &config.sign_ins["work"];
+    assert_eq!(work.name, "After");
+    assert_eq!(work.issuer, "https://provider.invalid");
+    assert_eq!(work.client_id, "public-client");
+    assert_eq!(work.scopes, ["openid", "profile"]);
+    assert_eq!(
+        work.redirect.as_deref(),
+        Some("http://localhost:9000/callback")
+    );
+    assert!(!crate::config::VendorSignIns::path(&path).exists());
+
+    patch_file(&path, json!({"signIns": {"work": {"scopes": null}}})).unwrap();
+    let config = load(&path).unwrap();
+    assert!(config.sign_ins["work"].scopes.is_empty());
+    assert_eq!(config.sign_ins["work"].issuer, "https://provider.invalid");
+    let raw: toml::Value = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(raw["signIns"]["work"].get("scopes").is_none());
+}
+
+#[test]
+fn sidecar_only_vendor_can_be_renamed_by_a_shallow_patch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    let river = crate::provider::preset("river")
+        .unwrap()
+        .oauth
+        .clone()
+        .unwrap();
+    patch_file(&path, json!({"signIns": {"work": river}})).unwrap();
+    patch_file(&path, json!({"signIns": {"work": {"name": "Renamed"}}})).unwrap();
+    let config = load(&path).unwrap();
+    assert_eq!(config.sign_ins["work"].name, "Renamed");
+    assert_eq!(
+        config.sign_ins["work"].client_id,
+        crate::provider::preset("river")
+            .unwrap()
+            .oauth
+            .unwrap()
+            .client_id
+    );
+}
+
+#[test]
 fn closed_settings_ask_before_every_edit_and_command() {
     let closed = crate::config::Config::closed();
     assert_eq!(closed.policy.edits, river_pilot_harness::Auto::Ask);
