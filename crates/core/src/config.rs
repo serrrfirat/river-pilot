@@ -1421,7 +1421,9 @@ impl VendorSignIns {
         for (account, value) in entries {
             if value.is_null() {
                 vendors_changed |= vendors.remove(&account).is_some();
-                custom.insert(account, Value::Null);
+                if inline.contains_key(&account) {
+                    custom.insert(account, Value::Null);
+                }
                 continue;
             }
             // Classify the complete account, not the shallow patch. Rebuilt
@@ -1456,7 +1458,9 @@ impl VendorSignIns {
                 // Remove any inline copy only as its replacement metadata has
                 // been accepted. An older config remains rollback-safe until
                 // this account itself is saved.
-                custom.insert(account, Value::Null);
+                if inline.contains_key(&account) {
+                    custom.insert(account, Value::Null);
+                }
             } else {
                 ensure!(
                     crate::oauth::left_out(&sign_in).is_none(),

@@ -9989,6 +9989,7 @@ fn sidecar_only_vendor_can_be_renamed_by_a_shallow_patch() {
         crate::provider::preset("river")
             .unwrap()
             .oauth
+            .as_ref()
             .unwrap()
             .client_id
     );

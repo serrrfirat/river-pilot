@@ -4078,7 +4078,8 @@ pub async fn ensure_wallet_preset(core: &Core, preset_id: &str) -> Result<Value>
             if let Some(account) = existing.account() {
                 resolved_account = account.to_owned();
             }
-            return Ok(patch_missing_sign_in(current, &resolved_account, &oauth));
+            return Ok(patch_missing_sign_in(current, &resolved_account, &oauth)
+                .map(|sign_ins| json!({ "signIns": sign_ins })));
         }
         let mut providers = current.providers.clone();
         let next_id = |existing: &[Provider], base: &str| {

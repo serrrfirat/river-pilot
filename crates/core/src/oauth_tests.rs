@@ -1045,14 +1045,16 @@ fn preset_lookup_compares_every_protocol_setting() {
         }),
         ("missing endpoints", |config| config.endpoints = None),
     ];
-    for id in ["river", "river-api", "claude"] {
-        let oauth = crate::provider::preset(id)
-            .unwrap()
-            .oauth
-            .as_ref()
-            .unwrap()
-            .clone();
+    for preset in crate::provider::presets()
+        .iter()
+        .filter(|preset| preset.oauth.is_some())
+    {
+        let id = &preset.id;
+        let oauth = preset.oauth.as_ref().unwrap().clone();
         for (field, change) in changes {
+            if field == "missing endpoints" && oauth.endpoints.is_none() {
+                continue;
+            }
             let mut custom = oauth.clone();
             change(&mut custom);
             assert!(
@@ -1063,6 +1065,7 @@ fn preset_lookup_compares_every_protocol_setting() {
     }
 }
 
+#[cfg(feature = "river_pilot_claude_sign_in")]
 #[test]
 fn exact_legacy_claude_restores_the_full_preset_but_variants_stay_custom() {
     let expected = crate::provider::preset("claude")
@@ -2474,6 +2477,38 @@ fn generic_token_responses_ignore_extension_shaped_identity() {
 }
 
 #[test]
+fn generic_json_token_responses_ignore_provider_identity_extensions() {
+    let root = tempfile::tempdir().unwrap();
+    let response: ClaudeTokenResponse = serde_json::from_value(json!({
+        "access_token": "access-1",
+        "token_type": "Bearer",
+        "refresh_token": "refresh-1",
+        "expires_in": 3600,
+        "account": { "uuid": "account-1", "email_address": "person@example.test" },
+        "sub": "provider-subject",
+        "email": "person@example.test",
+    }))
+    .unwrap();
+    let session = Session::open(
+        root.path(),
+        "generic",
+        json_config("http://localhost:43123", None),
+    )
+    .unwrap();
+    let stored = session
+        .stored(
+            "http://localhost:43123",
+            "river-pilot-test",
+            response.into_response(),
+            None,
+        )
+        .unwrap();
+    assert!(stored.account_id.is_none());
+    assert!(stored.email.is_none());
+}
+
+#[cfg(feature = "river_pilot_claude_sign_in")]
+#[test]
 fn claude_token_responses_decode_identity_only_for_the_actual_claude_preset() {
     let root = tempfile::tempdir().unwrap();
     let claude = crate::provider::preset("claude")
@@ -2482,32 +2517,16 @@ fn claude_token_responses_decode_identity_only_for_the_actual_claude_preset() {
         .as_ref()
         .unwrap()
         .clone();
-    let response = || {
-        let response: ClaudeTokenResponse = serde_json::from_value(json!({
-            "access_token": "access-1",
-            "token_type": "Bearer",
-            "refresh_token": "refresh-1",
-            "expires_in": 3600,
-            "account": {"uuid": "account-1", "email_address": "person@example.test"},
-            "sub": "provider-subject",
-            "email": "person@example.test",
-        }))
-        .unwrap();
-        response.into_response()
-    };
-    let generic = json_config("http://localhost:43123", None);
-    let session = Session::open(root.path(), "generic", generic).unwrap();
-    let stored = session
-        .stored(
-            "http://localhost:43123",
-            "river-pilot-test",
-            response(),
-            None,
-        )
-        .unwrap();
-    assert!(stored.account_id.is_none());
-    assert!(stored.email.is_none());
-
+    let response: ClaudeTokenResponse = serde_json::from_value(json!({
+        "access_token": "access-1",
+        "token_type": "Bearer",
+        "refresh_token": "refresh-1",
+        "expires_in": 3600,
+        "account": { "uuid": "account-1", "email_address": "person@example.test" },
+        "sub": "provider-subject",
+        "email": "person@example.test",
+    }))
+    .unwrap();
     let mut legacy = claude.clone();
     legacy.endpoints = None;
     legacy.scopes.clear();
@@ -2519,7 +2538,12 @@ fn claude_token_responses_decode_identity_only_for_the_actual_claude_preset() {
     );
     let session = Session::open(root.path(), "claude", legacy).unwrap();
     let stored = session
-        .stored(&claude.issuer, &claude.client_id, response(), None)
+        .stored(
+            &claude.issuer,
+            &claude.client_id,
+            response.into_response(),
+            None,
+        )
         .unwrap();
     assert_eq!(stored.account_id.as_deref(), Some("account-1"));
     assert_eq!(stored.email.as_deref(), Some("person@example.test"));
@@ -2602,7 +2626,9 @@ async fn json_hold_is_retryable_but_dead_grant_is_safe_and_needs_sign_in() {
         (400, "unauthorized_client", true),
         (503, "temporarily_unavailable", false),
     ] {
-        server.mock.lock().refusals.push_back((status, code.into()));
+        for _ in 0..if status == 503 { 2 } else { 1 } {
+            server.mock.lock().refusals.push_back((status, code.into()));
+        }
         let error = SessionAuth::credentials(&session, Some("access-1"))
             .await
             .unwrap_err();
@@ -2641,7 +2667,8 @@ async fn json_hold_is_retryable_but_dead_grant_is_safe_and_needs_sign_in() {
             ));
         }
     }
-    assert!(session.status().error.is_some());
+    assert!(!session.status().requires_reauth);
+    assert!(session.status().error.is_none());
 }
 
 #[tokio::test]

@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn credential_refusals_are_terminal_but_unavailable_credentials_retry() {
-        let refused = without_credential(anyhow!(CredentialError::Refused {
+        let refused = without_credential(anyhow::anyhow!(CredentialError::Refused {
             message: "Sign in to the provider again in Settings.".into(),
         }));
         assert!(matches!(
@@ -683,11 +683,11 @@ mod tests {
             RequestError::Terminal(ref message)
                 if message == "Sign in to the provider again in Settings."
         ));
-        let unavailable = without_credential(anyhow!(CredentialError::Unavailable {
+        let unavailable = without_credential(anyhow::anyhow!(CredentialError::Unavailable {
             message: "The sign-in service is temporarily unavailable.".into(),
         }));
         assert!(matches!(unavailable, RequestError::Retryable { .. }));
-        let unreachable = without_credential(anyhow!(CredentialError::Unreachable {
+        let unreachable = without_credential(anyhow::anyhow!(CredentialError::Unreachable {
             message: "The sign-in service cannot be reached.".into(),
             url: "https://provider.example".into(),
         }));
