@@ -3930,9 +3930,12 @@ async fn peer_and_non_user_actors_are_restricted_to_backend_allowlist() -> Resul
         )
         .await
         .unwrap_err();
+        let error = format!("{err:#}");
+        let page_peer_refusal = crate::page_tunnel::PEER_METHODS.contains(method)
+            && error.contains("opens its pages only for a personal computer");
         assert!(
-            format!("{err:#}").contains("Only this computer's user"),
-            "Actor::Peer calling {method} must be refused by allowlist, got: {err:#}"
+            error.contains("Only this computer's user") || page_peer_refusal,
+            "Actor::Peer calling {method} must be refused by allowlist, got: {error}"
         );
     }
 
