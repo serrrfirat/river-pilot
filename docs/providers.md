@@ -233,7 +233,10 @@ Secrets remain in the existing session store. Custom OAuth settings stay in
 `config.toml`, so rollback does not lose them. An older release ignores the
 sidecar: a preset sign-in that release did not include needs signing in again.
 Explicit standalone configuration must keep complete custom OAuth settings,
-not refer to a preset it cannot resolve.
+not refer to a preset it cannot resolve. Legacy inline preset sign-ins stay in
+`config.toml` until that account is explicitly saved; newer builds preserve
+their compatible settings rather than implicitly migrating or replacing them
+with current preset defaults.
 
 ## OAuth sign-in
 
