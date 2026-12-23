@@ -2927,13 +2927,15 @@ impl SignIns {
             return Ok(None);
         };
         let redirect = Url::parse(redirect).context("The sign-in redirect is invalid")?;
-        Ok(if redirect.scheme() == "http"
-            && matches!(redirect.host_str(), Some("127.0.0.1" | "localhost"))
-        {
-            redirect.port()
-        } else {
-            None
-        })
+        Ok(
+            if redirect.scheme() == "http"
+                && matches!(redirect.host_str(), Some("127.0.0.1" | "localhost"))
+            {
+                redirect.port()
+            } else {
+                None
+            },
+        )
     }
 
     /// For a full reset (`local_history::revoke_sign_ins`): revokes every
