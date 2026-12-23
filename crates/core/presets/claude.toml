@@ -1,0 +1,66 @@
+# Claude models on your Claude plan, through Claude subscription sign-in.
+# This uses River Pilot's generic OAuth and Messages provider paths, not the
+# installed Claude Code program or its artifact-publishing account.
+id = "claude"
+name = "Claude"
+description = "Claude models on your Claude Pro or Max plan, with subscription sign-in."
+connect = "sign-in"
+signIn = "claude"
+order = 32
+# Its logo in Settings: Anthropic's, from Simple Icons
+# (https://simpleicons.org). Anthropic's trademark.
+# SPDX-SnippetBegin
+# SPDX-SnippetCopyrightText: Simple Icons contributors
+# SPDX-License-Identifier: CC0-1.0
+icon = "M17.3041 3.541h-3.6718l6.696 16.918H24Zm-10.6082 0L0 20.459h3.7442l1.3693-3.5527h7.0052l1.3693 3.5528h3.7442L10.5363 3.5409Zm-.3712 10.2232 2.2914-5.9456 2.2914 5.9456Z"
+# SPDX-SnippetEnd
+
+# The service's current rolling subscription usage limits. This does not
+# share artifacts; artifact publishing remains a separate Claude Code feature.
+[limits]
+url = "https://api.anthropic.com/usage"
+
+[oauth]
+name = "Claude"
+issuer = "https://claude.ai"
+clientId = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+scopes = [
+  "org:create_api_key",
+  "user:profile",
+  "user:inference",
+  "user:sessions:claude_code",
+  "user:mcp_servers",
+  "user:file_upload",
+]
+redirect = "http://localhost:54545/callback"
+authorizeParameters = { code = "true" }
+stateInTokenRequest = true
+jsonTokenRequests = true
+refreshEndpoint = "https://platform.claude.com/v1/oauth/token"
+refreshScopes = [
+  "user:profile",
+  "user:inference",
+  "user:sessions:claude_code",
+  "user:mcp_servers",
+  "user:file_upload",
+  "user:plugins",
+]
+
+[oauth.endpoints]
+authorization = "https://claude.ai/oauth/authorize"
+token = "https://api.anthropic.com/v1/oauth/token"
+
+[[providers]]
+id = "claude"
+name = "Claude"
+api = "messages"
+baseUrl = "https://api.anthropic.com/v1"
+auth = "bearer"
+credential = "session:claude"
+# No fixed model catalog: the generic SessionAuth path lists GET /models for
+# the signed-in account, so availability comes from the service rather than a
+# guessed list compiled into River Pilot.
+
+[providers.dialect]
+betas = ["oauth-2025-04-20", "claude-code-20250219"]
+efforts = ["low", "medium", "high", "xhigh"]

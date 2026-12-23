@@ -98,6 +98,8 @@ pub const SIGN_INS: &[(&str, &str, &str)] = &[
     // ChatGPT sign-in: its own driver (`crate::chatgpt`), the `chatgpt` tool
     // and the desktop's ChatGPT commands.
     ("openai", "chatgpt", "river_pilot_chatgpt_sign_in"),
+    // Claude sign-in: the generic OAuth driver and this preset only.
+    ("claude", "claude", "river_pilot_claude_sign_in"),
 ];
 
 /// `RIVER_PILOT_PROVIDER_SIGNIN`: empty, or a comma list of `SIGN_INS` names.
@@ -109,7 +111,7 @@ pub fn provider_sign_in(value: &str) -> Result<(), &'static str> {
     {
         Ok(())
     } else {
-        Err("must name only openai")
+        Err("must be a comma-separated list naming only openai or claude")
     }
 }
 

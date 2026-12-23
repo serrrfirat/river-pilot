@@ -188,7 +188,17 @@ values are committed. Each is read, in order, from the build's environment,
 the repository root's `.env.local`, then its `.env` (both gitignored, as
 `NAME=value` lines); unset, it is empty. `crates/core/build_settings.rs`
 lists them and refuses a malformed value, naming the setting but never the
-value.
+value. `RIVER_PILOT_PROVIDER_SIGNIN=claude` opts into the declarative Claude
+subscription preset; `openai,claude` includes that preset and ChatGPT. Neither
+is enabled universally. The release variable's existing default is unchanged.
+
+The preset's behavioral compatibility reference is the installed OMP 19.6.1
+and its public `v19.6.1` tag, fetched read-only and resolved to commit
+`5ab17fa19e9128932c8cf8a923704e82870fd913` ("chore: bump version to
+19.6.1"). The preset uses River Pilot's generic OAuth and Messages paths,
+not a wholesale copy of another application's code. This is the pinned
+reference, not a claim that the entire tagged source was read; synthetic tests
+and this provenance do not verify live vendor compatibility.
 
 | Name | Default | What |
 | --- | --- | --- |

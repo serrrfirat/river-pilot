@@ -1396,12 +1396,15 @@ export interface SignInConfig {
   scopes?: string[];
   /** The server's endpoints, for one that publishes no OAuth metadata. */
   endpoints?: { authorization: string; token: string; revocation?: string };
-  /** The loopback redirect, without its port. */
+  /** The loopback redirect, which may include a fixed port. */
   redirect?: string;
   /** The server's page that shows the code to paste back. */
   codeRedirect?: string;
   authorizeParameters?: Record<string, string>;
   stateInTokenRequest?: boolean;
+  jsonTokenRequests?: boolean;
+  refreshEndpoint?: string;
+  refreshScopes?: string[];
 }
 
 /** What a sign-in preset's service gives an account that signs up, as setup promotes it. */

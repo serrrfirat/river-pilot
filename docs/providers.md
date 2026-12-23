@@ -205,6 +205,28 @@ are offered alone. A ChatGPT provider kept
 from such a build says, in a build without the sign-in, that it cannot be
 used there.
 
+## Claude subscription sign-in
+
+Only in a build whose `RIVER_PILOT_PROVIDER_SIGNIN` names `claude` or
+`openai,claude` ([Build-time settings](releasing.md#build-time-settings)).
+Choose **Settings → Providers → Add provider → Claude** to save the provider
+and its sign-in, then **Sign in with Claude**. After the account answers, the
+model picker offers the models its Messages `/models` listing returns; no fixed
+model IDs are compiled into the preset.
+
+This uses Claude models on your Claude Pro or Max plan through subscription
+sign-in, subject to that plan's access, terms and usage limits. River Pilot
+reads the subscription usage endpoint and shows those readings when the
+service supplies them. It is separate from the **Anthropic** API-key provider,
+from the locally installed **Claude Code** provider, and from a Claude account
+used to publish and share artifacts: adding this provider does not set up any
+of those, or share artifacts.
+
+The preset and desktop interactions are tested with synthetic OAuth responses
+and model data. Real Claude sign-in, model listing, inference and limits were
+not verified as part of this implementation, so live availability and
+compatibility remain unconfirmed.
+
 ## OAuth sign-in
 
 A provider may use an account at any OAuth authorization server that
@@ -222,16 +244,17 @@ clientId = "river-pilot"
 A server that publishes no metadata is described instead, as a preset's
 `[oauth]` does: `endpoints` (`authorization`, `token`, and optionally
 `revocation`), a loopback `redirect` other than the default
-(`http://localhost/callback`; the listener's port is added), a
-`codeRedirect` page that shows the code to copy back, further
-`authorizeParameters`, and `stateInTokenRequest` for a server that wants
-`state` in the code exchange too.
+(`http://localhost/callback`; the listener's port is added), a `codeRedirect`
+page that shows the code to copy back, further `authorizeParameters`, and
+`stateInTokenRequest` for a server that wants `state` in the code exchange
+too. A redirect whose port is pinned falls back to another loopback address
+when that listener is unavailable.
 
 **Settings → Providers → Sign in to …** opens the browser at the server's
 authorization endpoint with the authorization code flow and PKCE (S256), and
-the server redirects back to `http://127.0.0.1:<port>/auth/callback` on any
-free port. For an attached host, the desktop receives that redirect and
-passes the host only the code. River Pilot checks `state`, and the issuer the
+the server redirects back to the preset's loopback callback address. For an
+attached host, the desktop receives that redirect and passes the host only the
+code. River Pilot checks `state`, and the issuer the
 redirect names (RFC 9207), before it exchanges the code. The session lives
 in `sign-ins/<account>.json` in River Pilot's data directory, readable only by
 you. Refresh tokens may rotate; the providers that share an account share

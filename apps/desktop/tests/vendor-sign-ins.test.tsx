@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A desktop built without vendor sign-ins (`RIVER_PILOT_PROVIDER_SIGNIN`) beside a
-// host built with them: it offers neither ChatGPT's nor Claude's sign-in,
-// says so for a provider that uses one, and keeps a sign-in of one's own.
+// host built with one: it offers neither sign-in, says so for a provider that
+// uses one, and keeps a sign-in of one's own.
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -15,7 +15,7 @@ vi.mock('../src/api', () => ({ act: vi.fn(), backend: vi.fn() }));
 // This desktop has no vendor sign-in's commands.
 vi.mock('@tauri-apps/api/core', () => ({
   invoke: vi.fn(async (command: string) => {
-    if (command === 'vendor_sign_ins') return [];
+    if (command === 'vendor_sign_ins') return offered;
     if (command === 'sign_in_status') return { signedIn: false, ready: false, pending: false };
     throw new Error(`no host for ${command}`);
   }),
@@ -90,10 +90,12 @@ const preset = (id: string, signIn: string, oauth?: SignInConfig) => ({
   providers: [provider(id, id, signIn)],
 });
 
+let offered: string[] = [];
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 beforeEach(async () => {
+  offered = [];
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel');
   vi.mocked(action).mockResolvedValue(undefined);
@@ -178,12 +180,42 @@ it('offers no vendor sign-in the desktop leaves out, though its host offers it',
   expect(await open('claude')).toContain(
     'This build of River Pilot has no Claude sign-in. Remove this provider.',
   );
-  expect(buttons()).not.toContain('Sign in to Claude');
+  expect(buttons()).not.toContain('Sign in with Claude');
   expect(await open('claude-2')).toContain('This build of River Pilot has no Claude sign-in.');
-  expect(buttons()).not.toContain('Sign in to Claude 2');
+  expect(buttons()).not.toContain('Sign in with Claude 2');
   // A sign-in of one's own is untouched.
   await open('svc');
   expect(buttons()).toContain('Sign in to Svc');
+});
+
+// A built-in sign-in keeps the generic "Sign in with <account>" wording.
+it('offers the Claude sign-in with its account name when the build includes it', async () => {
+  offered = ['openai', 'claude'];
+  await act(async () =>
+    root.render(
+      <Settings
+        config={{
+          ...defaultConfig,
+          providers: [provider('claude', 'claude', 'claude')],
+          signIns: { claude },
+        }}
+        configPath="/fixture/config.toml"
+        updates={updates}
+        chatgpt={{ status: null, phase: null, error: '', act: vi.fn() }}
+        section="general"
+        close={vi.fn()}
+        fail={vi.fn()}
+      />,
+    ),
+  );
+  await act(async () =>
+    [...container.querySelectorAll('button')].find((b) => b.textContent === 'Providers')!.click(),
+  );
+  const claudeRow = [...container.querySelectorAll<HTMLElement>('[data-provider]')].find(
+    (row) => row.dataset.provider === 'claude',
+  )!;
+  await act(async () => claudeRow.querySelector<HTMLElement>('.provider-summary')!.click());
+  expect(buttons()).toContain('Sign in with Claude');
 });
 
 it('knows a vendor sign-in by where it signs in, under any name', () => {
