@@ -725,8 +725,8 @@ enum TokenBody<'a> {
     Json(serde_json::Map<String, serde_json::Value>),
 }
 
-impl<'a> TokenBody<'a> {
-    fn json(form: &[(&str, &str)]) -> TokenBody<'_> {
+impl TokenBody<'static> {
+    fn json(form: &[(&str, &str)]) -> Self {
         TokenBody::Json(
             form.iter()
                 .map(|(name, value)| ((*name).to_owned(), serde_json::Value::from(*value)))
@@ -766,16 +766,41 @@ struct TokenResponse {
     sub: Option<String>,
     #[serde(default)]
     email: Option<String>,
+    /// Filled only by [`ClaudeTokenResponse`]; other dialects ignore this extension.
+    #[serde(skip)]
+    account: Option<TokenAccount>,
+    /// Filled only by [`ClaudeTokenResponse`]; other dialects ignore this extension.
+    #[serde(skip)]
+    organization: Option<TokenOrganization>,
+}
+
+/// Claude's optional identity extension, parsed only for its JSON dialect.
+#[derive(Deserialize)]
+struct ClaudeTokenResponse {
+    #[serde(flatten)]
+    tokens: TokenResponse,
     #[serde(default)]
     account: Option<TokenAccount>,
     #[serde(default)]
     organization: Option<TokenOrganization>,
 }
 
+impl ClaudeTokenResponse {
+    fn into_response(self) -> TokenResponse {
+        TokenResponse {
+            account: self.account,
+            organization: self.organization,
+            ..self.tokens
+        }
+    }
+}
+
 /// Why a token request failed.
 enum TokenError {
     /// The server refused the grant: the session is over.
     Refused(CredentialError),
+    /// The account is on hold, but its grant may work again: try later.
+    Hold(CredentialError),
     /// No answer, or one that says nothing about the grant: try later.
     Transient(CredentialError),
 }
@@ -1259,11 +1284,11 @@ impl Session {
                     TokenBody::Form(&form)
                 };
                 let tokens = session
-                    .token_request(&metadata.token_endpoint, body)
+                    .token_request(&metadata.token_endpoint, body, config.json_token_requests)
                     .await
                     .map_err(|error| match error {
-                        TokenError::Refused(error) => bail!(error),
-                        TokenError::Transient(error) => error.into(),
+                        TokenError::Refused(error) => anyhow!(error),
+                        TokenError::Hold(error) | TokenError::Transient(error) => error.into(),
                     })?;
                 session.stored(&config.issuer, &config.client_id, tokens, None)
             };
@@ -2064,6 +2089,7 @@ impl Session {
         &self,
         endpoint: &str,
         body: TokenBody<'_>,
+        json_token_requests: bool,
     ) -> Result<TokenResponse, TokenError> {
         let unreachable = || {
             TokenError::Transient(CredentialError::Unreachable {
@@ -2082,11 +2108,19 @@ impl Session {
         let response = request.send().await.map_err(|_| unreachable())?;
         let status = response.status();
         if status.is_success() {
-            return response.json().await.map_err(|_| {
+            let invalid = || {
                 TokenError::Transient(CredentialError::Unavailable {
                     message: format!("{} sent an invalid token response", self.label()),
                 })
-            });
+            };
+            if json_token_requests {
+                return response
+                    .json::<ClaudeTokenResponse>()
+                    .await
+                    .map(ClaudeTokenResponse::into_response)
+                    .map_err(|_| invalid());
+            }
+            return response.json().await.map_err(|_| invalid());
         }
         let error = response
             .json::<serde_json::Value>()
@@ -2115,9 +2149,9 @@ impl Session {
         }
         if error.as_deref() == Some("account_on_hold") {
             let label = self.label();
-            return Err(TokenError::Refused(CredentialError::Unavailable {
+            return Err(TokenError::Hold(CredentialError::Unavailable {
                 message: format!(
-                    "{label} says this account is on hold (account_on_hold). Resolve the hold with {label}, then sign in again."
+                    "{label} says this account is on hold (account_on_hold). Resolve the hold with {label}, then try again."
                 ),
             }));
         }
@@ -2406,22 +2440,26 @@ impl Session {
             .unwrap_or(&metadata.token_endpoint);
         // A rotation whose answer was lost is asked again with the same
         // token: the server answers it with the same successor for a while.
-        let mut result = self.token_request(endpoint, body.clone()).await;
+        let mut result = self
+            .token_request(endpoint, body.clone(), config.json_token_requests)
+            .await;
         if matches!(result, Err(TokenError::Transient(_))) {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            result = self.token_request(endpoint, body).await;
+            result = self
+                .token_request(endpoint, body, config.json_token_requests)
+                .await;
         }
         let stored = match result {
             Ok(tokens) => {
                 self.stored(&current.issuer, &current.client_id, tokens, Some(&current))?
             }
             Err(TokenError::Refused(error)) => {
-                if !error.message.contains("(account_on_hold)") {
-                    self.require_reauth(epoch, current).await;
-                }
-                bail!(Self::Transient(error));
+                self.require_reauth(epoch, current).await;
+                return Err(error.into());
             }
-            Err(TokenError::Transient(error)) => return Err(error.into()),
+            Err(TokenError::Hold(error) | TokenError::Transient(error)) => {
+                return Err(error.into());
+            }
         };
         let request = stored.for_request();
         // Unsaved, the rotated token is asked for again on the next call,

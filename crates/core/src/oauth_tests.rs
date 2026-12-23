@@ -120,7 +120,8 @@ async fn token(
                 .as_mut()
                 .unwrap()
                 .push((uri.path().into(), form));
-            return json_token(shared);
+            drop(mock);
+            return json_token(&shared, &form);
         }
         let form = {
             let url = Url::parse("http://form.invalid/?").unwrap();
@@ -147,10 +148,8 @@ async fn token(
 }
 
 /// The JSON exchange/refresh server used only by the Claude dialect tests.
-fn json_token(shared: Shared) -> Response {
+fn json_token(shared: &Shared, form: &Value) -> Response {
     let mut mock = shared.lock();
-    let mocks = mock.json_requests.as_mut().unwrap();
-    let (_, form) = mocks.last().unwrap().clone();
     let Some((status, error)) = mock.refusals.pop_front() else {
         if form["grant_type"] == "authorization_code" {
             let Some((challenge, redirect)) = form["code"]
@@ -1008,7 +1007,7 @@ fn vendor_sign_in() -> SignInConfig {
 
 #[test]
 fn a_vendor_sign_in_is_known_by_where_it_signs_in() {
-    let claude = Some("Claude");
+    let claude = (!cfg!(river_pilot_claude_sign_in)).then_some("Claude");
     let chatgpt = (!cfg!(river_pilot_chatgpt_sign_in)).then_some("ChatGPT");
     assert_eq!(left_out(&vendor_sign_in()), claude);
     // Any one of its URLs names it.
@@ -2280,13 +2279,18 @@ async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
     let (challenge, state) = json_sign_in(&server, &session, false).await;
     let recorded = server.mock.lock().json_requests.as_ref().unwrap()[0].clone();
     assert_eq!(recorded.0, "/token");
-    assert_eq!(recorded.1["grant_type"], "authorization_code");
-    assert_eq!(recorded.1["code"], "code-1");
-    assert_eq!(recorded.1["redirect_uri"], redirect);
-    assert_eq!(recorded.1["state"], state);
+    let verifier = recorded.1["code_verifier"].as_str().unwrap().to_owned();
+    assert_eq!(crate::loopback::challenge(&verifier), challenge);
     assert_eq!(
-        crate::loopback::challenge(recorded.1["code_verifier"].as_str().unwrap()),
-        challenge
+        recorded.1,
+        json!({
+            "grant_type": "authorization_code",
+            "code": "code-1",
+            "redirect_uri": redirect,
+            "client_id": "river-pilot-test",
+            "code_verifier": verifier,
+            "state": state,
+        })
     );
     let stored = session.0.inner.lock().credentials.clone().unwrap();
     assert_eq!(stored.account_id.as_deref(), Some("account-1"));
@@ -2305,19 +2309,22 @@ async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
     let requests = server.mock.lock().json_requests.clone().unwrap();
     assert_eq!(requests.len(), 2);
     assert_eq!(requests[1].0, "/refresh");
-    assert_eq!(requests[1].1["grant_type"], "refresh_token");
-    assert_eq!(requests[1].1["refresh_token"], "refresh-1");
-    assert_eq!(requests[1].1["organization_id"], "org-1");
     assert_eq!(
-        requests[1].1["scopes"],
-        json!([
-            "user:profile",
-            "user:inference",
-            "user:sessions:claude_code",
-            "user:mcp_servers",
-            "user:file_upload",
-            "user:plugins"
-        ])
+        requests[1].1,
+        json!({
+            "grant_type": "refresh_token",
+            "refresh_token": "refresh-1",
+            "client_id": "river-pilot-test",
+            "organization_id": "org-1",
+            "scopes": [
+                "user:profile",
+                "user:inference",
+                "user:sessions:claude_code",
+                "user:mcp_servers",
+                "user:file_upload",
+                "user:plugins"
+            ],
+        })
     );
     let stored = session.0.inner.lock().credentials.clone().unwrap();
     assert_eq!(stored.refresh_token.as_deref(), Some("refresh-2"));
@@ -2327,8 +2334,25 @@ async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
 }
 
 #[test]
+fn generic_token_responses_ignore_extension_shaped_identity() {
+    let response: TokenResponse = serde_json::from_value(json!({
+        "access_token": "access-1",
+        "account": {"id": 42},
+        "organization": ["org-1"],
+    }))
+    .unwrap();
+    assert!(response.account.is_none());
+    assert!(response.organization.is_none());
+    assert!(response.token_type.is_none());
+    assert!(response.refresh_token.is_none());
+    assert!(response.expires_in.is_none());
+    assert!(response.sub.is_none());
+    assert!(response.email.is_none());
+}
+
+#[test]
 fn claude_config_parses_and_validates() {
-    let config: SignInConfig = toml::from_str(r#"
+    let claude_config: SignInConfig = toml::from_str(r#"
         name = "Claude"
         issuer = "https://claude.ai"
         account = "claude"
@@ -2345,7 +2369,7 @@ fn claude_config_parses_and_validates() {
         authorization = "https://claude.ai/oauth/authorize"
         token = "https://api.anthropic.com/v1/oauth/token"
     "#).unwrap();
-    config.check("claude").unwrap();
+    claude_config.validate("claude").unwrap();
     let unsafe_transport = SignInConfig {
         endpoints: Some(Endpoints {
             authorization: "https://claude.ai/oauth/authorize".into(),
@@ -2354,7 +2378,9 @@ fn claude_config_parses_and_validates() {
         }),
         ..config("https://claude.ai")
     };
-    assert_eq!(left_out(&unsafe_transport), Some("signIns.endpoints.token"));
+    let error = unsafe_transport.validate("claude").unwrap_err();
+    let said = format!("{error:#}");
+    assert!(said.contains("signIns.claude.endpoints.token"), "{said}");
 }
 
 #[tokio::test]
