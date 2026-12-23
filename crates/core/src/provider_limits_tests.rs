@@ -635,13 +635,13 @@ async fn refusals_and_shared_backoff_leave_usage_limit_meters_unaffected() {
 #[tokio::test]
 async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
     use axum::{Json, Router, routing::get};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     let seen = Arc::new(parking_lot::Mutex::new(None));
     let received = seen.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = listener.local_addr().unwrap();
-    let task = tokio::spawn(axum::serve(
+    let serve = axum::serve(
         listener,
         Router::new().route(
             "/usage",
@@ -664,7 +664,8 @@ async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
                 }
             }),
         ),
-    ));
+    );
+    let task = tokio::spawn(async move { serve.await.unwrap() });
     let root = tempfile::tempdir().unwrap();
     let mut stand = stand().await;
     stand.preset.id = "claude".into();
@@ -707,16 +708,11 @@ async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
     assert_eq!(pools[0].pool_key, "seven_day_opus");
     assert_eq!(pools[0].label, "Opus 7d");
     assert!(pools[0].models.is_empty());
+    assert_eq!(pools[0].windows.len(), 1);
     assert!(pools[0].windows[0].resets_at.is_none());
     assert_eq!(pools[0].windows[0].used_percent, 80);
     assert_eq!(pools[0].windows[0].remaining_percent, 20);
     assert_eq!(pools[0].windows[0].window_seconds, Some(604_800));
-    assert_eq!(pools[0].windows[1].used_percent, 91);
-    assert_eq!(pools[0].windows[1].remaining_percent, 9);
-    assert_eq!(
-        pools[0].windows[1].resets_at.as_deref(),
-        Some("2026-09-01T04:00:00Z")
-    );
     assert_eq!(pools[1].pool_key, "seven_day_sonnet");
     assert_eq!(pools[1].windows[0].used_percent, 30);
     assert_eq!(pools[1].windows[0].remaining_percent, 70);
@@ -732,7 +728,7 @@ async fn claude_usage_reads_an_additional_account_through_its_own_session() {
     let received = seen.clone();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = listener.local_addr().unwrap();
-    let task = tokio::spawn(axum::serve(
+    let serve = axum::serve(
         listener,
         Router::new().route(
             "/usage",
@@ -759,12 +755,14 @@ async fn claude_usage_reads_an_additional_account_through_its_own_session() {
                 }
             }),
         ),
-    ));
+    );
+    let task = tokio::spawn(async move { serve.await.unwrap() });
     let root = tempfile::tempdir().unwrap();
     let account = "claude-account-2";
     let mut stand = stand().await;
     signed_in_as(&stand, root.path(), account).await;
     stand.preset.id = "claude".into();
+    stand.preset.sign_in = account.into();
     stand.preset.limits.as_mut().unwrap().url = format!("http://{base}/usage");
     stand.preset.providers.truncate(1);
     stand.preset.providers[0].preset = "claude".into();

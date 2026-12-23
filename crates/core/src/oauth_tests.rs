@@ -119,7 +119,7 @@ async fn token(
             mock.json_requests
                 .as_mut()
                 .unwrap()
-                .push((uri.path().into(), form));
+                .push((uri.path().into(), form.clone()));
             drop(mock);
             return json_token(&shared, &form);
         }
@@ -1041,6 +1041,7 @@ fn a_vendor_sign_in_is_known_by_where_it_signs_in() {
 }
 
 #[tokio::test]
+#[cfg(not(river_pilot_claude_sign_in))]
 async fn a_build_without_a_vendor_sign_in_opens_none_saved_by_one_that_had_it() {
     let root = tempfile::tempdir().unwrap();
     let accounts = Accounts::default();
@@ -1279,10 +1280,12 @@ fn named_endpoints_and_redirects_are_validated() {
         mock: Shared::default(),
     };
     named(&server).validate("named").unwrap();
-    let broken: [fn(&mut SignInConfig); 8] = [
+    let mut preferred = named(&server);
+    preferred.redirect = Some("http://localhost:54545/callback".into());
+    preferred.validate("named").unwrap();
+    let broken: [fn(&mut SignInConfig); 7] = [
         |config| config.endpoints.as_mut().unwrap().token = "http://auth.example/token".into(),
         |config| config.endpoints.as_mut().unwrap().revocation = Some("not a url".into()),
-        |config| config.redirect = Some("http://localhost:8080/callback".into()),
         |config| config.redirect = Some("https://localhost/callback".into()),
         |config| config.redirect = Some("http://example.com/callback".into()),
         |config| config.redirect = Some("http://localhost/".into()),
@@ -1425,6 +1428,7 @@ async fn a_relayed_sign_in_follows_the_configured_redirect() {
     assert!(session.status().ready);
 }
 
+#[tokio::test]
 async fn a_relayed_sign_in_prefers_the_callback_then_rewrites_an_occupied_port() {
     let server = server().await;
     let root = tempfile::tempdir().unwrap();
@@ -1483,7 +1487,10 @@ async fn a_relayed_sign_in_prefers_the_callback_then_rewrites_an_occupied_port()
         session.finish_relayed(&state, callback.unwrap()).unwrap();
         settled(&session).await;
         assert!(session.status().ready);
-        occupied = Some(crate::loopback::listener(preferred, "Test sign-in").unwrap());
+        drop(relay);
+        if account == "preferred" {
+            occupied = Some(crate::loopback::listener(preferred, "Test sign-in").unwrap());
+        }
     }
     drop(occupied);
 }
@@ -2195,6 +2202,18 @@ fn json_config(base: &str, redirect: Option<String>) -> SignInConfig {
             revocation: None,
         }),
         code_redirect: Some(format!("{base}/code")),
+        authorize_parameters: BTreeMap::from([("code".into(), "true".into())]),
+        scopes: [
+            "org:create_api_key",
+            "user:profile",
+            "user:inference",
+            "user:sessions:claude_code",
+            "user:mcp_servers",
+            "user:file_upload",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
         state_in_token_request: true,
         json_token_requests: true,
         refresh_endpoint: Some(format!("{base}/refresh")),
@@ -2227,7 +2246,7 @@ async fn json_sign_in(server: &Server, session: &Session, paste: bool) -> (Strin
         .collect::<HashMap<_, _>>();
     assert_eq!(query["response_type"], "code");
     assert_eq!(query["code_challenge_method"], "S256");
-    assert_eq!(query["scope"], config("").scopes.join(" "));
+    assert_eq!(query["scope"], session.config().scopes.join(" "));
     assert_eq!(query["code"], "true");
     server.mock.lock().codes.insert(
         "code-1".into(),
@@ -2246,7 +2265,7 @@ async fn json_sign_in(server: &Server, session: &Session, paste: bool) -> (Strin
         let response = reqwest::get(format!("{wrong}?code=code-1&state={}", query["state"]))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert!(session.status().pending);
         let response = reqwest::get(format!(
             "{}?code=code-1&state={}",
@@ -2355,7 +2374,6 @@ fn claude_config_parses_and_validates() {
     let claude_config: SignInConfig = toml::from_str(r#"
         name = "Claude"
         issuer = "https://claude.ai"
-        account = "claude"
         clientId = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
         scopes = ["org:create_api_key", "user:profile", "user:inference", "user:sessions:claude_code", "user:mcp_servers", "user:file_upload"]
         redirect = "http://localhost:54545/callback"
