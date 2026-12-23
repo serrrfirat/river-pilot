@@ -227,6 +227,14 @@ and model data. Real Claude sign-in, model listing, inference and limits were
 not verified as part of this implementation, so live availability and
 compatibility remain unconfirmed.
 
+Preset sign-in settings are reconstructed from the compiled preset and keep
+only the account, its preset and its display name in `vendor-sign-ins.toml`.
+Secrets remain in the existing session store. Custom OAuth settings stay in
+`config.toml`, so rollback does not lose them. An older release ignores the
+sidecar: a preset sign-in that release did not include needs signing in again.
+Explicit standalone configuration must keep complete custom OAuth settings,
+not refer to a preset it cannot resolve.
+
 ## OAuth sign-in
 
 A provider may use an account at any OAuth authorization server that
