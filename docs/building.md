@@ -32,12 +32,21 @@ River Pilot](releasing.md)).
 
 ## Build-time settings
 
-A plain build offers no sign-in to a vendor's own account: no ChatGPT sign-in,
-only API keys, local servers and OAuth sign-ins of your own.
+A plain build offers no vendor's own account sign-in: neither ChatGPT nor
+Claude, only API keys, local servers and OAuth sign-ins of your own.
 `RIVER_PILOT_PROVIDER_SIGNIN=openai` in the environment or in a gitignored
 `.env.local` at the repository root builds ChatGPT sign-in in
 (`docs/releasing.md`, "Build-time settings"). The native desktop scenarios
 build with it unless the variable is set.
+
+`RIVER_PILOT_PROVIDER_SIGNIN=claude` instead builds the Claude subscription
+preset and its generic OAuth sign-in. `RIVER_PILOT_PROVIDER_SIGNIN=openai,claude`
+includes both vendor sign-ins; there is no setting that enables every vendor.
+Each name is opt-in, and a build that omits `claude` embeds neither its sign-in
+commands nor its preset. The declared presets and synthetic tests can be
+checked without live Claude network requests. Native test builds and released
+images retain their existing defaults; including Claude does not make a live
+vendor request part of validation.
 
 ## Checks and tests
 

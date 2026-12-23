@@ -705,6 +705,9 @@ export function ProviderSettings({
                   account={account}
                   limits={readings?.find((entry) => entry.account === account)}
                   label={label}
+                  connectLabel={
+                    vendorOf(preset?.oauth) ? `Sign in with ${label}` : undefined
+                  }
                   unavailable={unavailable}
                   autoOverflowToWallet={autoOverflowToWallet}
                   saveAutoOverflowToWallet={saveAutoOverflowToWallet}
