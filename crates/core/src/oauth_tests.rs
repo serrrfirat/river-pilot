@@ -1005,7 +1005,9 @@ fn preset_lookup_clones_the_river_and_river_api_configs() {
 
 #[test]
 fn preset_lookup_compares_every_protocol_setting() {
-    let changes: [(&str, fn(&mut SignInConfig)); 12] = [
+    type ConfigChange = fn(&mut SignInConfig);
+
+    let changes: [(&str, ConfigChange); 12] = [
         ("issuer", |config| {
             config.issuer = "https://elsewhere.example".into()
         }),
