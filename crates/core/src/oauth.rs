@@ -176,6 +176,23 @@ pub fn vendor_sign_ins() -> Vec<&'static str> {
         .collect()
 }
 
+/// The compiled vendor preset that owns this account's OAuth settings. A
+/// matching saved configuration is replaced by the preset on every load.
+pub(crate) fn preset_for(sign_in: &SignInConfig) -> Option<(String, SignInConfig)> {
+    crate::provider::presets()
+        .into_iter()
+        .filter_map(|preset| preset.oauth.map(|oauth| (preset.id, oauth)))
+        .find(|(_, preset)| {
+            sign_in.issuer == preset.issuer
+                && sign_in.client_id == preset.client_id
+                && sign_in
+                    .endpoints
+                    .as_ref()
+                    .zip(preset.endpoints.as_ref())
+                    .is_none_or(|(configured, current)| configured == current)
+        })
+}
+
 /// The vendor sign-in `config` is, by where it signs in, when this build
 /// leaves that sign-in out. Such a sign-in is not opened, so a config saved
 /// by a build that had it, under any account name, offers nothing here.
@@ -749,6 +766,15 @@ struct TokenOrganization {
     name: Option<String>,
 }
 
+/// Generic OAuth identity extensions were historically ignored and may be
+/// shaped arbitrarily. Only the Claude dialect interprets their string form.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum IdentityExtension {
+    Text(String),
+    Other(serde::de::IgnoredAny),
+}
+
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
@@ -763,9 +789,9 @@ struct TokenResponse {
     issued_token_type: Option<String>,
     /// OpenID subject, when present alongside the tokens.
     #[serde(default)]
-    sub: Option<String>,
+    sub: Option<IdentityExtension>,
     #[serde(default)]
-    email: Option<String>,
+    email: Option<IdentityExtension>,
     /// Filled only by [`ClaudeTokenResponse`]; other dialects ignore this extension.
     #[serde(skip)]
     account: Option<TokenAccount>,
@@ -2186,15 +2212,28 @@ impl Session {
             "{} returned a token River Pilot cannot send",
             self.label()
         );
-        let subject = tokens
-            .account
-            .as_ref()
-            .map(|account| account.uuid.clone())
-            .or(tokens.sub.clone());
-        ensure!(
-            !subject.as_deref().is_some_and(|id| id.trim().is_empty()),
-            "The token response contains an empty subject"
-        );
+        let claude = self.config().json_token_requests;
+        let subject = if claude {
+            let subject = match tokens.sub {
+                Some(IdentityExtension::Text(subject)) => Some(subject),
+                Some(IdentityExtension::Other(_)) => {
+                    bail!("Claude returned a subject that is not a string")
+                }
+                None => None,
+            };
+            let account = tokens.account.as_ref();
+            if let Some(id) = account.map(|account| account.uuid.as_str()) {
+                ensure!(!id.trim().is_empty(), "Claude returned an empty account ID");
+            }
+            let subject = account.map(|account| account.uuid.clone()).or(subject);
+            ensure!(
+                !subject.as_deref().is_some_and(|id| id.trim().is_empty()),
+                "The token response contains an empty subject"
+            );
+            subject
+        } else {
+            None
+        };
         if let (Some(previous), Some(subject)) = (&previous, subject.as_deref())
             && let Some(previous_subject) = previous.account_id.as_deref()
         {
@@ -2203,19 +2242,36 @@ impl Session {
                 "The refreshed session names another account"
             );
         }
-        let organization_id = tokens
-            .organization
-            .as_ref()
-            .map(|organization| organization.uuid.clone())
-            .or_else(|| previous.and_then(|previous| previous.organization_id.clone()));
-        let organization_name = tokens
-            .organization
-            .and_then(|organization| organization.name)
-            .or_else(|| {
-                previous
-                    .filter(|previous| previous.organization_id == organization_id)
-                    .and_then(|previous| previous.organization_name.clone())
-            });
+        let organization_id = if claude {
+            if let Some(organization) = tokens.organization.as_ref()
+                && organization.uuid.trim().is_empty()
+            {
+                bail!("Claude returned an empty organization ID");
+            }
+            tokens
+                .organization
+                .as_ref()
+                .map(|organization| organization.uuid.clone())
+        } else {
+            None
+        }
+        .or_else(|| {
+            previous
+                .filter(|_| claude)
+                .and_then(|previous| previous.organization_id.clone())
+        });
+        let organization_name = if claude {
+            tokens
+                .organization
+                .and_then(|organization| organization.name)
+        } else {
+            None
+        }
+        .or_else(|| {
+            previous
+                .filter(|previous| claude && previous.organization_id == organization_id)
+                .and_then(|previous| previous.organization_name.clone())
+        });
         Ok(Stored {
             issuer: issuer.to_owned(),
             client_id: client_id.to_owned(),
@@ -2230,12 +2286,38 @@ impl Session {
             requires_reauth: false,
             account_id: subject
                 .or_else(|| previous.and_then(|previous| previous.account_id.clone())),
-            email: tokens
-                .account
-                .and_then(|account| account.email_address)
-                .or(tokens.email)
-                .filter(|email| !email.trim().is_empty())
-                .or_else(|| previous.and_then(|previous| previous.email.clone())),
+            email: if claude {
+                let email = match tokens.email {
+                    Some(IdentityExtension::Text(email)) => Some(email),
+                    Some(IdentityExtension::Other(_)) => {
+                        bail!("Claude returned an email that is not a string")
+                    }
+                    None => None,
+                };
+                if let Some((account_email, email)) = tokens
+                    .account
+                    .as_ref()
+                    .and_then(|account| account.email_address.as_deref())
+                    .zip(email.as_deref())
+                {
+                    ensure!(
+                        account_email == email,
+                        "Claude returned a different account email"
+                    );
+                }
+                tokens
+                    .account
+                    .and_then(|account| account.email_address)
+                    .or(email)
+            } else {
+                None
+            }
+            .filter(|email| !email.trim().is_empty())
+            .or_else(|| {
+                previous
+                    .filter(|_| claude)
+                    .and_then(|previous| previous.email.clone())
+            }),
             organization_id,
             organization_name,
             signed_in_by: previous.and_then(|previous| previous.signed_in_by.clone()),

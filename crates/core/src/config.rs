@@ -1347,6 +1347,103 @@ pub struct ClaudeArtifacts {
 
 impl_side_file!(ClaudeArtifacts, "claude-artifacts.toml", "Claude artifacts");
 
+/// Account names and display labels for preset-owned OAuth sign-ins. The
+/// endpoint, client, redirect and dialect settings always come from the
+/// running build's preset. This file holds no tokens or client configuration.
+#[derive(Default)]
+pub(crate) struct VendorSignIns {
+    sign_ins: BTreeMap<String, VendorSignIn>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub(crate) struct VendorSignIn {
+    pub(crate) preset: String,
+    #[serde(default)]
+    pub(crate) name: String,
+}
+
+impl VendorSignIns {
+    pub(crate) fn path(config_path: &Path) -> PathBuf {
+        config_path.with_file_name("vendor-sign-ins.toml")
+    }
+
+    fn load(config_path: &Path) -> Result<Self> {
+        Ok(Self {
+            sign_ins: load_side_file(&Self::path(config_path))?,
+        })
+    }
+
+    fn apply(self, sign_ins: &mut BTreeMap<String, crate::oauth::SignInConfig>) -> Result<()> {
+        for (account, saved) in self.sign_ins {
+            let Some(mut sign_in) =
+                crate::provider::preset(&saved.preset).and_then(|preset| preset.oauth.clone())
+            else {
+                // Earlier and enabled-in builds leave unavailable vendors
+                // out. Keep their metadata for a build that supports them.
+                continue;
+            };
+            sign_in.name = saved.name;
+            sign_in.validate(&account)?;
+            sign_ins.insert(account, sign_in);
+        }
+        Ok(())
+    }
+
+    /// Takes a complete signIns patch, writes its built-in entries to the
+    /// sidecar and returns only the user's custom OAuth configurations.
+    fn patch(config_path: &Path, value: Value) -> Result<Value> {
+        let entries = match value {
+            Value::Object(entries) => entries,
+            Value::Null => {
+                match fs_err::remove_file(Self::path(config_path)) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error.into()),
+                }
+                return Ok(Value::Null);
+            }
+            _ => bail!("signIns must be a table of OAuth sign-ins"),
+        };
+        let mut custom = serde_json::Map::new();
+        let mut vendors = BTreeMap::new();
+        for (account, value) in entries {
+            if value.is_null() {
+                continue;
+            }
+            let sign_in: crate::oauth::SignInConfig = serde_json::from_value(value.clone())
+                .with_context(|| format!("signIns.{account}"))?;
+            sign_in.validate(&account)?;
+            if let Some((preset, _)) = crate::oauth::preset_for(&sign_in) {
+                vendors.insert(
+                    account,
+                    VendorSignIn {
+                        preset,
+                        name: sign_in.name,
+                    },
+                );
+            } else {
+                ensure!(
+                    crate::oauth::left_out(&sign_in).is_none(),
+                    "signIns.{account} uses a provider unavailable in this build"
+                );
+                custom.insert(account, value);
+            }
+        }
+        let path = Self::path(config_path);
+        if vendors.is_empty() {
+            match fs_err::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        } else {
+            replace_file(&path, &toml::to_string_pretty(&vendors)?)?;
+        }
+        Ok(Value::Object(custom))
+    }
+}
+
 /// Which widgets the status bar shows on each side, from `status-bar.toml`
 /// beside `config.toml`. Missing fields keep the built-in defaults; unknown
 /// widget names are skipped by the client so rollback across widget additions
@@ -2417,6 +2514,7 @@ fn load_side_files(config: &mut Config, path: &Path) -> Result<()> {
     config.shared_daemon = SharedDaemon::load(path)?;
     config.team_sharing = crate::team_sharing::TeamSharingConfig::load(path)?;
     config.next_message = NextMessage::load(path)?;
+    VendorSignIns::load(path)?.apply(&mut config.sign_ins)?;
     config.phones = Phones::load(path)?;
     config.connections = load_connections(path)?;
     config.phones_moving = connections_pending(path)?;
@@ -2473,6 +2571,7 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     drop_retired_endpoints(&mut settings);
     drop_retired_tables(&mut settings);
     drop_retired_dialect_flags(&mut settings);
+    take_vendor_sign_ins(&mut settings);
     let defaults = Config::default();
     let mut base = serde_json::to_value(&defaults)?;
     let root = base.as_object_mut().expect("config object");
@@ -2659,6 +2758,21 @@ fn take_retired_remotes(settings: &mut Value) -> Option<Value> {
         "keeping retired [remotes] settings aside; per-thread ssh remotes were replaced by attachment"
     );
     Some(retired)
+}
+
+fn take_vendor_sign_ins(settings: &mut Value) {
+    let Some(sign_ins) = settings.get_mut("signIns").and_then(Value::as_object_mut) else {
+        return;
+    };
+    sign_ins.retain(|_, value| {
+        // An invalid custom entry is left for Config's strict parser to
+        // diagnose, rather than classifying a parsing failure as generic.
+        let Ok(sign_in) = serde_json::from_value::<crate::oauth::SignInConfig>(value.clone())
+        else {
+            return true;
+        };
+        crate::oauth::preset_for(&sign_in).is_none()
+    });
 }
 
 fn migrate_context_windows(settings: &mut Value) -> Result<()> {
@@ -4522,6 +4636,7 @@ impl WatchedSettings {
                 SharedDaemon::path(path),
                 crate::team_sharing::TeamSharingConfig::path(path),
                 NextMessage::path(path),
+                VendorSignIns::path(path),
                 Phones::path(path),
                 connections_path(path),
                 crate::iroh_hosts::path_beside(path),
@@ -5449,6 +5564,13 @@ fn patch_locked(
             side_rollback.record(file_path(path))?;
             apply(path, setting)?;
         }
+    }
+    if let Some(setting) = patch
+        .as_object_mut()
+        .and_then(|root| root.remove("signIns"))
+    {
+        side_rollback.record(VendorSignIns::path(path))?;
+        patch["signIns"] = VendorSignIns::patch(path, setting)?;
     }
     if let Some(setting) = patch.as_object_mut().and_then(|root| root.remove("phones")) {
         // A window from before Iroh turns phones off in phones.toml alone:

@@ -123,19 +123,22 @@ async fn token(
             drop(mock);
             return json_token(&shared, &form);
         }
-        let form = {
+        let (form, hold) = {
             let url = Url::parse("http://form.invalid/?").unwrap();
             let query = String::from_utf8(body.to_vec()).unwrap();
-            Url::parse(&format!("{url}{query}"))
+            let form = Url::parse(&format!("{url}{query}"))
                 .unwrap()
                 .query_pairs()
                 .into_owned()
-                .collect::<HashMap<_, _>>()
+                .collect::<HashMap<_, _>>();
+            mock.token_requests.push(form.clone());
+            let hold = mock
+                .hold
+                .clone()
+                .filter(|_| form.get("grant_type").map(String::as_str) == Some("refresh_token"));
+            (form, hold)
         };
-        mock.token_requests.push(form.clone());
-        mock.hold
-            .clone()
-            .filter(|_| form.get("grant_type").map(String::as_str) == Some("refresh_token"))
+        hold
     };
     if let Some(hold) = hold {
         hold.notified().await;
@@ -2358,6 +2361,8 @@ fn generic_token_responses_ignore_extension_shaped_identity() {
         "access_token": "access-1",
         "account": {"id": 42},
         "organization": ["org-1"],
+        "sub": {"nested": ["not", "a", "subject"]},
+        "email": ["person@example.test"],
     }))
     .unwrap();
     assert!(response.account.is_none());
@@ -2365,8 +2370,37 @@ fn generic_token_responses_ignore_extension_shaped_identity() {
     assert!(response.token_type.is_none());
     assert!(response.refresh_token.is_none());
     assert!(response.expires_in.is_none());
-    assert!(response.sub.is_none());
-    assert!(response.email.is_none());
+    assert!(matches!(response.sub, Some(IdentityExtension::Other(_))));
+    assert!(matches!(response.email, Some(IdentityExtension::Other(_))));
+}
+
+#[test]
+fn claude_token_responses_keep_their_account_id() {
+    let root = tempfile::tempdir().unwrap();
+    let session = Session::open(
+        root.path(),
+        "claude",
+        json_config("http://localhost:43123", None),
+    )
+    .unwrap();
+    let response: ClaudeTokenResponse = serde_json::from_value(json!({
+        "access_token": "access-1",
+        "token_type": "Bearer",
+        "account": {"uuid": "account-1", "email_address": "person@example.test"},
+        "sub": "provider-subject",
+        "email": "person@example.test",
+    }))
+    .unwrap();
+    let stored = session
+        .stored(
+            "http://localhost:43123",
+            "river-pilot-test",
+            response.into_response(),
+            None,
+        )
+        .unwrap();
+    assert_eq!(stored.account_id.as_deref(), Some("account-1"));
+    assert_eq!(stored.email.as_deref(), Some("person@example.test"));
 }
 
 #[test]
@@ -2573,6 +2607,10 @@ fn unended(server: &Server, refresh: &str) -> Stored {
         signed_in_by: None,
         sign_in_id: None,
         epoch: 0,
+        account_id: None,
+        email: None,
+        organization_id: None,
+        organization_name: None,
     }
 }
 
