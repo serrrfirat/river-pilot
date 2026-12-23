@@ -182,16 +182,30 @@ pub(crate) fn preset_for(sign_in: &SignInConfig) -> Option<(String, SignInConfig
     crate::provider::presets()
         .iter()
         .filter_map(|preset| preset.oauth.as_ref().map(|oauth| (preset, oauth)))
-        .find(|(_, preset)| {
-            sign_in.issuer == preset.issuer
-                && sign_in.client_id == preset.client_id
-                && sign_in
-                    .endpoints
-                    .as_ref()
-                    .zip(preset.endpoints.as_ref())
-                    .is_none_or(|(configured, current)| configured == current)
+        .find(|(preset, oauth)| {
+            let mut sign_in = sign_in.clone();
+            let expected = (*oauth).clone();
+            // The account title is display-only. Everything that changes the
+            // OAuth exchange must match, including optional protocol fields.
+            sign_in.name = expected.name.clone();
+            sign_in == expected || known_legacy_layout(&preset.id, &sign_in, &expected)
         })
         .map(|(preset, oauth)| (preset.id.clone(), oauth.clone()))
+}
+
+/// Restore only the exact minimal layout written before Claude acquired
+/// explicit endpoints and subscription settings on this integration branch.
+fn known_legacy_layout(id: &str, sign_in: &SignInConfig, preset: &SignInConfig) -> bool {
+    if id != "claude" {
+        return false;
+    }
+    let mut legacy = preset.clone();
+    legacy.endpoints = None;
+    legacy.scopes.clear();
+    legacy.code_redirect = None;
+    legacy.refresh_endpoint = None;
+    legacy.refresh_scopes.clear();
+    sign_in == &legacy
 }
 
 /// The vendor sign-in `config` is, by where it signs in, when this build
@@ -801,7 +815,7 @@ struct TokenResponse {
     organization: Option<TokenOrganization>,
 }
 
-/// Claude's optional identity extension, parsed only for its JSON dialect.
+/// Claude's optional identity extension, used only for the matching preset.
 #[derive(Deserialize)]
 struct ClaudeTokenResponse {
     #[serde(flatten)]
@@ -820,6 +834,11 @@ impl ClaudeTokenResponse {
             ..self.tokens
         }
     }
+}
+
+/// Only the actual Claude preset gives token extensions their Claude meaning.
+fn uses_claude_identity(config: &SignInConfig) -> bool {
+    preset_for(config).is_some_and(|(preset, _)| preset == "claude")
 }
 
 /// Why a token request failed.
@@ -1311,7 +1330,11 @@ impl Session {
                     TokenBody::Form(&form)
                 };
                 let tokens = session
-                    .token_request(&metadata.token_endpoint, body, config.json_token_requests)
+                    .token_request(
+                        &metadata.token_endpoint,
+                        body,
+                        uses_claude_identity(&config),
+                    )
                     .await
                     .map_err(|error| match error {
                         TokenError::Refused(error) => anyhow!(error),
@@ -2116,7 +2139,7 @@ impl Session {
         &self,
         endpoint: &str,
         body: TokenBody<'_>,
-        json_token_requests: bool,
+        claude: bool,
     ) -> Result<TokenResponse, TokenError> {
         let unreachable = || {
             TokenError::Transient(CredentialError::Unreachable {
@@ -2140,7 +2163,7 @@ impl Session {
                     message: format!("{} sent an invalid token response", self.label()),
                 })
             };
-            if json_token_requests {
+            if claude {
                 return response
                     .json::<ClaudeTokenResponse>()
                     .await
@@ -2170,9 +2193,7 @@ impl Session {
                     "{label} does not let River Pilot use this sign-in. Sign in to {label} again in Settings."
                 )
             };
-            return Err(TokenError::Refused(CredentialError::Unavailable {
-                message,
-            }));
+            return Err(TokenError::Refused(CredentialError::Refused { message }));
         }
         if error.as_deref() == Some("account_on_hold") {
             let label = self.label();
@@ -2213,7 +2234,7 @@ impl Session {
             "{} returned a token River Pilot cannot send",
             self.label()
         );
-        let claude = self.config().json_token_requests;
+        let claude = uses_claude_identity(&self.config());
         let subject = if claude {
             let subject = match tokens.sub {
                 Some(IdentityExtension::Text(subject)) => Some(subject),
@@ -2524,12 +2545,12 @@ impl Session {
         // A rotation whose answer was lost is asked again with the same
         // token: the server answers it with the same successor for a while.
         let mut result = self
-            .token_request(endpoint, body.clone(), config.json_token_requests)
+            .token_request(endpoint, body.clone(), uses_claude_identity(&config))
             .await;
         if matches!(result, Err(TokenError::Transient(_))) {
             tokio::time::sleep(Duration::from_millis(500)).await;
             result = self
-                .token_request(endpoint, body, config.json_token_requests)
+                .token_request(endpoint, body, uses_claude_identity(&config))
                 .await;
         }
         let stored = match result {

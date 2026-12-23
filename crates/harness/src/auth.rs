@@ -175,12 +175,16 @@ pub enum CredentialError {
     Unreachable { message: String, url: String },
     /// The sign-in server answered without renewing the token.
     Unavailable { message: String },
+    /// Refreshes cannot recover from this refusal: the user must sign in again.
+    Refused { message: String },
 }
 
 impl std::fmt::Display for CredentialError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Unreachable { message, .. } | Self::Unavailable { message } => {
+            Self::Unreachable { message, .. }
+            | Self::Unavailable { message }
+            | Self::Refused { message } => {
                 write!(f, "{message}")
             }
         }
@@ -204,7 +208,7 @@ fn without_credential(error: anyhow::Error) -> RequestError {
             message,
             after: None,
         },
-        None => RequestError::Terminal(message),
+        Some(CredentialError::Refused { .. }) | None => RequestError::Terminal(message),
     }
 }
 
@@ -667,6 +671,27 @@ mod tests {
         for other in ["Bad Gateway", r#"{"error":"plain"}"#, " \n"] {
             assert_eq!(refusal_text(other), other.trim());
         }
+    }
+
+    #[test]
+    fn credential_refusals_are_terminal_but_unavailable_credentials_retry() {
+        let refused = without_credential(anyhow!(CredentialError::Refused {
+            message: "Sign in to the provider again in Settings.".into(),
+        }));
+        assert!(matches!(
+            refused,
+            RequestError::Terminal(ref message)
+                if message == "Sign in to the provider again in Settings."
+        ));
+        let unavailable = without_credential(anyhow!(CredentialError::Unavailable {
+            message: "The sign-in service is temporarily unavailable.".into(),
+        }));
+        assert!(matches!(unavailable, RequestError::Retryable { .. }));
+        let unreachable = without_credential(anyhow!(CredentialError::Unreachable {
+            message: "The sign-in service cannot be reached.".into(),
+            url: "https://provider.example".into(),
+        }));
+        assert!(matches!(unreachable, RequestError::Unreachable { .. }));
     }
 
     #[test]

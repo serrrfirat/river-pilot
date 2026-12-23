@@ -995,7 +995,99 @@ fn preset_lookup_clones_the_river_and_river_api_configs() {
         let preset = crate::provider::preset(id).unwrap();
         let sign_in = preset.oauth.as_ref().unwrap();
         assert_eq!(preset_for(sign_in), Some((id.to_owned(), sign_in.clone())));
+        let renamed = SignInConfig {
+            name: "My provider".to_owned(),
+            ..sign_in.clone()
+        };
+        assert_eq!(preset_for(&renamed), Some((id.to_owned(), sign_in.clone())));
     }
+}
+
+#[test]
+fn preset_lookup_compares_every_protocol_setting() {
+    let changes: [(&str, fn(&mut SignInConfig)); 12] = [
+        ("issuer", |config| {
+            config.issuer = "https://elsewhere.example".into()
+        }),
+        ("clientId", |config| {
+            config.client_id = "custom-client".into()
+        }),
+        ("endpoints", |config| {
+            config.endpoints = Some(Endpoints {
+                authorization: "https://provider.example/authorize".into(),
+                token: "https://provider.example/token".into(),
+                revocation: None,
+            });
+        }),
+        ("scopes", |config| config.scopes.push("custom:scope".into())),
+        ("redirect", |config| {
+            config.redirect = Some("http://localhost:45678/another-callback".into());
+        }),
+        ("codeRedirect", |config| {
+            config.code_redirect = Some("https://provider.example/another-code".into());
+        }),
+        ("authorizeParameters", |config| {
+            config
+                .authorize_parameters
+                .insert("prompt".into(), "consent".into());
+        }),
+        ("stateInTokenRequest", |config| {
+            config.state_in_token_request = !config.state_in_token_request;
+        }),
+        ("jsonTokenRequests", |config| {
+            config.json_token_requests = !config.json_token_requests;
+        }),
+        ("refreshEndpoint", |config| {
+            config.refresh_endpoint = Some("https://provider.example/refresh".into());
+        }),
+        ("refreshScopes", |config| {
+            config.refresh_scopes = vec!["custom:refresh".into()]
+        }),
+        ("missing endpoints", |config| config.endpoints = None),
+    ];
+    for id in ["river", "river-api", "claude"] {
+        let oauth = crate::provider::preset(id)
+            .unwrap()
+            .oauth
+            .as_ref()
+            .unwrap()
+            .clone();
+        for (field, change) in changes {
+            let mut custom = oauth.clone();
+            change(&mut custom);
+            assert!(
+                preset_for(&custom).is_none(),
+                "{id} with custom {field} was treated as the built-in preset"
+            );
+        }
+    }
+}
+
+#[test]
+fn exact_legacy_claude_restores_the_full_preset_but_variants_stay_custom() {
+    let expected = crate::provider::preset("claude")
+        .unwrap()
+        .oauth
+        .as_ref()
+        .unwrap()
+        .clone();
+    let legacy = SignInConfig {
+        issuer: expected.issuer.clone(),
+        client_id: expected.client_id.clone(),
+        redirect: expected.redirect.clone(),
+        authorize_parameters: expected.authorize_parameters.clone(),
+        state_in_token_request: expected.state_in_token_request,
+        json_token_requests: expected.json_token_requests,
+        ..SignInConfig::default()
+    };
+    assert_eq!(
+        preset_for(&legacy),
+        Some(("claude".to_owned(), expected.clone()))
+    );
+    let mut custom = legacy.clone();
+    custom.scopes = vec!["user:inference".into()];
+    assert!(preset_for(&custom).is_none());
+    assert!(!uses_claude_identity(&custom));
 }
 
 /// A sign-in at a vendor's own account, as a build that had it saved it:
@@ -2290,7 +2382,7 @@ async fn json_sign_in(server: &Server, session: &Session, paste: bool) -> (Strin
 }
 
 #[tokio::test]
-async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
+async fn generic_json_exchange_and_separate_refresh_keep_normal_token_fields_and_pkce() {
     let server = server().await;
     server.mock.lock().json_requests = Some(Vec::new());
     let provisional = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2321,10 +2413,12 @@ async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
         })
     );
     let stored = session.0.inner.lock().credentials.clone().unwrap();
-    assert_eq!(stored.account_id.as_deref(), Some("account-1"));
-    assert_eq!(stored.email.as_deref(), Some("person@example.test"));
-    assert_eq!(stored.organization_id.as_deref(), Some("org-1"));
-    assert_eq!(stored.organization_name.as_deref(), Some("Example"));
+    assert_eq!(stored.access_token, "access-1");
+    assert_eq!(stored.refresh_token.as_deref(), Some("refresh-1"));
+    assert!(stored.account_id.is_none());
+    assert!(stored.email.is_none());
+    assert!(stored.organization_id.is_none());
+    assert!(stored.organization_name.is_none());
     session
         .0
         .inner
@@ -2343,7 +2437,6 @@ async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
             "grant_type": "refresh_token",
             "refresh_token": "refresh-1",
             "client_id": "river-pilot-test",
-            "organization_id": "org-1",
             "scopes": [
                 "user:profile",
                 "user:inference",
@@ -2356,8 +2449,8 @@ async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
     );
     let stored = session.0.inner.lock().credentials.clone().unwrap();
     assert_eq!(stored.refresh_token.as_deref(), Some("refresh-2"));
-    assert_eq!(stored.account_id.as_deref(), Some("account-1"));
-    assert_eq!(stored.organization_name.as_deref(), Some("Example"));
+    assert!(stored.account_id.is_none());
+    assert!(stored.organization_name.is_none());
     assert!(server.mock.lock().token_requests.is_empty());
 }
 
@@ -2381,29 +2474,52 @@ fn generic_token_responses_ignore_extension_shaped_identity() {
 }
 
 #[test]
-fn claude_token_responses_keep_their_account_id() {
+fn claude_token_responses_decode_identity_only_for_the_actual_claude_preset() {
     let root = tempfile::tempdir().unwrap();
-    let session = Session::open(
-        root.path(),
-        "claude",
-        json_config("http://localhost:43123", None),
-    )
-    .unwrap();
-    let response: ClaudeTokenResponse = serde_json::from_value(json!({
-        "access_token": "access-1",
-        "token_type": "Bearer",
-        "account": {"uuid": "account-1", "email_address": "person@example.test"},
-        "sub": "provider-subject",
-        "email": "person@example.test",
-    }))
-    .unwrap();
+    let claude = crate::provider::preset("claude")
+        .unwrap()
+        .oauth
+        .as_ref()
+        .unwrap()
+        .clone();
+    let response = || {
+        let response: ClaudeTokenResponse = serde_json::from_value(json!({
+            "access_token": "access-1",
+            "token_type": "Bearer",
+            "refresh_token": "refresh-1",
+            "expires_in": 3600,
+            "account": {"uuid": "account-1", "email_address": "person@example.test"},
+            "sub": "provider-subject",
+            "email": "person@example.test",
+        }))
+        .unwrap();
+        response.into_response()
+    };
+    let generic = json_config("http://localhost:43123", None);
+    let session = Session::open(root.path(), "generic", generic).unwrap();
     let stored = session
         .stored(
             "http://localhost:43123",
             "river-pilot-test",
-            response.into_response(),
+            response(),
             None,
         )
+        .unwrap();
+    assert!(stored.account_id.is_none());
+    assert!(stored.email.is_none());
+
+    let mut legacy = claude.clone();
+    legacy.endpoints = None;
+    legacy.scopes.clear();
+    legacy.refresh_endpoint = None;
+    legacy.refresh_scopes.clear();
+    assert_eq!(
+        preset_for(&legacy),
+        Some(("claude".to_owned(), claude.clone()))
+    );
+    let session = Session::open(root.path(), "claude", legacy).unwrap();
+    let stored = session
+        .stored(&claude.issuer, &claude.client_id, response(), None)
         .unwrap();
     assert_eq!(stored.account_id.as_deref(), Some("account-1"));
     assert_eq!(stored.email.as_deref(), Some("person@example.test"));
@@ -2482,19 +2598,47 @@ async fn json_hold_is_retryable_but_dead_grant_is_safe_and_needs_sign_in() {
     for (status, code, requires_reauth) in [
         (403, "account_on_hold", false),
         (400, "invalid_grant", true),
+        (401, "invalid_client", true),
+        (400, "unauthorized_client", true),
+        (503, "temporarily_unavailable", false),
     ] {
         server.mock.lock().refusals.push_back((status, code.into()));
         let error = SessionAuth::credentials(&session, Some("access-1"))
             .await
             .unwrap_err();
         let said = format!("{error:#}");
-        assert!(said.contains(code), "{said}");
+        if code == "invalid_grant" {
+            assert!(said.contains(code), "{said}");
+        } else if requires_reauth {
+            assert!(said.contains("Sign in to"), "{said}");
+        } else {
+            assert!(!said.contains("Sign in to"), "{said}");
+        }
         assert!(!said.contains(LEAKED));
         let current = session.0.inner.lock().credentials.clone().unwrap();
         assert_eq!(current.requires_reauth, requires_reauth);
         assert_eq!(current.refresh_token.as_deref(), Some("refresh-1"));
         if requires_reauth {
+            assert!(
+                error
+                    .downcast_ref::<CredentialError>()
+                    .is_some_and(|error| matches!(error, CredentialError::Refused { .. }))
+            );
             assert!(SessionAuth::credentials(&session, None).await.is_err());
+            // Exercise the next refusal against this otherwise valid fixture.
+            session
+                .0
+                .inner
+                .lock()
+                .credentials
+                .as_mut()
+                .unwrap()
+                .requires_reauth = false;
+        } else {
+            assert!(matches!(
+                error.downcast_ref::<CredentialError>(),
+                Some(CredentialError::Unavailable { .. })
+            ));
         }
     }
     assert!(session.status().error.is_some());
