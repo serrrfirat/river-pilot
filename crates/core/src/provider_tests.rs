@@ -42,6 +42,76 @@ fn every_preset_parses_and_names_valid_providers() {
 }
 
 #[test]
+#[cfg(river_pilot_claude_sign_in)]
+fn claude_uses_subscription_signin_listing_and_usage() {
+    let claude = preset("claude").expect("Claude is compiled when its sign-in is enabled");
+    assert_eq!(claude.connect, Connect::SignIn);
+    assert_eq!(claude.sign_in, "claude");
+    assert!(!claude.default && !claude.first_run);
+    assert_eq!(
+        claude.limits.as_ref().unwrap().url,
+        "https://api.anthropic.com/usage"
+    );
+    assert!(!claude.limits.as_ref().unwrap().phone);
+
+    let oauth = claude
+        .oauth
+        .as_ref()
+        .expect("Claude has an inline generic OAuth sign-in");
+    assert_eq!(oauth.issuer, "https://claude.ai");
+    assert_eq!(oauth.client_id, "9d1c250a-e61b-44d9-88ed-5944d1962f5e");
+    assert!(oauth.json_token_requests && oauth.state_in_token_request);
+    assert_eq!(
+        oauth.redirect.as_deref(),
+        Some("http://localhost:54545/callback")
+    );
+    assert_eq!(
+        oauth.refresh_endpoint.as_deref(),
+        Some("https://platform.claude.com/v1/oauth/token")
+    );
+    assert!(
+        oauth
+            .refresh_scopes
+            .iter()
+            .any(|scope| scope == "user:plugins")
+    );
+    let endpoints = oauth
+        .endpoints
+        .as_ref()
+        .expect("Claude names its token endpoints");
+    assert_eq!(endpoints.authorization, "https://claude.ai/oauth/authorize");
+    assert_eq!(endpoints.token, "https://api.anthropic.com/v1/oauth/token");
+
+    let provider = &claude.providers[0];
+    assert_eq!(provider.id, "claude");
+    assert_eq!(provider.api, Api::Messages);
+    assert_eq!(provider.base_url, "https://api.anthropic.com/v1");
+    assert_eq!(provider.auth, AuthScheme::Bearer);
+    assert_eq!(provider.account(), Some("claude"));
+    assert!(provider.models.listed());
+    assert_eq!(
+        provider.dialect.betas,
+        ["oauth-2025-04-20", "claude-code-20250219"]
+    );
+}
+
+#[test]
+#[cfg(not(river_pilot_claude_sign_in))]
+fn a_build_without_claude_does_not_have_its_preset() {
+    assert!(preset("claude").is_none());
+    assert!(
+        crate::oauth::VENDOR_SIGN_INS
+            .iter()
+            .any(|(account, _, _)| *account == "claude")
+    );
+    assert!(
+        !crate::oauth::vendor_sign_ins()
+            .iter()
+            .any(|sign_in| *sign_in == "claude")
+    );
+}
+
+#[test]
 fn hosted_signin_preset_parses_with_offer_and_oauth() {
     let hosted_files: Vec<&str> = FILES
         .iter()
