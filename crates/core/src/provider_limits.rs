@@ -600,8 +600,10 @@ struct ClaudeAnswer {
     seven_day_opus: Option<ClaudeWindow>,
     #[serde(default)]
     seven_day_sonnet: Option<ClaudeWindow>,
+    /// Raw entries are decoded individually so one malformed optional limit
+    /// cannot discard the valid top-level windows or its valid siblings.
     #[serde(default)]
-    limits: Vec<ClaudeLimit>,
+    limits: Vec<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -664,7 +666,10 @@ fn claude_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<Provid
     .flatten()
     .map(|pool| (pool.pool_key.clone(), pool))
     .collect();
-    for limit in answer.limits {
+    for raw_limit in answer.limits {
+        let Ok(limit) = serde_json::from_value::<ClaudeLimit>(raw_limit) else {
+            continue;
+        };
         let (label, seconds) = match limit.key.as_str() {
             "five_hour" => ("5h", 5 * 3600),
             "seven_day" => ("7d", 7 * 86400),
@@ -672,17 +677,20 @@ fn claude_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<Provid
             "seven_day_sonnet" => ("Sonnet 7d", 7 * 86400),
             _ => continue,
         };
-        let Some(windows) = claude_window(Some(limit.window), &limit.key, label, seconds) else {
+        let Some(new_windows) = claude_window(Some(limit.window), &limit.key, label, seconds)
+        else {
             continue;
         };
-        let windows: Vec<_> = windows
-            .into_iter()
-            .filter(|new| {
-                !pools
+        // Prefer a valid top-level reading over its optional mirror. Otherwise,
+        // the first valid list entry wins, including model-specific list-only pools.
+        if new_windows.iter().any(|new| {
+            windows.iter().any(|window| window.id == new.id)
+                || pools
                     .get(&limit.key)
-                    .is_some_and(|pool| pool.windows.iter().any(|old| old.id == new.id))
-            })
-            .collect();
+                    .is_some_and(|pool| pool.windows.iter().any(|window| window.id == new.id))
+        }) {
+            continue;
+        }
         pools
             .entry(limit.key.clone())
             .or_insert_with(|| UsageLimitPool {
@@ -692,7 +700,7 @@ fn claude_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<Provid
                 windows: Vec::new(),
             })
             .windows
-            .extend(windows);
+            .extend(new_windows);
     }
     Some(ProviderLimitSnapshot {
         account: source.account.to_owned(),

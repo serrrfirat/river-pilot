@@ -655,7 +655,15 @@ async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
                         "seven_day": {"utilization": 20, "resets_at": 1_788_103_200},
                         "seven_day_opus": {"utilization": 80, "resets_at": null},
                         "seven_day_sonnet": {"utilization": 30},
-                        "limits": [{"key": "seven_day_opus", "window": {"utilization": 91, "resets_at": 1_788_235_200}}],
+                        "limits": [
+                            {"key": "seven_day_opus", "window": {"utilization": 91, "resets_at": 1_788_235_200}},
+                            {"pool_key": "five_hour", "window": {"utilization": 99}},
+                            {"key": "seven_day", "window": {"utilization": 99}},
+                            null,
+                            {"key": "seven_day_sonnet", "window": {"utilization": "invalid"}},
+                            {"key": "seven_day_sonnet"},
+                            {"key": "seven_day_sonnet", "window": {"utilization": 91}}
+                        ],
                         "seven_day_extra": null,
                         "extra_usage": {"is_enabled": true, "monthly_limit": 50, "used_credits": 2, "utilization": 4.0},
                         "extra_spend": {"credits": 1.2},
@@ -736,18 +744,28 @@ async fn claude_usage_reads_an_additional_account_through_its_own_session() {
                 let received = received.clone();
                 async move {
                     assert_eq!(uri.path(), "/usage");
+                    let authorization = headers["authorization"].to_str().unwrap().to_owned();
                     received.lock().push((
-                        headers["authorization"].to_str().unwrap().to_owned(),
+                        authorization.clone(),
                         headers["anthropic-beta"].to_str().unwrap().to_owned(),
                         headers["user-agent"].to_str().unwrap().to_owned(),
                         headers["x-app"].to_str().unwrap().to_owned(),
                     ));
+                    let (five_hour, seven_day) = match authorization.as_str() {
+                        "Bearer access-1" => (17, 27),
+                        "Bearer access-2" => (41, 51),
+                        other => panic!("unexpected synthetic session: {other}"),
+                    };
                     Json(json!({
-                        "five_hour": {"utilization": 17, "resets_at": 1_788_064_930},
-                        "seven_day": {"utilization": 27, "resets_at": 1_788_103_200},
+                        "five_hour": {"utilization": five_hour, "resets_at": 1_788_064_930},
+                        "seven_day": {"utilization": seven_day, "resets_at": 1_788_103_200},
+                        "seven_day_opus": {"utilization": 65},
                         "limits": [
-                            {"pool_key": "five_hour", "window": {"utilization": 17, "resets_at": 1_788_064_930}},
-                            {"key": "seven_day", "window": {"utilization": 27, "resets_at": 1_788_103_200}}
+                            {"pool_key": "five_hour", "window": {"utilization": 99}},
+                            {"key": "seven_day", "window": {"utilization": 99}},
+                            {"key": "seven_day_opus", "window": {"utilization": 99}},
+                            {"key": "seven_day_sonnet", "window": {"utilization": 35}},
+                            {"key": "seven_day_sonnet", "window": {"utilization": 99}}
                         ],
                         "extra_usage": {"is_enabled": true, "utilization": 4, "remaining_percent": 96},
                         "limits_note": "overage is not a rolling window"
@@ -758,60 +776,90 @@ async fn claude_usage_reads_an_additional_account_through_its_own_session() {
     );
     let task = tokio::spawn(async move { serve.await.unwrap() });
     let root = tempfile::tempdir().unwrap();
-    let account = "claude-account-2";
+    let first = "claude-account-1";
+    let additional = "claude-account-2";
     let mut stand = stand().await;
-    signed_in_as(&stand, root.path(), account).await;
+    signed_in_as(&stand, root.path(), first).await;
+    signed_in_as(&stand, root.path(), additional).await;
+    assert_eq!(stand.service.lock().issued, 2);
     stand.preset.id = "claude".into();
-    stand.preset.sign_in = account.into();
+    stand.preset.sign_in = first.into();
     stand.preset.limits.as_mut().unwrap().url = format!("http://{base}/usage");
     stand.preset.providers.truncate(1);
+    stand.preset.providers[0].id = "claude-first".into();
     stand.preset.providers[0].preset = "claude".into();
     stand.preset.providers[0].credential =
-        river_pilot_harness::auth::Credential::Session(account.into());
+        river_pilot_harness::auth::Credential::Session(first.into());
+    let mut second = stand.preset.providers[0].clone();
+    second.id = "claude-additional".into();
+    second.credential = river_pilot_harness::auth::Credential::Session(additional.into());
+    stand.preset.providers.push(second);
     let core = core_with_preset(&stand, root.path(), false).await;
-    core.state
-        .sign_ins
-        .configure(&core.state.config.lock().sign_ins.clone());
-    core.state.config.lock().providers = stand.preset.providers.clone();
+    let oauth = stand.preset.oauth.clone().unwrap();
+    let configured = BTreeMap::from([
+        (first.to_owned(), oauth.clone()),
+        (additional.to_owned(), oauth),
+    ]);
+    core.state.config.lock().sign_ins = configured.clone();
+    core.state.sign_ins.configure(&configured);
 
     let read = read_all_in(&core, &[stand.preset.clone()]).await;
     task.abort();
+    assert_eq!(stand.service.lock().issued, 2);
+    let mut seen = seen.lock();
+    seen.sort_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(
-        seen.lock().as_slice(),
-        &[(
-            "Bearer access-2".into(),
-            "claude-code-20250219,oauth-2025-04-20".into(),
-            "claude-cli/2.1.76 (external, cli)".into(),
-            "cli".into(),
-        )]
+        seen.as_slice(),
+        &[
+            (
+                "Bearer access-1".into(),
+                "claude-code-20250219,oauth-2025-04-20".into(),
+                "claude-cli/2.1.76 (external, cli)".into(),
+                "cli".into(),
+            ),
+            (
+                "Bearer access-2".into(),
+                "claude-code-20250219,oauth-2025-04-20".into(),
+                "claude-cli/2.1.76 (external, cli)".into(),
+                "cli".into(),
+            ),
+        ]
     );
-    assert_eq!(read.accounts, vec![account]);
+    drop(seen);
+    assert_eq!(read.accounts, vec![first, additional]);
     assert!(read.transient.is_empty());
-    assert_eq!(read.limits.len(), 1);
-    let snapshot = &read.limits[0];
-    assert_eq!(snapshot.account, account);
-    assert_eq!(
-        snapshot.sign_in,
-        core.state.sign_ins.get(account).unwrap().epoch()
-    );
-    assert_eq!(snapshot.windows[0].used_percent, 17);
-    assert_eq!(snapshot.windows[0].remaining_percent, 83);
-    assert_eq!(
-        snapshot.windows[0].resets_at.as_deref(),
-        Some("2026-08-30T04:42:10Z")
-    );
-    assert_eq!(snapshot.windows[1].used_percent, 27);
-    assert_eq!(snapshot.windows[1].remaining_percent, 73);
-    assert_eq!(
-        snapshot.windows[1].resets_at.as_deref(),
-        Some("2026-08-30T15:20:00Z")
-    );
-    assert_eq!(snapshot.windows[0].window_seconds, Some(18_000));
-    assert_eq!(snapshot.windows[1].window_seconds, Some(604_800));
-    assert_eq!(snapshot.pools.len(), 2);
-    for (pool, window) in snapshot.pools.iter().zip(&snapshot.windows) {
-        assert_eq!(pool.pool_key, window.id);
-        assert_eq!(pool.windows.as_slice(), std::slice::from_ref(window));
+    assert_eq!(read.limits.len(), 2);
+    for (index, (account, five_hour, seven_day)) in [(first, 17, 27), (additional, 41, 51)]
+        .into_iter()
+        .enumerate()
+    {
+        let snapshot = &read.limits[index];
+        assert_eq!(snapshot.account, account);
+        assert_eq!(
+            snapshot.sign_in,
+            core.state.sign_ins.get(account).unwrap().epoch()
+        );
+        assert_eq!(snapshot.windows[0].used_percent, five_hour);
+        assert_eq!(snapshot.windows[0].remaining_percent, 100 - five_hour);
+        assert_eq!(
+            snapshot.windows[0].resets_at.as_deref(),
+            Some("2026-08-30T04:42:10Z")
+        );
+        assert_eq!(snapshot.windows[1].used_percent, seven_day);
+        assert_eq!(snapshot.windows[1].remaining_percent, 100 - seven_day);
+        assert_eq!(
+            snapshot.windows[1].resets_at.as_deref(),
+            Some("2026-08-30T15:20:00Z")
+        );
+        assert_eq!(snapshot.windows[0].window_seconds, Some(18_000));
+        assert_eq!(snapshot.windows[1].window_seconds, Some(604_800));
+        assert_eq!(snapshot.pools.len(), 2);
+        assert_eq!(snapshot.pools[0].pool_key, "seven_day_opus");
+        assert_eq!(snapshot.pools[0].windows.len(), 1);
+        assert_eq!(snapshot.pools[0].windows[0].used_percent, 65);
+        assert_eq!(snapshot.pools[1].pool_key, "seven_day_sonnet");
+        assert_eq!(snapshot.pools[1].windows.len(), 1);
+        assert_eq!(snapshot.pools[1].windows[0].used_percent, 35);
     }
 }
 
