@@ -47,10 +47,30 @@ pub struct Listener {
 }
 
 impl Listener {
+    /// Binds a caller's preferred port, falling back to any free port only when
+    /// that port is occupied. The caller substitutes the actual [`Self::port`]
+    /// in the authorization URL it opens.
+    pub fn bind_with_fallback(preferred_port: u16, what: &str) -> Result<Self> {
+        match Self::bind_on(preferred_port, what) {
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|error| error.kind() == ErrorKind::AddrInUse) =>
+            {
+                Self::bind(what)
+            }
+            result => result,
+        }
+    }
+
     pub fn bind(what: &str) -> Result<Self> {
+        Self::bind_on(0, what)
+    }
+
+    fn bind_on(port: u16, what: &str) -> Result<Self> {
         const MAX_ATTEMPTS: usize = 16;
         for attempt in 0..MAX_ATTEMPTS {
-            let v4 = listener(0, what)?;
+            let v4 = listener(port, what)?;
             let port = v4
                 .local_addr()
                 .with_context(|| format!("Read the {what} callback port"))?
@@ -331,6 +351,25 @@ mod tests {
             .flatten();
         drop(stream);
         (callback, browser.await.unwrap())
+    }
+
+    #[test]
+    fn a_preferred_port_falls_back_only_when_it_is_occupied() {
+        let available = listener(0, "Test sign-in").unwrap();
+        let port = available.local_addr().unwrap().port();
+        drop(available);
+        assert_eq!(
+            Listener::bind_with_fallback(port, "Test sign-in")
+                .unwrap()
+                .port()
+                .unwrap(),
+            port
+        );
+
+        let occupied = listener(0, "Test sign-in").unwrap();
+        let preferred = occupied.local_addr().unwrap().port();
+        let listener = Listener::bind_with_fallback(preferred, "Test sign-in").unwrap();
+        assert_ne!(listener.port().unwrap(), preferred);
     }
 
     #[tokio::test]

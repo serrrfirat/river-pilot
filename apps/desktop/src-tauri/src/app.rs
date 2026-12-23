@@ -2185,10 +2185,15 @@ fn attach_sync_progress(hub: tauri::State<'_, Hub>, progress: Option<Value>) {
 /// offers one only where its host offers it too.
 #[tauri::command]
 fn vendor_sign_ins() -> Vec<&'static str> {
-    cfg!(river_pilot_chatgpt_sign_in)
-        .then_some("openai")
-        .into_iter()
-        .collect()
+    [
+        cfg!(river_pilot_chatgpt_sign_in).then_some("openai"),
+        // This is the vendor id `VENDOR_SIGN_INS` uses, not the build gate's
+        // shorter account name.
+        cfg!(river_pilot_claude_sign_in).then_some("anthropic"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Active distribution flavor and registered pluggable extension module metadata.

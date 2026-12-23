@@ -579,16 +579,20 @@ fn a_vendor_sign_in_is_compiled_in_only_where_the_build_names_it() {
         preset("chatgpt").is_some(),
         cfg!(river_pilot_chatgpt_sign_in)
     );
-    assert!(preset("claude").is_none());
+    assert_eq!(preset("claude").is_some(), cfg!(river_pilot_claude_sign_in));
     // Signing in to a hosted service of one's own stays in every build.
     assert!(presets().iter().any(|preset| preset.first_run));
     for preset in presets() {
         assert!(
             build_settings::preset_included(
-                if cfg!(river_pilot_chatgpt_sign_in) {
-                    "openai"
-                } else {
-                    ""
+                match (
+                    cfg!(river_pilot_chatgpt_sign_in),
+                    cfg!(river_pilot_claude_sign_in),
+                ) {
+                    (true, true) => "openai,claude",
+                    (true, false) => "openai",
+                    (false, true) => "claude",
+                    (false, false) => "",
                 },
                 &preset.id
             ),
@@ -602,6 +606,9 @@ fn a_vendor_sign_in_is_compiled_in_only_where_the_build_names_it() {
 fn provider_sign_in_names_only_known_sign_ins() {
     use build_settings::{preset_included, provider_sign_in, signs_in};
     assert_eq!(provider_sign_in("openai"), Ok(()));
+    assert_eq!(provider_sign_in("claude"), Ok(()));
+    assert_eq!(provider_sign_in("openai,claude"), Ok(()));
+    assert_eq!(provider_sign_in("claude,openai"), Ok(()));
     for bad in [
         "anthropic",
         "openai,anthropic",
@@ -610,15 +617,23 @@ fn provider_sign_in_names_only_known_sign_ins() {
         "openai,",
         "openai;anthropic",
         "OpenAI",
-        "openai,claude",
+        "Claude",
     ] {
         assert!(provider_sign_in(bad).is_err(), "{bad}");
     }
     assert!(signs_in("openai", "openai"));
+    assert!(signs_in("claude", "claude"));
+    assert!(signs_in("openai,claude", "claude"));
     assert!(!signs_in("", "openai"));
     // A plain build compiles in no vendor sign-in preset, and every other.
-    for (value, chatgpt) in [("", false), ("openai", true)] {
+    for (value, chatgpt, claude) in [
+        ("", false, false),
+        ("openai", true, false),
+        ("claude", false, true),
+        ("openai,claude", true, true),
+    ] {
         assert_eq!(preset_included(value, "chatgpt"), chatgpt, "{value}");
+        assert_eq!(preset_included(value, "claude"), claude, "{value}");
         assert!(preset_included(value, "openai"), "{value}");
         assert!(preset_included(value, "anthropic"), "{value}");
         assert!(preset_included(value, "custom"), "{value}");
