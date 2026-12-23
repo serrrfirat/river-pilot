@@ -1065,7 +1065,7 @@ fn preset_lookup_compares_every_protocol_setting() {
     }
 }
 
-#[cfg(feature = "river_pilot_claude_sign_in")]
+#[cfg(river_pilot_claude_sign_in)]
 #[test]
 fn exact_legacy_claude_restores_the_full_preset_but_variants_stay_custom() {
     let expected = crate::provider::preset("claude")
@@ -2507,7 +2507,7 @@ fn generic_json_token_responses_ignore_provider_identity_extensions() {
     assert!(stored.email.is_none());
 }
 
-#[cfg(feature = "river_pilot_claude_sign_in")]
+#[cfg(river_pilot_claude_sign_in)]
 #[test]
 fn claude_token_responses_decode_identity_only_for_the_actual_claude_preset() {
     let root = tempfile::tempdir().unwrap();
