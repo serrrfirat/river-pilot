@@ -729,6 +729,68 @@ async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
 }
 
 #[tokio::test]
+async fn claude_usage_tolerates_null_limits_and_malformed_optional_windows() {
+    let root = tempfile::tempdir().unwrap();
+    let mut stand = stand().await;
+    stand.preset.id = "claude".into();
+    for provider in &mut stand.preset.providers {
+        provider.preset = "claude".into();
+    }
+    let core = core_with_preset(&stand, root.path(), true).await;
+    let presets = [stand.preset.clone()];
+
+    stand.service.lock().limits = Some(json!({
+        "five_hour": {"utilization": 13},
+        "seven_day": {"utilization": 20},
+        "seven_day_opus": {"utilization": 80, "resets_at": "invalid"},
+        "seven_day_sonnet": {"utilization": 30},
+        "limits": null
+    }));
+    let null_limits = read_all_in(&core, &presets).await;
+    assert!(null_limits.transient.is_empty());
+    assert_eq!(null_limits.limits.len(), 1);
+    let snapshot = &null_limits.limits[0];
+    assert_eq!(
+        snapshot
+            .windows
+            .iter()
+            .map(|window| (window.id.as_str(), window.used_percent))
+            .collect::<Vec<_>>(),
+        [("five_hour", 13), ("seven_day", 20)]
+    );
+    assert_eq!(snapshot.pools.len(), 1);
+    assert_eq!(snapshot.pools[0].pool_key, "seven_day_sonnet");
+    assert_eq!(snapshot.pools[0].windows[0].used_percent, 30);
+
+    stand.service.lock().limits = Some(json!({
+        "five_hour": {"utilization": 13},
+        "seven_day": {"utilization": 20},
+        "seven_day_opus": {"utilization": "invalid"},
+        "seven_day_sonnet": null,
+        "limits": [
+            {"key": "seven_day_opus", "window": {"utilization": 80, "resets_at": "invalid"}},
+            {"key": "seven_day_sonnet", "window": {"utilization": 35}},
+            {"pool_key": "five_hour", "window": {"utilization": 99}}
+        ]
+    }));
+    let malformed_models = read_all_in(&core, &presets).await;
+    assert!(malformed_models.transient.is_empty());
+    assert_eq!(malformed_models.limits.len(), 1);
+    let snapshot = &malformed_models.limits[0];
+    assert_eq!(
+        snapshot
+            .windows
+            .iter()
+            .map(|window| (window.id.as_str(), window.used_percent))
+            .collect::<Vec<_>>(),
+        [("five_hour", 13), ("seven_day", 20)]
+    );
+    assert_eq!(snapshot.pools.len(), 1);
+    assert_eq!(snapshot.pools[0].pool_key, "seven_day_sonnet");
+    assert_eq!(snapshot.pools[0].windows[0].used_percent, 35);
+}
+
+#[tokio::test]
 async fn claude_usage_reads_an_additional_account_through_its_own_session() {
     use axum::{Json, Router, routing::get};
 

@@ -593,17 +593,17 @@ fn parse_pools(raw_pools: Option<serde_json::Value>) -> Vec<UsageLimitPool> {
 #[derive(Deserialize)]
 struct ClaudeAnswer {
     #[serde(default)]
-    five_hour: Option<ClaudeWindow>,
+    five_hour: Option<serde_json::Value>,
     #[serde(default)]
-    seven_day: Option<ClaudeWindow>,
+    seven_day: Option<serde_json::Value>,
     #[serde(default)]
-    seven_day_opus: Option<ClaudeWindow>,
+    seven_day_opus: Option<serde_json::Value>,
     #[serde(default)]
-    seven_day_sonnet: Option<ClaudeWindow>,
+    seven_day_sonnet: Option<serde_json::Value>,
     /// Raw entries are decoded individually so one malformed optional limit
     /// cannot discard the valid top-level windows or its valid siblings.
     #[serde(default)]
-    limits: Vec<serde_json::Value>,
+    limits: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -618,6 +618,10 @@ struct ClaudeWindow {
     utilization: u64,
     #[serde(default)]
     resets_at: Option<i64>,
+}
+
+fn claude_optional_window(raw: Option<serde_json::Value>) -> Option<ClaudeWindow> {
+    serde_json::from_value(raw?).ok()
 }
 
 fn claude_window(
@@ -654,19 +658,43 @@ fn claude_pool(window: Option<ClaudeWindow>, id: &str, label: &str) -> Option<Us
 
 fn claude_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<ProviderLimitSnapshot> {
     let answer: ClaudeAnswer = serde_json::from_str(text).ok()?;
-    let mut windows =
-        claude_window(answer.five_hour, "five_hour", "5h", 5 * 3600).unwrap_or_default();
-    windows
-        .extend(claude_window(answer.seven_day, "seven_day", "7d", 7 * 86400).unwrap_or_default());
+    let mut windows = claude_window(
+        claude_optional_window(answer.five_hour),
+        "five_hour",
+        "5h",
+        5 * 3600,
+    )
+    .unwrap_or_default();
+    windows.extend(
+        claude_window(
+            claude_optional_window(answer.seven_day),
+            "seven_day",
+            "7d",
+            7 * 86400,
+        )
+        .unwrap_or_default(),
+    );
     let mut pools: BTreeMap<String, UsageLimitPool> = [
-        claude_pool(answer.seven_day_opus, "seven_day_opus", "Opus 7d"),
-        claude_pool(answer.seven_day_sonnet, "seven_day_sonnet", "Sonnet 7d"),
+        claude_pool(
+            claude_optional_window(answer.seven_day_opus),
+            "seven_day_opus",
+            "Opus 7d",
+        ),
+        claude_pool(
+            claude_optional_window(answer.seven_day_sonnet),
+            "seven_day_sonnet",
+            "Sonnet 7d",
+        ),
     ]
     .into_iter()
     .flatten()
     .map(|pool| (pool.pool_key.clone(), pool))
     .collect();
-    for raw_limit in answer.limits {
+    let raw_limits = match answer.limits {
+        Some(serde_json::Value::Array(limits)) => limits,
+        _ => Vec::new(),
+    };
+    for raw_limit in raw_limits {
         let Ok(limit) = serde_json::from_value::<ClaudeLimit>(raw_limit) else {
             continue;
         };
