@@ -633,6 +633,72 @@ async fn refusals_and_shared_backoff_leave_usage_limit_meters_unaffected() {
 }
 
 #[tokio::test]
+async fn claude_usage_uses_session_bearer_betas_and_converts_rolling_windows() {
+    use axum::{Json, Router, routing::get};
+    use serde_json::{Value, json};
+
+    let seen = Arc::new(parking_lot::Mutex::new(None));
+    let received = seen.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = listener.local_addr().unwrap();
+    let task = tokio::spawn(axum::serve(
+        listener,
+        Router::new().route(
+            "/usage",
+            get(move |headers: axum::http::HeaderMap| {
+                let received = received.clone();
+                async move {
+                    *received.lock() = Some((
+                        headers["authorization"].to_str().unwrap().to_owned(),
+                        headers["anthropic-beta"].to_str().unwrap().to_owned(),
+                    ));
+                    Json(json!({
+                        "five_hour": {"utilization": 12.5, "resets_at": "2026-12-23T15:22:10.3047379+00:00", "extra": "ignored"},
+                        "seven_day": {"utilization": 20.0, "resets_at": "2026-12-23T18:00:00Z"},
+                        "seven_day_opus": {"utilization": 80.0, "resets_at": null},
+                        "seven_day_sonnet": {"utilization": 30.0},
+                "seven_day_extra": null,
+                        "extra_usage": {"is_enabled": true, "monthly_limit": 50, "used_credits": 2, "utilization": 4.0},
+                        "extra_spend": {"credits": 1.2},
+                        "future_window": {"utilization": 99.0}
+                    }))
+                }
+            }),
+        ),
+    ));
+    let root = tempfile::tempdir().unwrap();
+    let mut stand = stand().await;
+    stand.preset.sign_in = "claude".into();
+    stand.preset.limits.as_mut().unwrap().url = format!("http://{base}/usage");
+    let core = core_with_preset(&stand, root.path(), true).await;
+    let read = read_all_in(&core, &[stand.preset.clone()]).await;
+    task.abort();
+    assert_eq!(seen.lock().as_ref().unwrap().0, "Bearer access-1");
+    assert_eq!(
+        seen.lock().as_ref().unwrap().1,
+        "claude-code-20250219,oauth-2025-04-20"
+    );
+    assert_eq!(read.limits.len(), 1);
+    let windows = &read.limits[0].windows;
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0].used_percent, 12);
+    assert_eq!(
+        windows[0].resets_at.as_deref(),
+        Some("2026-12-23T15:22:10Z")
+    );
+    assert_eq!(windows[0].window_seconds, None);
+    assert_eq!(windows[1].used_percent, 20);
+    let pools = &read.limits[0].pools;
+    assert_eq!(pools.len(), 2);
+    assert_eq!(pools[0].pool_key, "seven_day_opus");
+    assert_eq!(pools[0].label, "Opus 7d");
+    assert!(pools[0].models.is_empty());
+    assert!(pools[0].windows[0].resets_at.is_none());
+    assert_eq!(pools[1].pool_key, "seven_day_sonnet");
+    assert_eq!(pools[1].windows[0].remaining_percent, 70);
+}
+
+#[tokio::test]
 async fn named_pools_are_parsed_validated_and_backwards_compatible_when_omitted() {
     let root = tempfile::tempdir().unwrap();
     let stand = stand().await;

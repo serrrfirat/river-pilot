@@ -65,8 +65,9 @@ pub struct SignInConfig {
     /// `issuer` then only names the sessions it issues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoints: Option<Endpoints>,
-    /// The loopback redirect the server takes, without its port, which is
-    /// the listener's: `http://127.0.0.1/auth/callback` by default.
+    /// An optional port (for example 54545) is tried before an ephemeral
+    /// fallback. The loopback redirect is `http://127.0.0.1/auth/callback`
+    /// by default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub redirect: Option<String>,
     /// A page of the server's that shows the authorization code, as
@@ -81,6 +82,18 @@ pub struct SignInConfig {
     /// that requires it there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub state_in_token_request: bool,
+    /// JSON token requests. The OpenID exchange and renewals still use the
+    /// customary form encoding unless the provider opts into this dialect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub json_token_requests: bool,
+    /// A token endpoint used only to renew a grant, when that differs from
+    /// the authorization-code endpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_endpoint: Option<String>,
+    /// The scopes requested when renewing a grant. These are sent as a JSON
+    /// `scopes` array; they do not change the scopes requested at sign-in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refresh_scopes: Vec<String>,
 }
 
 /// An authorization server's endpoints, named in the sign-in.
@@ -161,6 +174,7 @@ pub fn left_out(config: &SignInConfig) -> Option<&'static str> {
         endpoints.map(|endpoints| endpoints.authorization.as_str()),
         endpoints.map(|endpoints| endpoints.token.as_str()),
         endpoints.and_then(|endpoints| endpoints.revocation.as_deref()),
+        config.refresh_endpoint.as_deref(),
         config.code_redirect.as_deref(),
     ]
     .into_iter()
@@ -262,13 +276,31 @@ impl SignInConfig {
             ensure!(
                 url.scheme() == "http"
                     && matches!(url.host_str(), Some("127.0.0.1" | "localhost"))
-                    && url.port().is_none()
+                    && url.port_or_known_default().is_some_and(|port| port != 0)
                     && url.path().len() > 1
                     && url.query().is_none()
                     && url.fragment().is_none(),
-                "signIns.{account}.redirect must be http://127.0.0.1 or http://localhost with a path, and no port, query or fragment"
+                "signIns.{account}.redirect must be http://127.0.0.1 or http://localhost with a path, and no query or fragment"
             );
         }
+        if let Some(endpoint) = &self.refresh_endpoint {
+            let url = Url::parse(endpoint).context("signIns.refreshEndpoint is not a URL")?;
+            ensure!(
+                secure(&url) && url.fragment().is_none(),
+                "signIns.{account}.refreshEndpoint must be an https URL without a fragment"
+            );
+        }
+        ensure!(
+            self.refresh_scopes.is_empty() || self.json_token_requests,
+            "signIns.{account}.refreshScopes requires jsonTokenRequests"
+        );
+        ensure!(
+            !self
+                .refresh_scopes
+                .iter()
+                .any(|scope| scope.trim().is_empty()),
+            "signIns.{account}.refreshScopes must not contain an empty scope"
+        );
         if let Some(redirect) = &self.code_redirect {
             let url = Url::parse(redirect)
                 .with_context(|| format!("signIns.{account}.codeRedirect is not a URL"))?;
@@ -522,6 +554,16 @@ struct Stored {
     expires_at: Option<u64>,
     #[serde(default)]
     requires_reauth: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    account_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    /// Organization metadata is inert without an explicit provider API that
+    /// sends it. It is not a credential and never becomes an auth header.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    organization_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    organization_name: Option<String>,
     /// The linked host that signed this one in, for a session made by token
     /// exchange; a renewal keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -665,6 +707,36 @@ pub struct Standing {
     pub version: Option<u64>,
 }
 
+#[derive(Clone)]
+enum TokenBody<'a> {
+    Form(&'a [(&'a str, &'a str)]),
+    Json(serde_json::Map<String, serde_json::Value>),
+}
+
+impl<'a> TokenBody<'a> {
+    fn json(form: &[(&str, &str)]) -> TokenBody<'_> {
+        TokenBody::Json(
+            form.iter()
+                .map(|(name, value)| ((*name).to_owned(), serde_json::Value::from(*value)))
+                .collect(),
+        )
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct TokenAccount {
+    uuid: String,
+    #[serde(default)]
+    email_address: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct TokenOrganization {
+    uuid: String,
+    #[serde(default)]
+    name: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
@@ -677,12 +749,21 @@ struct TokenResponse {
     /// A token exchange's answer names what it issued (RFC 8693 2.2.1).
     #[serde(default)]
     issued_token_type: Option<String>,
+    /// OpenID subject, when present alongside the tokens.
+    #[serde(default)]
+    sub: Option<String>,
+    #[serde(default)]
+    email: Option<String>,
+    #[serde(default)]
+    account: Option<TokenAccount>,
+    #[serde(default)]
+    organization: Option<TokenOrganization>,
 }
 
 /// Why a token request failed.
 enum TokenError {
     /// The server refused the grant: the session is over.
-    Refused,
+    Refused(CredentialError),
     /// No answer, or one that says nothing about the grant: try later.
     Transient(CredentialError),
 }
@@ -884,7 +965,10 @@ impl Session {
             signed_in: inner.credentials.is_some(),
             ready: inner.credentials.is_some() && !reauth && inner.pending.is_none(),
             requires_reauth: reauth,
-            email: None,
+            email: inner
+                .credentials
+                .as_ref()
+                .and_then(|credentials| credentials.email.clone()),
             plan: None,
             pending: inner.pending.is_some(),
             error: inner
@@ -1027,6 +1111,18 @@ impl Session {
         let state = crate::loopback::random_secret();
         let what = self.what();
         let label = self.label();
+        let listener = if matches!(mode, Mode::Loopback) {
+            let redirect = self
+                .config()
+                .redirect
+                .and_then(|redirect| Url::parse(&redirect).ok()?.port());
+            Some(match redirect {
+                Some(port) => crate::loopback::Listener::bind_with_fallback(port, &what)?,
+                None => crate::loopback::Listener::bind(&what)?,
+            })
+        } else {
+            None
+        };
         // The attempt is reserved, with the configuration it is for, before
         // anything is asked of the server: a reconfiguration meanwhile ends
         // it, and nothing it then learns is used.
@@ -1053,9 +1149,9 @@ impl Session {
             };
             let (source, relay, redirect) = match mode {
                 Mode::Loopback => {
-                    let listener = crate::loopback::Listener::bind(&what)?;
-                    let redirect = config.loopback_redirect(listener.port()?)?;
-                    (CodeSource::Listener(listener), None, redirect)
+                    let callback = listener.expect("loopback callback was bound before reserving");
+                    let redirect = config.loopback_redirect(callback.port()?)?;
+                    (CodeSource::Listener(callback), None, redirect)
                 }
                 Mode::Relay(port) => {
                     let (source, relay) = relayed(false);
@@ -1145,13 +1241,16 @@ impl Session {
                 if metadata.exchanges() {
                     form.push(("device_name", device.as_str()));
                 }
+                let body = if config.json_token_requests {
+                    TokenBody::json(&form)
+                } else {
+                    TokenBody::Form(&form)
+                };
                 let tokens = session
-                    .token_request(&metadata.token_endpoint, &form)
+                    .token_request(&metadata.token_endpoint, body)
                     .await
                     .map_err(|error| match error {
-                        TokenError::Refused => {
-                            anyhow!("{} did not accept the sign-in. Try again.", session.label())
-                        }
+                        TokenError::Refused(error) => bail!(error),
                         TokenError::Transient(error) => error.into(),
                     })?;
                 session.stored(&config.issuer, &config.client_id, tokens, None)
@@ -1863,6 +1962,10 @@ impl Session {
                 .expires_in
                 .map(|seconds| now().saturating_add(seconds)),
             requires_reauth: false,
+            account_id: None,
+            email: None,
+            organization_id: None,
+            organization_name: None,
             signed_in_by: Some(by),
             sign_in_id: Some(uuid::Uuid::new_v4().to_string()),
             epoch,
@@ -1943,11 +2046,12 @@ impl Session {
         Ok(())
     }
 
-    /// Posts `form` to `endpoint` and reads a token response.
+    /// Posts a provider's token request and reads its response. Descriptions
+    /// are deliberately not retained: only fixed OAuth error codes are safe.
     async fn token_request(
         &self,
         endpoint: &str,
-        form: &[(&str, &str)],
+        body: TokenBody<'_>,
     ) -> Result<TokenResponse, TokenError> {
         let unreachable = || {
             TokenError::Transient(CredentialError::Unreachable {
@@ -1958,12 +2062,12 @@ impl Session {
                 url: origin(endpoint),
             })
         };
-        let response = self
-            .attach_user_agent(self.0.client.post(endpoint), endpoint)
-            .form(form)
-            .send()
-            .await
-            .map_err(|_| unreachable())?;
+        let request = self.attach_user_agent(self.0.client.post(endpoint), endpoint);
+        let request = match body {
+            TokenBody::Form(form) => request.form(form),
+            TokenBody::Json(body) => request.json(&body),
+        };
+        let response = request.send().await.map_err(|_| unreachable())?;
         let status = response.status();
         if status.is_success() {
             return response.json().await.map_err(|_| {
@@ -1983,7 +2087,27 @@ impl Session {
                 Some("invalid_grant" | "invalid_client" | "unauthorized_client")
             )
         {
-            return Err(TokenError::Refused);
+            let label = self.label();
+            let message = if error.as_deref() == Some("invalid_grant") {
+                format!(
+                    "{label} did not accept the sign-in grant (invalid_grant). Sign in to {label} again in Settings."
+                )
+            } else {
+                format!(
+                    "{label} does not let River Pilot use this sign-in. Sign in to {label} again in Settings."
+                )
+            };
+            return Err(TokenError::Refused(CredentialError::Unavailable {
+                message,
+            }));
+        }
+        if error.as_deref() == Some("account_on_hold") {
+            let label = self.label();
+            return Err(TokenError::Refused(CredentialError::Unavailable {
+                message: format!(
+                    "{label} says this account is on hold (account_on_hold). Resolve the hold with {label}, then sign in again."
+                ),
+            }));
         }
         Err(TokenError::Transient(CredentialError::Unavailable {
             message: format!(
@@ -2016,6 +2140,36 @@ impl Session {
             "{} returned a token River Pilot cannot send",
             self.label()
         );
+        let subject = tokens
+            .account
+            .as_ref()
+            .map(|account| account.uuid.clone())
+            .or(tokens.sub.clone());
+        ensure!(
+            !subject.as_deref().is_some_and(|id| id.trim().is_empty()),
+            "The token response contains an empty subject"
+        );
+        if let (Some(previous), Some(subject)) = (&previous, subject.as_deref())
+            && let Some(previous_subject) = previous.account_id.as_deref()
+        {
+            ensure!(
+                previous_subject == subject,
+                "The refreshed session names another account"
+            );
+        }
+        let organization_id = tokens
+            .organization
+            .as_ref()
+            .map(|organization| organization.uuid.clone())
+            .or_else(|| previous.and_then(|previous| previous.organization_id.clone()));
+        let organization_name = tokens
+            .organization
+            .and_then(|organization| organization.name)
+            .or_else(|| {
+                previous
+                    .filter(|previous| previous.organization_id == organization_id)
+                    .and_then(|previous| previous.organization_name.clone())
+            });
         Ok(Stored {
             issuer: issuer.to_owned(),
             client_id: client_id.to_owned(),
@@ -2028,6 +2182,16 @@ impl Session {
                 .expires_in
                 .map(|seconds| now().saturating_add(seconds)),
             requires_reauth: false,
+            account_id: subject
+                .or_else(|| previous.and_then(|previous| previous.account_id.clone())),
+            email: tokens
+                .account
+                .and_then(|account| account.email_address)
+                .or(tokens.email)
+                .filter(|email| !email.trim().is_empty())
+                .or_else(|| previous.and_then(|previous| previous.email.clone())),
+            organization_id,
+            organization_name,
             signed_in_by: previous.and_then(|previous| previous.signed_in_by.clone()),
             sign_in_id: previous.map_or_else(
                 || Some(uuid::Uuid::new_v4().to_string()),
@@ -2206,20 +2370,44 @@ impl Session {
         if metadata.exchanges() {
             form.push(("device_name", device.as_str()));
         }
+        let mut body = if config.json_token_requests {
+            TokenBody::json(&form)
+        } else {
+            TokenBody::Form(&form)
+        };
+        if !config.refresh_scopes.is_empty()
+            && let TokenBody::Json(body) = &mut body
+        {
+            body.insert(
+                "scopes".into(),
+                serde_json::Value::from(config.refresh_scopes.clone()),
+            );
+        }
+        if let Some(organization_id) = current.organization_id.as_deref()
+            && let TokenBody::Json(body) = &mut body
+        {
+            body.insert("organization_id".into(), organization_id.into());
+        }
+        let endpoint = config
+            .refresh_endpoint
+            .as_deref()
+            .unwrap_or(&metadata.token_endpoint);
         // A rotation whose answer was lost is asked again with the same
         // token: the server answers it with the same successor for a while.
-        let mut result = self.token_request(&metadata.token_endpoint, &form).await;
+        let mut result = self.token_request(endpoint, body.clone()).await;
         if matches!(result, Err(TokenError::Transient(_))) {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            result = self.token_request(&metadata.token_endpoint, &form).await;
+            result = self.token_request(endpoint, body).await;
         }
         let stored = match result {
             Ok(tokens) => {
                 self.stored(&current.issuer, &current.client_id, tokens, Some(&current))?
             }
-            Err(TokenError::Refused) => {
-                self.require_reauth(epoch, current).await;
-                bail!(self.reauth());
+            Err(TokenError::Refused(error)) => {
+                if !error.message.contains("(account_on_hold)") {
+                    self.require_reauth(epoch, current).await;
+                }
+                bail!(Self::Transient(error));
             }
             Err(TokenError::Transient(error)) => return Err(error.into()),
         };
@@ -2314,6 +2502,10 @@ impl From<&Grant> for Stored {
                 .map(|token| token.expose().to_owned()),
             expires_at: None,
             requires_reauth: false,
+            account_id: None,
+            email: None,
+            organization_id: None,
+            organization_name: None,
             signed_in_by: None,
             sign_in_id: None,
             epoch: 0,

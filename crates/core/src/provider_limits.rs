@@ -14,9 +14,11 @@
 pub(crate) mod phone;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat};
 use reqwest::{Method, StatusCode};
+use river_pilot_harness::auth::{AuthScheme, Endpoint, SessionAuth, json_at};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -354,12 +356,32 @@ async fn read_one(core: &Core, source: &BoundAccount<'_, Limits>) -> Outcome {
             sign_in: source.sign_in,
         };
     }
-    let response = source.request(Method::GET, &source.config.url, None).await;
+    let session = core.state.sign_in(source.account.clone());
+    let mut endpoint = source.account.provider.endpoint();
+    endpoint.auth = AuthScheme::Bearer;
+    if source.account == "claude" {
+        endpoint.headers = vec![(
+            "anthropic-beta".into(),
+            "claude-code-20250219,oauth-2025-04-20".into(),
+        )];
+    }
+    let response = json_at(
+        endpoint,
+        Some(session as Arc<dyn SessionAuth>),
+        Method::GET,
+        &source.config.url,
+        None,
+    )
+    .await;
     if !session_still_current(core, source.account, source.sign_in) {
         return Outcome::Stale;
     }
     match response {
-        Ok((status, text)) if status.is_success() => match parse_answer(source, &text) {
+        Ok((status, text)) if status.is_success() => match if source.account == "claude" {
+            claude_answer(source, &text)
+        } else {
+            parse_answer(source, &text)
+        } {
             Some(snapshot) if snapshot.windows.is_empty() && snapshot.pools.is_empty() => {
                 Outcome::Empty
             }
@@ -521,6 +543,80 @@ fn parse_pools(raw_pools: Option<serde_json::Value>) -> Vec<UsageLimitPool> {
         pools.push(pool);
     }
     pools
+}
+
+#[derive(Deserialize)]
+struct ClaudeAnswer {
+    #[serde(default)]
+    five_hour: Option<ClaudeWindow>,
+    #[serde(default)]
+    seven_day: Option<ClaudeWindow>,
+    #[serde(default)]
+    seven_day_opus: Option<ClaudeWindow>,
+    #[serde(default)]
+    seven_day_sonnet: Option<ClaudeWindow>,
+}
+
+#[derive(Deserialize)]
+struct ClaudeWindow {
+    utilization: f64,
+    #[serde(default)]
+    resets_at: Option<String>,
+}
+
+fn claude_window(
+    window: Option<ClaudeWindow>,
+    id: &str,
+    label: &str,
+    seconds: u64,
+) -> Option<Vec<UsageLimitWindow>> {
+    let window = window?;
+    if !window.utilization.is_finite() || !(0.0..=100.0).contains(&window.utilization) {
+        return None;
+    }
+    let used_percent = window.utilization.round() as u8;
+    parse_windows(vec![AnswerWindow {
+        id: id.into(),
+        label: label.into(),
+        used_percent,
+        remaining_percent: 100 - used_percent,
+        resets_at: window.resets_at.filter_map(|at| canonical_rfc3339(&at)),
+        window_seconds: Some(seconds),
+    }])
+}
+
+fn claude_pool(window: Option<ClaudeWindow>, id: &str, label: &str) -> Option<UsageLimitPool> {
+    Some(UsageLimitPool {
+        pool_key: id.into(),
+        label: label.into(),
+        models: Vec::new(),
+        windows: claude_window(window, id, label, 7 * 86400)?,
+    })
+}
+
+fn claude_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<ProviderLimitSnapshot> {
+    let answer: ClaudeAnswer = serde_json::from_str(text).ok()?;
+    let mut windows =
+        claude_window(answer.five_hour, "five_hour", "5h", 5 * 3600).unwrap_or_default();
+    windows
+        .extend(claude_window(answer.seven_day, "seven_day", "7d", 7 * 86400).unwrap_or_default());
+    let pools = [
+        claude_pool(answer.seven_day_opus, "seven_day_opus", "Opus 7d"),
+        claude_pool(answer.seven_day_sonnet, "seven_day_sonnet", "Sonnet 7d"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    Some(ProviderLimitSnapshot {
+        account: source.account.to_owned(),
+        name: source.name.to_owned(),
+        sign_in: source.sign_in,
+        windows,
+        pools,
+        primary_pool_key: None,
+        checked_at: None,
+        credits: None,
+    })
 }
 
 fn parse_answer(source: &BoundAccount<'_, Limits>, text: &str) -> Option<ProviderLimitSnapshot> {
