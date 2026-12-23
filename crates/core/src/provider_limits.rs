@@ -22,7 +22,7 @@ use std::{
 
 use chrono::{DateTime, SecondsFormat};
 use reqwest::{Method, StatusCode};
-use river_pilot_harness::auth::{AuthScheme, Endpoint, SessionAuth, SessionCredentials, json_at};
+use river_pilot_harness::auth::{AuthScheme, SessionAuth, SessionCredentials, json_at};
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
@@ -71,6 +71,14 @@ impl SessionAuth for UsageSession {
             );
             Ok(credentials)
         })
+    }
+
+    fn rejected(&self, status: StatusCode, headers: &reqwest::header::HeaderMap) -> bool {
+        self.session.rejected(status, headers)
+    }
+
+    fn observe_response(&self, url: &reqwest::Url, headers: &reqwest::header::HeaderMap) {
+        self.session.observe_response(url, headers);
     }
 }
 
@@ -394,7 +402,6 @@ async fn read_one(core: &Core, source: &BoundAccount<'_, Limits>) -> Outcome {
     let mut endpoint = source.provider.endpoint();
     endpoint.base_url = source.config.url.clone();
     endpoint.auth = AuthScheme::Bearer;
-    endpoint.credential = Credential::Session(source.account.clone());
     let session = UsageSession {
         session: source.session.clone(),
         headers: if source.provider.preset == "claude" {

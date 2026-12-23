@@ -224,6 +224,9 @@ it('knows a vendor sign-in by where it signs in, under any name', () => {
     'anthropic',
   );
   expect(vendorOf({ ...own, issuer: 'https://auth.openai.com' })?.id).toBe('openai');
+  expect(
+    vendorOf({ ...own, refreshEndpoint: 'https://platform.claude.com/v1/oauth/token' })?.id,
+  ).toBe('anthropic');
   for (const issuer of [
     'https://auth.example',
     'https://notclaude.ai',

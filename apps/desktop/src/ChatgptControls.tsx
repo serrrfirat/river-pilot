@@ -65,6 +65,7 @@ export function vendorOf(signIn: SignInConfig | undefined): VendorSignIn | undef
     signIn.endpoints?.authorization,
     signIn.endpoints?.token,
     signIn.endpoints?.revocation,
+    signIn.refreshEndpoint,
     signIn.codeRedirect,
   ].flatMap((url) => {
     try {

@@ -352,8 +352,8 @@ mod tests {
         (callback, browser.await.unwrap())
     }
 
-    #[test]
-    fn a_preferred_port_falls_back_only_when_it_is_occupied() {
+    #[tokio::test]
+    async fn a_preferred_port_falls_back_only_when_it_is_occupied() {
         let available = listener(0, "Test sign-in").unwrap();
         let port = available.local_addr().unwrap().port();
         drop(available);

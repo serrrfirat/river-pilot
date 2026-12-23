@@ -721,7 +721,6 @@ export function ProviderSettings({
       </SettingsGroup>
       {adding && addable && (
         <AddProvider
-          key={Object.entries(signIns).map(([id, signIn]) => `${id}:${signIn.name}`).join(',')}
           presets={addable}
           providers={providers}
           signIns={signIns}

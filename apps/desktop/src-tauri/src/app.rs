@@ -2326,14 +2326,21 @@ async fn sign_in_begin(app: tauri::AppHandle, account: String) -> Result<(), Str
     }
     let hub = app.state::<Hub>();
     let relay = SIGN_IN_RELAYS.get(&account);
-    let preferred = account_call(
+    let preferred = match account_call(
         &hub,
         "sign_in_relay_preferred_port",
         json!({"account": account}),
     )
-    .await?
-    .as_u64()
-    .and_then(|port| u16::try_from(port).ok());
+    .await
+    {
+        Ok(answer) => answer.as_u64().and_then(|port| u16::try_from(port).ok()),
+        // An older attached daemon does not know port preference. Its existing
+        // ephemeral-relay interface remains compatible with these sign-ins.
+        Err(error) if error.contains("Unknown backend operation: sign_in_relay_preferred_port") => {
+            None
+        }
+        Err(error) => return Err(error),
+    };
     let bound = relay
         .bind_preferred(preferred, "sign-in")
         .await
