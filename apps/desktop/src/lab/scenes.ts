@@ -57,6 +57,7 @@ import { dailyLab } from './fixtures/daily';
 import { pullNeeds, pullReads } from './fixtures/pullRequests';
 import { memoryLab } from './fixtures/memory';
 import { decisionsLab } from './fixtures/decisions';
+import { labLinkPreview, labPlan, linksPage } from './fixtures/links';
 import { usageAnalytics, usageProviders } from './fixtures/usage';
 import composer from './fixtures/composer.json';
 import { emptyStatus, emptyWork, inboxNeeds } from './fixtures/inbox';
@@ -1227,6 +1228,31 @@ function phonesScene(about: string, offer: PhoneOfferState, moving?: typeof movi
 
 /** The busy week, with pages agents made waiting in the Artifacts library. */
 /** The populated project's Decisions, and the Chief answering why with one of them. */
+/** The Chief's answer with links to work tools, a pull request, a thread and web pages. */
+function linksScene(): Scene {
+  const base = populated();
+  const threads = (base.commands.snapshot as StartupSnapshot).threads;
+  const chief = threads.find((thread) => thread.id === CHIEF)!;
+  const other = threads.find((thread) => thread.title.startsWith('Investigate memory growth'));
+  return {
+    ...base,
+    about:
+      'Links in an answer, each with a card when the pointer rests on it: Basecamp, Linear, GitHub, a thread, a Markdown file, a web page, and ones that could not be read (open with &app=next).',
+    transcripts: {
+      ...base.transcripts,
+      [CHIEF]: linksPage(chief, base.transcripts[CHIEF], other?.id),
+    },
+    commands: {
+      ...base.commands,
+      preview_document: {
+        kind: 'text',
+        document: { path: 'docs/alerts-plan.md', content: labPlan, hash: 'plan' },
+      },
+    },
+    backend: { ...base.backend, link_preview: labLinkPreview },
+  };
+}
+
 function decisionsScene(): Scene {
   const base = populated();
   const startupSnapshot = base.commands.snapshot as StartupSnapshot;
@@ -1638,6 +1664,7 @@ export const scenes = {
   'daily-inbox-writing': dailyInboxWritingScene(),
   memory: memoryScene(),
   decisions: decisionsScene(),
+  links: linksScene(),
   crowded: crowded(),
   usage: usageScene(),
   flight: flight(),

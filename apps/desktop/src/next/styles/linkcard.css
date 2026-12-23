@@ -1,0 +1,158 @@
+/* The card of the link the pointer rests on: where it leads, how that stands, its first
+   sentences. Drawn outside .rp like a pull request's card, which it matches. */
+:root[data-surface='next'] .thread-tooltip.link-card {
+  width: var(--lc-width, 340px);
+  max-width: calc(100vw - 16px);
+  box-sizing: border-box;
+  pointer-events: auto;
+}
+/* `display` only while open, so a closed popover stays hidden. */
+:root[data-surface='next'] .thread-tooltip.link-card:popover-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.link-card .lc-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 24px;
+  font-size: 12px;
+  color: var(--mute);
+}
+.link-card .lc-head > :is(.i, .lc-logo) {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.link-card .lc-place {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.link-card .lc-standing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: var(--mid);
+}
+.link-card .lc-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--wash);
+  font-weight: 600;
+  color: var(--ink);
+}
+:root[data-surface='next'] .thread-tooltip .lc-lead {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.link-card:has(.lc-doc) {
+  --lc-width: 400px;
+}
+:root[data-surface='next'] .link-card .lc-doc {
+  max-height: 230px;
+  margin-right: -8px;
+  padding: 0 8px 10px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-mask: linear-gradient(#000 calc(100% - 22px), transparent);
+  mask: linear-gradient(#000 calc(100% - 22px), transparent);
+}
+:root[data-surface='next'] .link-card .lc-doc p {
+  position: relative;
+  margin: 0 0 7px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+:root[data-surface='next'] .link-card .lc-doc p[data-kind='heading'] {
+  margin: 12px 0 4px;
+  font-weight: 600;
+  color: var(--ink);
+}
+:root[data-surface='next'] .link-card .lc-doc p[data-kind='heading']:first-child {
+  margin-top: 2px;
+}
+:root[data-surface='next'] .link-card .lc-doc p[data-kind='item'] {
+  margin-bottom: 4px;
+  padding-left: 19px;
+}
+.link-card .lc-doc p[data-kind='item']:not([data-done])::before {
+  content: '';
+  position: absolute;
+  top: 8px;
+  left: 6px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--mute);
+}
+.link-card .lc-tick {
+  position: absolute;
+  top: 4px;
+  left: 1px;
+  display: grid;
+  place-items: center;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--mute);
+  border-radius: 4px;
+}
+.link-card .lc-foot {
+  font-size: 12px;
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.link-card .lc-address {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+:root[data-surface='next'] .link-card .lc-fix {
+  padding: 0;
+  font-weight: 600;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.link-card .lc-wait {
+  display: grid;
+  gap: 7px;
+  padding: 5px 0 3px;
+}
+.link-card .lc-wait i {
+  height: 9px;
+  border-radius: 5px;
+  background: var(--wash2);
+  animation: lc-wait 1.4s ease-in-out infinite alternate;
+}
+.link-card .lc-wait i:last-child {
+  width: 62%;
+}
+@keyframes lc-wait {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-surface='next'] .thread-tooltip.link-card,
+  .link-card .lc-wait i {
+    animation: none;
+  }
+}

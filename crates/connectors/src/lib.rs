@@ -22,6 +22,8 @@ mod bridge;
 mod catalog;
 mod mcp;
 mod oauth;
+mod page;
+mod preview;
 mod registry;
 mod tools;
 
@@ -29,6 +31,8 @@ mod tools;
 mod bridge_tests;
 #[cfg(test)]
 mod flow_tests;
+#[cfg(test)]
+mod preview_tests;
 
 pub use registry::Registry;
 

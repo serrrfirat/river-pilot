@@ -19,7 +19,7 @@ use crate::catalog::{self, Auth};
 use crate::mcp::{self, Failure};
 use crate::oauth::{self, Client, Grant, TokenError, Tokens};
 
-/// The backend methods Settings → Connectors calls.
+/// The backend methods Settings → Connectors and links' cards call.
 pub const METHODS: &[&str] = &[
     "connectors",
     "connector_add",
@@ -31,6 +31,8 @@ pub const METHODS: &[&str] = &[
     "connector_reconnect",
     // A sign-in's redirect, caught on the computer whose browser it ran in.
     "connector_sign_in_callback",
+    // What a link in a chat leads to, for its card.
+    "link_preview",
 ];
 
 /// The methods a computer that links to this one may call to set its
@@ -136,6 +138,14 @@ pub struct Registry {
     /// The server that brings connectors to Claude Code threads, once one
     /// asked for it.
     bridge: tokio::sync::OnceCell<Arc<crate::bridge::Bridge>>,
+}
+
+/// The connector that reads a link.
+#[derive(Clone, Debug)]
+pub struct Linked {
+    pub id: String,
+    pub name: String,
+    pub preset: Option<String>,
 }
 
 /// A connector's call failed because it needs the user to sign in.
@@ -648,6 +658,66 @@ impl Registry {
                 )
             })
             .collect()
+    }
+
+    /// The enabled connector whose pages are on `host`: the preset known for
+    /// it, or a server under the same domain, as `mcp.acme.com` is for
+    /// `app.acme.com`.
+    pub fn linked(&self, host: &str) -> Option<Linked> {
+        let inner = self.inner.lock();
+        let enabled = || inner.stored.connectors.iter().filter(|saved| saved.enabled);
+        enabled()
+            .find(|saved| {
+                saved
+                    .preset
+                    .as_deref()
+                    .is_some_and(|preset| crate::preview::serves(preset, host))
+            })
+            .or_else(|| enabled().find(|saved| same_domain(&saved.url, host)))
+            .map(|saved| Linked {
+                id: saved.id.clone(),
+                name: saved.name.clone(),
+                preset: saved.preset.clone(),
+            })
+    }
+
+    /// The tools of connector `id`, connecting it first when it is not. A
+    /// browser sign-in under way is left to finish.
+    pub async fn tools_of(self: &Arc<Self>, id: &str) -> Result<Vec<ToolInfo>> {
+        let generation = {
+            let mut inner = self.inner.lock();
+            let live = inner
+                .live
+                .get_mut(id)
+                .context("The connector has no connection")?;
+            match live.phase {
+                Some(Phase::Connected) => return Ok(live.tools.clone()),
+                Some(Phase::SigningIn | Phase::SignedOut) => {
+                    drop(inner);
+                    bail!(NeedsSignIn(self.saved(id)?.name));
+                }
+                _ => {}
+            }
+            live.generation += 1;
+            live.generation
+        };
+        self.connect(id, generation).await;
+        let (phase, error, tools) = {
+            let inner = self.inner.lock();
+            let live = inner
+                .live
+                .get(id)
+                .context("The connector has no connection")?;
+            (live.phase, live.error.clone(), live.tools.clone())
+        };
+        match phase {
+            Some(Phase::Connected) => Ok(tools),
+            Some(Phase::SignedOut) => bail!(NeedsSignIn(self.saved(id)?.name)),
+            _ => bail!(
+                "{}",
+                error.unwrap_or_else(|| "It is not connected".to_owned())
+            ),
+        }
     }
 
     /// The id of the enabled connector `name` names, by id or name.
@@ -1163,6 +1233,23 @@ fn status_of(saved: &Saved, live: Option<&Live>) -> Value {
 }
 
 /// `name` as an id: lowercase letters, digits and dashes.
+/// Whether the server at `url` and `host` share their last two labels. A
+/// bare address or a one-label name shares nothing.
+fn same_domain(url: &str, host: &str) -> bool {
+    let domain = |host: &str| -> Option<String> {
+        if host.parse::<std::net::IpAddr>().is_ok() || host.starts_with('[') {
+            return None;
+        }
+        let mut labels = host.rsplitn(3, '.');
+        let (last, second) = (labels.next()?, labels.next()?);
+        Some(format!("{second}.{last}").to_ascii_lowercase())
+    };
+    let server = Url::parse(url)
+        .ok()
+        .and_then(|url| url.host_str().and_then(domain));
+    server.is_some() && server == domain(host)
+}
+
 fn slug(name: &str) -> String {
     let mut slug = String::new();
     for c in name.chars() {
@@ -1206,6 +1293,9 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// Answers Settings → Connectors.
 pub async fn backend(core: &Core, method: &str, params: Value) -> Result<Value> {
+    if method == "link_preview" {
+        return crate::preview::link_preview(core, &params).await;
+    }
     let registry = Registry::of(core);
     let id = || params["id"].as_str().context("Name a connector");
     match method {

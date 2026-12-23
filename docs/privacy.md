@@ -33,6 +33,19 @@ it, its name and platform, the model, system and app version it reports,
 how and from what address it last connected, the public address it reports
 for itself, and when it paired and was last active.
 
+Resting the pointer on a link in the new app shows a card of what it leads
+to, read by the daemon. A link to a work tool you connected in **Settings →
+Connectors**, such as Basecamp, Linear or Notion, is read through that
+connector, and a GitHub issue, pull request, commit, repository or Markdown
+file through your own `gh`; both may be read as the pointer enters the message, so the
+card is ready. Any other web page is read only once you point at its link,
+for its title and description: over https, from public addresses only, with
+no cookies, sign-in or referrer. Its server sees a request from your
+computer. A page is not read when its address looks as if opening it does
+something (a token in it, or an unsubscribe link), nor at all while
+**Settings → Agent → Permissions** has agents ask before edits or commands;
+the card then shows only the address.
+
 The [OpenRouter preset](providers.md#openrouter) includes River Pilot’s name,
 public repository URL and app categories on requests to OpenRouter so it can
 count them in its public app rankings. These headers identify the app, not you

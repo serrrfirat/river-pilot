@@ -5,6 +5,7 @@ import type { Location } from '../navigation';
 import { DecisionLink } from '../Markdown';
 import { ownerRuns, useAttachState, useDaemonCapabilities } from '../HostChip';
 import { REQUEST_OUTCOMES, followOutcomes } from '../outbox';
+import { PrCardSummary } from '../PrLink';
 import { reportUnscoped } from '../report';
 import { Toast } from '../Toast';
 import { WindowControls, useWindowMaximized } from '../WindowControls';
@@ -35,6 +36,7 @@ import {
 import { useSending } from './data/sending';
 import { useShown } from './data/shown';
 import { useShowChiefMood } from './ui/chief';
+import { LinkCards, PrSummary } from './ui/LinkCards';
 import {
   closeSettings,
   currentPlace,
@@ -349,55 +351,58 @@ export function App() {
         <OpenThread value={openThread}>
           <OpenWarp value={openWarp}>
             <DecisionLink value={decisionLink}>
-              <AppliedThemeMode fail={fail} />
-              <div className="rp">
-                <div
-                  className={`app${customHeader ? ' has-wc' : ''}${
-                    railFolded || guiding || cold ? ' is-folded' : ''
-                  }${guiding || cold ? ' is-first' : ''}${phase === 'landing' ? ' is-landing' : ''}`}
-                >
-                  {(guiding || cold) && <div className="rail-drag" data-tauri-drag-region />}
-                  {railFolded && !guiding && !cold && (
-                    <RailStrip projects={projects} needs={needs} />
-                  )}
-                  <Rail
-                    projects={projects}
-                    crew={crew}
-                    loose={loose}
-                    needs={needs}
-                    closed={closed}
-                    closedProjects={closedProjects}
-                    away={railFolded || guiding || cold}
-                    arriving={phase === 'landing'}
-                  />
-                  <main
-                    className="panel"
-                    key={guiding || cold ? 'first-run' : settings ? 'settings' : routeKey(route)}
+              <PrCardSummary value={prSummary}>
+                <AppliedThemeMode fail={fail} />
+                <div className="rp">
+                  <div
+                    className={`app${customHeader ? ' has-wc' : ''}${
+                      railFolded || guiding || cold ? ' is-folded' : ''
+                    }${guiding || cold ? ' is-first' : ''}${phase === 'landing' ? ' is-landing' : ''}`}
                   >
-                    {main}
-                  </main>
-                </div>
-                {palette && !guiding && (
-                  <Palette
-                    projects={projects}
-                    crew={crew}
-                    loose={loose}
-                    chief={chief}
-                    closed={closed}
-                    onNewThread={newThread}
-                    onBrowser={browseFrom && supportsInternalBrowser() ? browse : undefined}
-                    onClose={() => setPalette(false)}
-                  />
-                )}
-                <ImportHost projects={projects} />
-                {customHeader && (
-                  <div className="rp-wc">
-                    <WindowControls maximized={maximized} fail={fail} />
+                    {(guiding || cold) && <div className="rail-drag" data-tauri-drag-region />}
+                    {railFolded && !guiding && !cold && (
+                      <RailStrip projects={projects} needs={needs} />
+                    )}
+                    <Rail
+                      projects={projects}
+                      crew={crew}
+                      loose={loose}
+                      needs={needs}
+                      closed={closed}
+                      closedProjects={closedProjects}
+                      away={railFolded || guiding || cold}
+                      arriving={phase === 'landing'}
+                    />
+                    <main
+                      className="panel"
+                      key={guiding || cold ? 'first-run' : settings ? 'settings' : routeKey(route)}
+                    >
+                      {main}
+                    </main>
                   </div>
-                )}
-              </div>
-              {customHeader && <WindowResizeEdges active={!maximized} fail={fail} />}
-              <Toast />
+                  {palette && !guiding && (
+                    <Palette
+                      projects={projects}
+                      crew={crew}
+                      loose={loose}
+                      chief={chief}
+                      closed={closed}
+                      onNewThread={newThread}
+                      onBrowser={browseFrom && supportsInternalBrowser() ? browse : undefined}
+                      onClose={() => setPalette(false)}
+                    />
+                  )}
+                  <ImportHost projects={projects} />
+                  {customHeader && (
+                    <div className="rp-wc">
+                      <WindowControls maximized={maximized} fail={fail} />
+                    </div>
+                  )}
+                </div>
+                {customHeader && <WindowResizeEdges active={!maximized} fail={fail} />}
+                <LinkCards projects={projects} />
+                <Toast />
+              </PrCardSummary>
             </DecisionLink>
           </OpenWarp>
         </OpenThread>
@@ -405,6 +410,8 @@ export function App() {
     </DaemonCapabilities>
   );
 }
+
+const prSummary = (url: string) => <PrSummary url={url} />;
 
 function routeKey(route: ReturnType<typeof usePlace>['route']): string {
   if (route.page === 'thread') return `thread:${route.id}`;

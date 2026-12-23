@@ -1,4 +1,5 @@
 import {
+  createContext,
   useContext,
   useEffect,
   useId,
@@ -30,6 +31,9 @@ import { pullRequestStatus } from './ThreadPullRequests';
 import { THREAD_TOOLTIP_DELAY_MS } from './ThreadTooltip';
 import type { PullRequest } from './types';
 import { supportsInternalBrowser } from './workspace';
+
+/** What an app adds to a PR's card about the change itself; the classic window adds nothing. */
+export const PrCardSummary = createContext<((url: string) => ReactNode) | undefined>(undefined);
 
 /**
  * A link to a pull request. A dot after its text shows the PR's status in the colors of the
@@ -258,11 +262,16 @@ function PrPreviewCard({
     const place = () => placeAbove(card.current!, anchor.current!.getBoundingClientRect());
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
+    // Its summary can arrive on its own.
+    const grown = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place);
+    grown?.observe(card.current!);
     return () => {
+      grown?.disconnect();
       window.removeEventListener('scroll', place, true);
       window.removeEventListener('resize', place);
     };
   }, [anchor]);
+  const summary = useContext(PrCardSummary);
   const { pr, error, note } = preview;
   const [, owner, repo, , number] = new URL(url).pathname.split('/');
   const status = pr && observedStatus(preview);
@@ -357,6 +366,7 @@ function PrPreviewCard({
             {stateLabel(pr, status.label, status.stale)}
           </div>
           {details && <div>{details}</div>}
+          {summary?.(url)}
           <div className="pr-preview-branches">
             {pr.headRefName} → {pr.baseRefName}
           </div>

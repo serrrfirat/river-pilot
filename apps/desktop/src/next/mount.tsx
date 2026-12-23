@@ -12,6 +12,7 @@ import './styles/app.css';
 import './styles/artifacts.css';
 import './styles/browser.css';
 import './styles/connectors.css';
+import './styles/linkcard.css';
 import './styles/decisions.css';
 import './styles/threads.css';
 import './styles/settings.css';
