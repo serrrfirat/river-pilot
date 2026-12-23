@@ -5,7 +5,7 @@ use std::os::unix::fs::PermissionsExt;
 use axum::{
     Form, Json, Router,
     extract::State,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
@@ -49,6 +49,9 @@ pub(crate) struct Mock {
     revoke_unavailable: u32,
     /// Holds each revocation until given a permit.
     hold_revoke: Option<Arc<tokio::sync::Semaphore>>,
+    /// When set, parse and record JSON exchange/refresh requests instead of forms.
+    json_requests: Option<Vec<(String, Value)>>,
+    refusals: std::collections::VecDeque<(u16, String)>,
     /// Observed `(endpoint, User-Agent)` headers across discovery, token, and revoke calls.
     user_agents: Vec<(&'static str, Option<String>)>,
 }
@@ -105,11 +108,29 @@ fn tokens(mock: &mut Mock) -> Value {
 async fn token(
     State(shared): State<Shared>,
     headers: HeaderMap,
-    Form(form): Form<HashMap<String, String>>,
+    uri: Uri,
+    body: axum::body::Bytes,
 ) -> Response {
     let hold = {
         let mut mock = shared.lock();
         record_user_agent(&mut mock, "token", &headers);
+        if mock.json_requests.is_some() {
+            let form: Value = serde_json::from_slice(&body).unwrap();
+            mock.json_requests
+                .as_mut()
+                .unwrap()
+                .push((uri.path().into(), form));
+            return json_token(shared);
+        }
+        let form = {
+            let url = Url::parse("http://form.invalid/?").unwrap();
+            let query = String::from_utf8(body.to_vec()).unwrap();
+            Url::parse(&format!("{url}{query}"))
+                .unwrap()
+                .query_pairs()
+                .into_owned()
+                .collect::<HashMap<_, _>>()
+        };
         mock.token_requests.push(form.clone());
         mock.hold
             .clone()
@@ -123,6 +144,51 @@ async fn token(
         hold.notified().await;
     }
     response
+}
+
+/// The JSON exchange/refresh server used only by the Claude dialect tests.
+fn json_token(shared: Shared) -> Response {
+    let mut mock = shared.lock();
+    let mocks = mock.json_requests.as_mut().unwrap();
+    let (_, form) = mocks.last().unwrap().clone();
+    let Some((status, error)) = mock.refusals.pop_front() else {
+        if form["grant_type"] == "authorization_code" {
+            let Some((challenge, redirect)) = form["code"]
+                .as_str()
+                .and_then(|code| mock.codes.remove(code))
+            else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "invalid_grant"})),
+                )
+                    .into_response();
+            };
+            if form["state"].as_str().is_none_or(|state| state.is_empty())
+                || form["redirect_uri"].as_str() != Some(redirect.as_str())
+                || form["code_verifier"]
+                    .as_str()
+                    .is_none_or(|verifier| crate::loopback::challenge(verifier) != challenge)
+            {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({"error": "invalid_grant"})),
+                )
+                    .into_response();
+            }
+        }
+        let mut response = tokens(&mut mock);
+        if form["grant_type"] == "authorization_code" {
+            response["account"] =
+                json!({"uuid": "account-1", "email_address": "person@example.test"});
+            response["organization"] = json!({"uuid": "org-1", "name": "Example"});
+        }
+        return Json(response).into_response();
+    };
+    (
+        StatusCode::from_u16(status).unwrap(),
+        Json(json!({"error": error, "error_description": LEAKED})),
+    )
+        .into_response()
 }
 
 /// The token endpoint's answer to `form`, and, for a refresh, the hold to
@@ -273,6 +339,7 @@ pub(crate) async fn server() -> Server {
             get(metadata),
         )
         .route("/token", post(token))
+        .route("/refresh", post(token))
         .route("/revoke", post(revoke))
         .route("/v1/responses", post(responses))
         .with_state(mock.clone());
@@ -2057,6 +2124,235 @@ async fn a_browser_sign_in_overtaken_by_a_sign_out_ends_what_it_was_issued() {
 /// A renewal that lost to a sign-out, whose session the server cannot be
 /// told to end at first, keeps it to end, says so, and ends it once the
 /// server answers.
+fn json_config(base: &str, redirect: Option<String>) -> SignInConfig {
+    SignInConfig {
+        issuer: base.into(),
+        endpoints: Some(Endpoints {
+            authorization: format!("{base}/authorize"),
+            token: format!("{base}/token"),
+            revocation: None,
+        }),
+        code_redirect: Some(format!("{base}/code")),
+        state_in_token_request: true,
+        json_token_requests: true,
+        refresh_endpoint: Some(format!("{base}/refresh")),
+        refresh_scopes: [
+            "user:profile",
+            "user:inference",
+            "user:sessions:claude_code",
+            "user:mcp_servers",
+            "user:file_upload",
+            "user:plugins",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect(),
+        redirect,
+        ..config(base)
+    }
+}
+
+async fn json_sign_in(server: &Server, session: &Session, paste: bool) -> (String, String) {
+    let authorize = if paste {
+        session.begin_code().await.unwrap()
+    } else {
+        session.start(Mode::Loopback).await.unwrap()
+    };
+    let authorize = Url::parse(&authorize).unwrap();
+    let query = authorize
+        .query_pairs()
+        .into_owned()
+        .collect::<HashMap<_, _>>();
+    assert_eq!(query["response_type"], "code");
+    assert_eq!(query["code_challenge_method"], "S256");
+    assert_eq!(query["scope"], config("").scopes.join(" "));
+    assert_eq!(query["code"], "true");
+    server.mock.lock().codes.insert(
+        "code-1".into(),
+        (
+            query["code_challenge"].clone(),
+            query["redirect_uri"].clone(),
+        ),
+    );
+    if paste {
+        session
+            .finish_code(&format!("code-1#{}", query["state"]))
+            .unwrap();
+    } else {
+        let mut wrong = Url::parse(&query["redirect_uri"]).unwrap();
+        wrong.set_path("/");
+        let response = reqwest::get(format!("{wrong}?code=code-1&state={}", query["state"]))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert!(session.status().pending);
+        let response = reqwest::get(format!(
+            "{}?code=code-1&state={}",
+            query["redirect_uri"], query["state"]
+        ))
+        .await
+        .unwrap();
+        assert!(response.status().is_success());
+    }
+    settled(session).await;
+    assert!(session.status().ready, "{:?}", session.status());
+    (query["code_challenge"].clone(), query["state"].clone())
+}
+
+#[tokio::test]
+async fn json_exchange_and_separate_refresh_keep_claude_identity_and_pkce() {
+    let server = server().await;
+    server.mock.lock().json_requests = Some(Vec::new());
+    let provisional = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = provisional.local_addr().unwrap().port();
+    drop(provisional);
+    let redirect = format!("http://localhost:{port}/callback");
+    let root = tempfile::tempdir().unwrap();
+    let session = Session::open(
+        root.path(),
+        "claude",
+        json_config(&server.base, Some(redirect.clone())),
+    )
+    .unwrap();
+    let (challenge, state) = json_sign_in(&server, &session, false).await;
+    let recorded = server.mock.lock().json_requests.as_ref().unwrap()[0].clone();
+    assert_eq!(recorded.0, "/token");
+    assert_eq!(recorded.1["grant_type"], "authorization_code");
+    assert_eq!(recorded.1["code"], "code-1");
+    assert_eq!(recorded.1["redirect_uri"], redirect);
+    assert_eq!(recorded.1["state"], state);
+    assert_eq!(
+        crate::loopback::challenge(recorded.1["code_verifier"].as_str().unwrap()),
+        challenge
+    );
+    let stored = session.0.inner.lock().credentials.clone().unwrap();
+    assert_eq!(stored.account_id.as_deref(), Some("account-1"));
+    assert_eq!(stored.email.as_deref(), Some("person@example.test"));
+    assert_eq!(stored.organization_id.as_deref(), Some("org-1"));
+    assert_eq!(stored.organization_name.as_deref(), Some("Example"));
+    session
+        .0
+        .inner
+        .lock()
+        .credentials
+        .as_mut()
+        .unwrap()
+        .expires_at = Some(0);
+    SessionAuth::credentials(&session, None).await.unwrap();
+    let requests = server.mock.lock().json_requests.clone().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].0, "/refresh");
+    assert_eq!(requests[1].1["grant_type"], "refresh_token");
+    assert_eq!(requests[1].1["refresh_token"], "refresh-1");
+    assert_eq!(requests[1].1["organization_id"], "org-1");
+    assert_eq!(
+        requests[1].1["scopes"],
+        json!([
+            "user:profile",
+            "user:inference",
+            "user:sessions:claude_code",
+            "user:mcp_servers",
+            "user:file_upload",
+            "user:plugins"
+        ])
+    );
+    let stored = session.0.inner.lock().credentials.clone().unwrap();
+    assert_eq!(stored.refresh_token.as_deref(), Some("refresh-2"));
+    assert_eq!(stored.account_id.as_deref(), Some("account-1"));
+    assert_eq!(stored.organization_name.as_deref(), Some("Example"));
+    assert!(server.mock.lock().token_requests.is_empty());
+}
+
+#[test]
+fn claude_config_parses_and_validates() {
+    let config: SignInConfig = toml::from_str(r#"
+        name = "Claude"
+        issuer = "https://claude.ai"
+        account = "claude"
+        clientId = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+        scopes = ["org:create_api_key", "user:profile", "user:inference", "user:sessions:claude_code", "user:mcp_servers", "user:file_upload"]
+        redirect = "http://localhost:54545/callback"
+        codeRedirect = "https://provider.example/code"
+        authorizeParameters = { code = "true" }
+        stateInTokenRequest = true
+        jsonTokenRequests = true
+        refreshEndpoint = "https://platform.claude.com/v1/oauth/token"
+        refreshScopes = ["user:profile", "user:inference", "user:sessions:claude_code", "user:mcp_servers", "user:file_upload", "user:plugins"]
+        [endpoints]
+        authorization = "https://claude.ai/oauth/authorize"
+        token = "https://api.anthropic.com/v1/oauth/token"
+    "#).unwrap();
+    config.check("claude").unwrap();
+    let unsafe_transport = SignInConfig {
+        endpoints: Some(Endpoints {
+            authorization: "https://claude.ai/oauth/authorize".into(),
+            token: "http://provider.example/token".into(),
+            revocation: None,
+        }),
+        ..config("https://claude.ai")
+    };
+    assert_eq!(left_out(&unsafe_transport), Some("signIns.endpoints.token"));
+}
+
+#[tokio::test]
+async fn an_occupied_preferred_callback_port_uses_an_ephemeral_listener() {
+    let server = server().await;
+    let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    let root = tempfile::tempdir().unwrap();
+    let session = Session::open(
+        root.path(),
+        "claude",
+        json_config(
+            &server.base,
+            Some(format!("http://localhost:{port}/callback")),
+        ),
+    )
+    .unwrap();
+    let authorize = Url::parse(&session.start(Mode::Loopback).await.unwrap()).unwrap();
+    let redirect = Url::parse(
+        authorize
+            .query_pairs()
+            .find(|(key, _)| key == "redirect_uri")
+            .unwrap()
+            .1
+            .as_ref(),
+    )
+    .unwrap();
+    assert_eq!(redirect.path(), "/callback");
+    assert_ne!(redirect.port(), Some(port));
+    session.cancel();
+}
+
+#[tokio::test]
+async fn json_hold_is_retryable_but_dead_grant_is_safe_and_needs_sign_in() {
+    let server = server().await;
+    server.mock.lock().json_requests = Some(Vec::new());
+    let root = tempfile::tempdir().unwrap();
+    let session = Session::open(root.path(), "claude", json_config(&server.base, None)).unwrap();
+    json_sign_in(&server, &session, true).await;
+    assert!(server.mock.lock().token_requests.is_empty());
+    for (status, code, requires_reauth) in [
+        (403, "account_on_hold", false),
+        (400, "invalid_grant", true),
+    ] {
+        server.mock.lock().refusals.push_back((status, code.into()));
+        let error = SessionAuth::credentials(&session, Some("access-1"))
+            .await
+            .unwrap_err();
+        let said = format!("{error:#}");
+        assert!(said.contains(code), "{said}");
+        assert!(!said.contains(LEAKED));
+        let current = session.0.inner.lock().credentials.clone().unwrap();
+        assert_eq!(current.requires_reauth, requires_reauth);
+        assert_eq!(current.refresh_token.as_deref(), Some("refresh-1"));
+        if requires_reauth {
+            assert!(SessionAuth::credentials(&session, None).await.is_err());
+        }
+    }
+    assert!(session.status().error.is_some());
+}
+
 #[tokio::test]
 async fn a_renewal_overtaken_by_a_sign_out_ends_its_session_once_the_server_answers() {
     let server = server().await;
