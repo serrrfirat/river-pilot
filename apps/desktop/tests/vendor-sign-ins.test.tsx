@@ -191,6 +191,10 @@ it('offers no vendor sign-in the desktop leaves out, though its host offers it',
 // A built-in sign-in keeps the generic "Sign in with <account>" wording.
 it('offers the Claude sign-in with its account name when the build includes it', async () => {
   offered = ['openai', 'anthropic'];
+  // Vendor commands are read once on mount. A same-component rerender reuses
+  // the initial build's empty offer rather than asking the host again.
+  await act(async () => root.unmount());
+  root = createRoot(container);
   await act(async () =>
     root.render(
       <Settings
