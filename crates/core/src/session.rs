@@ -669,6 +669,7 @@ impl Request {
                         | "provider_offer"
                         | "provider_sharing"
                         | "provider_sharing_set"
+                        | "sign_in_relay_preferred_port"
                         | "sign_in_relay_begin"
                         | "sign_in_code_begin"
                         | "sign_in_sign_out"
@@ -5822,6 +5823,7 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("linked_sign_in_release", Replay::Unsafe),
     // Reads one configured sign-in's state, held in memory.
     ("sign_in_status", Replay::Safe),
+    ("sign_in_relay_preferred_port", Replay::Safe),
     ("sign_in_relay_begin", Replay::Unsafe),
     ("sign_in_relay_finish", Replay::Unsafe),
     ("sign_in_code_begin", Replay::Unsafe),
@@ -6001,6 +6003,7 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("page_tunnel_close", &["id"]),
     ("provider_offer", &["preset"]),
     ("sign_in_status", &["account"]),
+    ("sign_in_relay_preferred_port", &["account"]),
     ("sign_in_relay_begin", &["account", "port"]),
     ("sign_in_relay_finish", &["account", "state", "code", "iss"]),
     ("sign_in_code_begin", &["account"]),
@@ -6686,6 +6689,9 @@ async fn backend_method(
         "sign_in_status" => Ok(serde_json::to_value(
             state.sign_ins.status(account(&params)?)?,
         )?),
+        "sign_in_relay_preferred_port" => Ok(json!(
+            state.sign_ins.preferred_relay_port(account(&params)?)?
+        )),
         "sign_in_relay_begin" => {
             let port = params["port"]
                 .as_u64()

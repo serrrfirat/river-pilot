@@ -110,11 +110,19 @@ export function useDesktopVendorSignIns(): readonly string[] | undefined {
   const [list, setList] = useState<readonly string[] | undefined>(desktopSignInsCache);
   useEffect(() => {
     let active = true;
-    void desktopVendorSignIns().then((answer) => {
-      if (active) setList(answer);
-    });
+    const refresh = () => {
+      // A resync may attach a desktop with different vendor commands.
+      desktopSignInsCache = undefined;
+      desktopSignIns = undefined;
+      void desktopVendorSignIns().then((answer) => {
+        if (active) setList(answer);
+      });
+    };
+    refresh();
+    const stop = listen('river-pilot-resync', refresh);
     return () => {
       active = false;
+      void stop.then((unlisten) => unlisten());
     };
   }, []);
   return list;

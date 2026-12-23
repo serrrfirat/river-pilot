@@ -509,6 +509,7 @@ mod replay {
             "provider_presets",
             "linked_sign_ins",
             "sign_in_status",
+            "sign_in_relay_preferred_port",
             "worktree_directory",
             "worktree_cleanup_report",
             "hosts",
@@ -517,7 +518,9 @@ mod replay {
         let request = |method: &str| Request::Backend {
             method: method.into(),
             params: match method {
-                "sign_in_status" => serde_json::json!({"account": "service"}),
+                "sign_in_status" | "sign_in_relay_preferred_port" => {
+                    serde_json::json!({"account": "service"})
+                }
                 _ => Value::Null,
             },
         };
@@ -540,6 +543,7 @@ mod replay {
             "{answers:?}"
         );
         assert_eq!(answers["linked_sign_ins"], serde_json::json!({"hosts": {}}));
+        assert_eq!(answers["sign_in_relay_preferred_port"], Value::Null);
         assert_eq!(answers["sign_in_status"]["signedIn"], false, "{answers:?}");
         assert_eq!(
             answers["hosts"]["hosts"],

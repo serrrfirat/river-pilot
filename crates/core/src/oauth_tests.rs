@@ -1426,6 +1426,69 @@ async fn a_relayed_sign_in_follows_the_configured_redirect() {
     assert!(session.status().ready);
 }
 
+async fn a_relayed_sign_in_prefers_the_callback_then_rewrites_an_occupied_port() {
+    let server = server().await;
+    let root = tempfile::tempdir().unwrap();
+    let free = crate::loopback::listener(0, "Test sign-in").unwrap();
+    let preferred = free.local_addr().unwrap().port();
+    drop(free);
+    let mut config = named(&server);
+    config.redirect = Some(format!("http://localhost:{preferred}/callback"));
+    let sign_ins = SignIns::new(root.path(), Accounts::default());
+    sign_ins.configure(&BTreeMap::from([
+        ("preferred".to_owned(), config.clone()),
+        ("fallback".to_owned(), config),
+    ]));
+    assert_eq!(
+        sign_ins.preferred_relay_port("preferred").unwrap(),
+        Some(preferred)
+    );
+
+    // First the exact configured port; then that port deliberately occupied
+    // proves the listener and URL choose the same fallback port.
+    let mut occupied = None;
+    for account in ["preferred", "fallback"] {
+        let relay = Relay::default();
+        let bound = relay
+            .bind_preferred(Some(preferred), "Test sign-in")
+            .await
+            .unwrap();
+        let port = bound.port().unwrap();
+        if account == "preferred" {
+            assert_eq!(port, preferred);
+        } else {
+            assert_ne!(port, preferred);
+        }
+        let session = sign_ins.get(account).unwrap();
+        let url = session.begin_relayed(port).await.unwrap();
+        let parsed = Url::parse(&url).unwrap();
+        assert_eq!(
+            parameter(&parsed, "redirect_uri"),
+            format!("http://localhost:{port}/callback")
+        );
+        let (delivered, received) = oneshot::channel();
+        relay
+            .start(
+                bound,
+                &url,
+                Duration::from_secs(5),
+                "Test sign-in".into(),
+                move |state, callback| async move {
+                    let _ = delivered.send((state, callback));
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(approve(&server, &parsed, None).await, 200);
+        let (state, callback) = received.await.unwrap();
+        session.finish_relayed(&state, callback.unwrap()).unwrap();
+        settled(&session).await;
+        assert!(session.status().ready);
+        occupied = Some(crate::loopback::listener(preferred, "Test sign-in").unwrap());
+    }
+    drop(occupied);
+}
+
 /// A full reset revokes every configured sign-in first, each as its own
 /// sign-out revokes it (`local_history::revoke_sign_ins`), and removes no
 /// file: the reset removes them (`reset_fs`).

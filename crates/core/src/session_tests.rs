@@ -3797,6 +3797,7 @@ async fn peer_and_non_user_actors_are_restricted_to_backend_allowlist() -> Resul
         "phone_notice_dismiss",
         "phone_migrate",
         "sign_in_status",
+        "sign_in_relay_preferred_port",
         "sign_in_relay_begin",
         "sign_in_relay_finish",
         "sign_in_code_begin",

@@ -721,6 +721,7 @@ export function ProviderSettings({
       </SettingsGroup>
       {adding && addable && (
         <AddProvider
+          key={Object.entries(signIns).map(([id, signIn]) => `${id}:${signIn.name}`).join(',')}
           presets={addable}
           providers={providers}
           signIns={signIns}
@@ -896,11 +897,13 @@ function OAuthRow({
   unavailable,
   autoOverflowToWallet,
   saveAutoOverflowToWallet,
+  connectLabel,
   ...row
 }: RowProps & {
   account: string;
   limits?: ProviderLimits;
   label: string;
+  connectLabel?: string;
   unavailable?: { status?: RowStatus; notice?: ReactNode };
   autoOverflowToWallet?: boolean;
   saveAutoOverflowToWallet?(enabled: boolean): Promise<boolean>;
@@ -910,6 +913,7 @@ function OAuthRow({
       {...row}
       account={useSignIn(account, !unavailable)}
       accountId={account}
+      connectLabel={connectLabel}
       unavailable={unavailable}
       autoOverflowToWallet={autoOverflowToWallet}
       saveAutoOverflowToWallet={saveAutoOverflowToWallet}

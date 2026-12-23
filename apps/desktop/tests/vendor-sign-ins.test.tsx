@@ -190,7 +190,7 @@ it('offers no vendor sign-in the desktop leaves out, though its host offers it',
 
 // A built-in sign-in keeps the generic "Sign in with <account>" wording.
 it('offers the Claude sign-in with its account name when the build includes it', async () => {
-  offered = ['openai', 'claude'];
+  offered = ['openai', 'anthropic'];
   await act(async () =>
     root.render(
       <Settings

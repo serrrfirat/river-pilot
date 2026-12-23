@@ -99,15 +99,12 @@ fn claude_uses_subscription_signin_listing_and_usage() {
 #[cfg(not(river_pilot_claude_sign_in))]
 fn a_build_without_claude_does_not_have_its_preset() {
     assert!(preset("claude").is_none());
-    assert!(
-        crate::oauth::VENDOR_SIGN_INS
-            .iter()
-            .any(|(account, _, _)| *account == "claude")
-    );
+    let parsed = crate::provider::parse("claude", include_str!("presets/claude.toml")).unwrap();
+    assert!(crate::oauth::left_out(parsed.oauth.as_ref().unwrap()).is_some());
     assert!(
         !crate::oauth::vendor_sign_ins()
             .iter()
-            .any(|sign_in| *sign_in == "claude")
+            .any(|sign_in| *sign_in == "anthropic")
     );
 }
 

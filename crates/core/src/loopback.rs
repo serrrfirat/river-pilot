@@ -19,14 +19,13 @@ pub const CALLBACK: &str = "/auth/callback";
 
 /// A non-blocking listener on `port`, or on any free port when it is 0.
 pub fn listener(port: u16, what: &str) -> Result<TcpListener> {
-    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .map_err(|error| {
-            if error.kind() == ErrorKind::AddrInUse {
-                anyhow!("{what} needs loopback port {port}. Finish or cancel the other login using that port, then try again.")
-            } else {
-                anyhow!("Could not listen for the {what} callback: {error}")
-            }
-        })?;
+    let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|error| {
+        if error.kind() == ErrorKind::AddrInUse {
+            anyhow!(error).context(format!("{what} needs loopback port {port}. Finish or cancel the other login using that port, then try again."))
+        } else {
+            anyhow!(error).context(format!("Could not listen for the {what} callback"))
+        }
+    })?;
     listener
         .set_nonblocking(true)
         .with_context(|| format!("Configure {what} callback listener"))?;
@@ -91,9 +90,9 @@ impl Listener {
                     continue;
                 }
                 Err(error) if error.kind() == ErrorKind::AddrInUse => {
-                    bail!(
-                        "Could not bind both 127.0.0.1 and [::1] on a free port for the {what} callback"
-                    );
+                    return Err(anyhow!(error).context(format!(
+                        "Could not bind both 127.0.0.1 and [::1] on port {port} for the {what} callback"
+                    )));
                 }
                 Err(_) => None,
             };

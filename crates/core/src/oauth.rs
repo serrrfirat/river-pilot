@@ -151,18 +151,30 @@ pub const CHATGPT: &str = "chatgpt";
 /// Each vendor sign-in a build may leave out (`RIVER_PILOT_PROVIDER_SIGNIN`),
 /// or no longer offers: what it is called, whether this build has it, and
 /// the domains it signs in at.
-const VENDOR_SIGN_INS: &[(&str, bool, &[&str])] = &[
+const VENDOR_SIGN_INS: &[(&str, &str, bool, &[&str])] = &[
     (
+        "openai",
         "ChatGPT",
         cfg!(river_pilot_chatgpt_sign_in),
         &["openai.com", "chatgpt.com"],
     ),
     (
+        "anthropic",
         "Claude",
-        false,
+        cfg!(river_pilot_claude_sign_in),
         &["claude.ai", "claude.com", "anthropic.com"],
     ),
 ];
+
+/// The vendor ids this desktop build offers under `vendor_sign_ins`, by the
+/// names `RIVER_PILOT_PROVIDER_SIGNIN` takes rather than account names.
+pub fn vendor_sign_ins() -> Vec<&'static str> {
+    VENDOR_SIGN_INS
+        .iter()
+        .filter(|(_, _, built, _)| *built)
+        .map(|(id, ..)| *id)
+        .collect()
+}
 
 /// The vendor sign-in `config` is, by where it signs in, when this build
 /// leaves that sign-in out. Such a sign-in is not opened, so a config saved
@@ -189,7 +201,7 @@ pub fn left_out_url(url: &str) -> Option<&'static str> {
     let host = Url::parse(url).ok()?.host_str()?.to_ascii_lowercase();
     VENDOR_SIGN_INS
         .iter()
-        .find(|(_, built, domains)| {
+        .find(|(_, _, built, domains)| {
             !built
                 && domains.iter().any(|domain| {
                     host == *domain
@@ -198,7 +210,7 @@ pub fn left_out_url(url: &str) -> Option<&'static str> {
                             .is_some_and(|rest| rest.ends_with('.'))
                 })
         })
-        .map(|(name, ..)| *name)
+        .map(|(_, name, ..)| *name)
 }
 
 /// What a provider or sign-in of `vendor`'s says in a build without it.
@@ -2868,6 +2880,24 @@ impl SignIns {
         Ok(self.get(account)?.status())
     }
 
+    /// A configured callback's preferred local TCP port. The desktop falls
+    /// back to a free port if this one is occupied and tells the host which
+    /// it actually bound before constructing the authorization URL.
+    pub fn preferred_relay_port(&self, account: &str) -> Result<Option<u16>> {
+        let config = self.get(account)?.config();
+        let Some(redirect) = config.redirect.as_deref() else {
+            return Ok(None);
+        };
+        let redirect = Url::parse(redirect).context("The sign-in redirect is invalid")?;
+        Ok(if redirect.scheme() == "http"
+            && matches!(redirect.host_str(), Some("127.0.0.1" | "localhost"))
+        {
+            redirect.port()
+        } else {
+            None
+        })
+    }
+
     /// For a full reset (`local_history::revoke_sign_ins`): revokes every
     /// saved grant at its issuer, as [`Session::sign_out`] revokes it,
     /// removing nothing (the reset removes the files, `reset_fs`). Each
@@ -3041,15 +3071,22 @@ impl Bound {
 }
 
 impl Relay {
+    /// Ends any earlier attempt and binds a loopback listener for the next
+    /// sign-in, preferring the issuer's configured callback when supplied.
+    pub async fn bind_preferred(&self, preferred: Option<u16>, what: &str) -> Result<Bound> {
+        self.cancel().await;
+        let attempt = self.attempt.load(std::sync::atomic::Ordering::SeqCst);
+        let listener = match preferred {
+            Some(port) => crate::loopback::Listener::bind_with_fallback(port, what)?,
+            None => crate::loopback::Listener::bind(what)?,
+        };
+        Ok(Bound { listener, attempt })
+    }
+
     /// Ends any earlier attempt and binds a loopback listener on a free
     /// port for the next one.
     pub async fn bind(&self, what: &str) -> Result<Bound> {
-        self.cancel().await;
-        let attempt = self.attempt.load(std::sync::atomic::Ordering::SeqCst);
-        Ok(Bound {
-            listener: crate::loopback::Listener::bind(what)?,
-            attempt,
-        })
+        self.bind_preferred(None, what).await
     }
 
     /// Waits up to `deadline` on `bound` for the browser's answer to the

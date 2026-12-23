@@ -2185,15 +2185,7 @@ fn attach_sync_progress(hub: tauri::State<'_, Hub>, progress: Option<Value>) {
 /// offers one only where its host offers it too.
 #[tauri::command]
 fn vendor_sign_ins() -> Vec<&'static str> {
-    [
-        cfg!(river_pilot_chatgpt_sign_in).then_some("openai"),
-        // This is the vendor id `VENDOR_SIGN_INS` uses, not the build gate's
-        // shorter account name.
-        cfg!(river_pilot_claude_sign_in).then_some("anthropic"),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    river_pilot_core::oauth::vendor_sign_ins()
 }
 
 /// Active distribution flavor and registered pluggable extension module metadata.
@@ -2334,8 +2326,16 @@ async fn sign_in_begin(app: tauri::AppHandle, account: String) -> Result<(), Str
     }
     let hub = app.state::<Hub>();
     let relay = SIGN_IN_RELAYS.get(&account);
+    let preferred = account_call(
+        &hub,
+        "sign_in_relay_preferred_port",
+        json!({"account": account}),
+    )
+    .await?
+    .as_u64()
+    .and_then(|port| u16::try_from(port).ok());
     let bound = relay
-        .bind("sign-in")
+        .bind_preferred(preferred, "sign-in")
         .await
         .map_err(|error| format!("{error:#}"))?;
     let port = bound
