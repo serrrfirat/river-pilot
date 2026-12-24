@@ -2,3 +2,5 @@
 f9ea202605b65d64d7b1d850fbe969c06abef862:scripts/test_linux_packages.py:private-key:404
 # The Basic auth redaction test encoded the dummy credentials user:pass12345.
 07588adb5f546d55167b3ac32fe4ef21bd4fc133:crates/core/src/hardening_tests.rs:curl-auth-header:490
+# The Claude preset test repeats its public OAuth client identifier, not a credential.
+4d13224032451b7de52a54b86124357bea329bc9:crates/core/src/provider_tests.rs:generic-api-key:62
