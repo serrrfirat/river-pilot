@@ -18,10 +18,10 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt as _, AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, BufReader},
-    net::{TcpListener, TcpStream, UnixListener, UnixStream, unix::OwnedWriteHalf},
+    net::{TcpStream, UnixListener, UnixStream, unix::OwnedWriteHalf},
 };
 
-use super::{Apart, INSIDE, Launch, withheld};
+use super::{Apart, Launch, withheld};
 use crate::{environment, ops::SandboxFor};
 
 /// Longest first line of a connection, in bytes: a command is at most this
@@ -213,8 +213,9 @@ pub(super) fn hand_over(args: &[OsString]) -> Result<i32> {
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
-    let mut daemon = std::os::unix::net::UnixStream::connect(Path::new(INSIDE).join("hands"))
-        .context("River Pilot has gone")?;
+    let mut daemon =
+        std::os::unix::net::UnixStream::connect(Path::new(super::INSIDE).join("hands"))
+            .context("River Pilot has gone")?;
     let mut ask = serde_json::to_vec(&Ask::Run(args))?;
     ask.push(b'\n');
     ensure!(ask.len() as u64 <= LONGEST, "that command is too long");
@@ -245,10 +246,10 @@ pub(super) fn hand_over(args: &[OsString]) -> Result<i32> {
 
 /// Joins each connection to `listener` to `port` of the computer outside.
 #[cfg(target_os = "linux")]
-pub(super) async fn reach(listener: TcpListener, port: u16) {
+pub(super) async fn reach(listener: tokio::net::TcpListener, port: u16) {
     while let Ok((mut from, _)) = listener.accept().await {
         tokio::spawn(async move {
-            let mut daemon = UnixStream::connect(Path::new(INSIDE).join("hands")).await?;
+            let mut daemon = UnixStream::connect(Path::new(super::INSIDE).join("hands")).await?;
             let mut ask = serde_json::to_vec(&Ask::Reach(port))?;
             ask.push(b'\n');
             daemon.write_all(&ask).await?;
