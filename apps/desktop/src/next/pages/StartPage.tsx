@@ -5,16 +5,20 @@ import { openFileDialog } from '../../fileDialog';
 import { isMac } from '../../keys';
 import { act } from '../../api';
 import { errorText, report, reportUnscoped } from '../../report';
+import { useModelCatalog } from '../../model-catalog';
 import { ModelChooser, ModelPill, type ModelChoice } from '../conversation/ModelMenu';
 import { createThread, send } from '../data/actions';
 import { startInCloud, thisComputer, useCloud, type Destination } from '../data/cloud';
+import { connectedProviders, useMachines, useWake } from '../data/machines';
 import type { Project } from '../data/model';
 import { go, goBack, openSettings } from '../data/route';
 import { useApp } from '../data/store';
+import { setUpHost } from '../settings/HostPicker';
 import { useDismiss } from '../ui/dismiss';
 import { Icon } from '../ui/icons';
 import { shortPath } from '../ui/path';
 import { openImport } from './ImportSheet';
+import { NewMachineSheet } from './NewMachineSheet';
 
 /** Where the project lives once it is chosen: a folder here, or one a clone made. */
 interface Chosen {
@@ -48,14 +52,21 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
     effort: config.defaultEffort,
     contextWindow: null,
   };
-  const cloud = useCloud();
+  /** The machine started from here, to follow until it is ready. */
+  const [made, setMade] = useState<string>();
+  const cloud = useCloud(made);
   const [inCloud, setInCloud] = useState(false);
+  const [making, setMaking] = useState(false);
+  const canMake = useMachines((status) => connectedProviders(status).length > 0);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState('');
   // The cloud can go away while the page is open; Start says so rather than run it here.
   const there = inCloud ? cloud : undefined;
+  const lost = inCloud && !cloud;
+  // Its models are on it, so a sleeping machine wakes once it is picked.
+  useWake(there?.id);
   const start = () => {
-    if (!chosen || starting) return;
+    if (!chosen || starting || lost || there?.blocked) return;
     if (there) {
       setStarting(true);
       setProblem('');
@@ -152,10 +163,12 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
                       value={runOn}
                       onChoose={setPicked}
                       cloud={cloud}
-                      inCloud={!!there}
+                      canMake={canMake}
+                      inCloud={inCloud}
                       onPlace={(next) => {
-                        setInCloud(next);
                         setProblem('');
+                        if (next && !cloud) setMaking(true);
+                        else setInCloud(next);
                       }}
                     />
                   )}
@@ -181,6 +194,7 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
                         {problem}
                       </p>
                     )}
+                    {there && !there.blocked && <CloudModels cloud={there} model={runOn.model} />}
                     {!runOn.model && (
                       <p className="hint">
                         No model is chosen for new threads yet.{' '}
@@ -206,16 +220,22 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
           <span className="st-note">
             {there && starting
               ? `Sending the project’s work to ${there.name}…`
-              : there
-                ? `Runs on ${there.name}, with this folder’s unfinished work.`
-                : chosen
-                  ? 'Start makes the thread and opens it.'
-                  : 'Pick a folder, or clone a repository.'}
+              : lost
+                ? 'The cloud machine didn’t start. Computers and phones in Settings says why.'
+                : there?.starting
+                  ? `Setting up ${there.name}: ${there.starting}.`
+                  : there?.blocked
+                    ? `${there.blocked}.`
+                    : there
+                      ? `Runs on ${there.name}, with this folder’s unfinished work.`
+                      : chosen
+                        ? 'Start makes the thread and opens it.'
+                        : 'Pick a folder, or clone a repository.'}
           </span>
           <button
             className="btn lg pri"
             type="button"
-            disabled={!chosen || starting || !!there?.blocked}
+            disabled={!chosen || starting || lost || !!there?.blocked}
             aria-busy={starting}
             onClick={start}
           >
@@ -224,7 +244,34 @@ export function StartPage({ projects }: { projects: readonly Project[] }) {
           </button>
         </div>
       </div>
+      {making && (
+        <NewMachineSheet
+          onStarted={(name) => {
+            setMade(name);
+            setInCloud(true);
+          }}
+          close={() => setMaking(false)}
+        />
+      )}
     </div>
+  );
+}
+
+/** Says when the computer a thread is about to start on has no way to run its model. */
+function CloudModels({ cloud, model }: { cloud: Destination; model: string }) {
+  const config = useApp((state) => state.config);
+  const catalog = useModelCatalog(config, cloud.id);
+  const list = 'list' in catalog ? catalog.list : undefined;
+  if (!list || list.errors.length || list.models.some((each) => each.id === model)) return null;
+  return (
+    <p className="hint">
+      {list.models.length
+        ? `${cloud.name} doesn’t have this model. Pick another above, or `
+        : `${cloud.name} has no models yet, so nothing can run there. `}
+      <button className="link" type="button" onClick={() => setUpHost('models', cloud.id)}>
+        {list.models.length ? 'set it up in Settings' : 'Set them up in Settings'}
+      </button>
+    </p>
   );
 }
 
@@ -569,16 +616,19 @@ function RunsOn({
   value,
   onChoose,
   cloud,
+  canMake,
   inCloud,
   onPlace,
 }: {
   value: ModelChoice;
   onChoose(choice: ModelChoice): void;
   cloud: Destination | undefined;
+  /** With no cloud chosen, one can be started: Cloud offers it. */
+  canMake: boolean;
   inCloud: boolean;
   onPlace(inCloud: boolean): void;
 }) {
-  const host = inCloud ? cloud?.id : undefined;
+  const host = (inCloud && cloud?.id) || undefined;
   const here = thisComputer();
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -586,7 +636,7 @@ function RunsOn({
   return (
     <div className="sp-run" ref={wrap}>
       <span>Runs on</span>
-      {cloud && (
+      {(cloud || canMake) && (
         <div className="seg sm" role="radiogroup" aria-label="Where it runs">
           {[false, true].map((there) => (
             <button
@@ -595,8 +645,14 @@ function RunsOn({
               type="button"
               role="radio"
               aria-checked={inCloud === there}
-              disabled={there && !!cloud.blocked && !inCloud}
-              title={there ? (cloud.blocked ?? `On ${cloud.name}`) : undefined}
+              disabled={there && !!cloud?.blocked && !cloud.starting && !inCloud}
+              title={
+                there
+                  ? cloud
+                    ? (cloud.blocked ?? `On ${cloud.name}`)
+                    : 'Start a cloud machine to run it on'
+                  : undefined
+              }
               onClick={() => onPlace(there)}
             >
               <Icon name={there ? 'cloud' : 'laptop'} size={13} />

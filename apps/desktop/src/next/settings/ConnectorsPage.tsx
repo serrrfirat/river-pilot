@@ -20,6 +20,7 @@ import { reportUnscoped } from '../../report';
 import { openSettings } from '../data/route';
 import { useApp } from '../data/store';
 import { Icon } from '../ui/icons';
+import { CloudProviders } from './CloudMachines';
 import { HostPicker, useSettingsHost } from './HostPicker';
 import { Group, Row, Select, SettingsContext, Switch } from './parts';
 
@@ -36,10 +37,16 @@ const openPage = (url: string) => void openWebUrl(url).catch(reportUnscoped);
  * one runs in this computer's browser and goes back to the host.
  */
 export function ConnectorsPage() {
-  const { hosts, host, name, choose } = useSettingsHost('host_connectors');
+  const { hosts, host, name, waking, choose } = useSettingsHost('host_connectors');
   return (
     <>
-      <HostPicker hosts={hosts} value={host ?? ''} label="Connectors on" onChange={choose} />
+      <HostPicker
+        hosts={hosts}
+        value={host ?? ''}
+        waking={waking}
+        label="Connectors on"
+        onChange={choose}
+      />
       <Connectors key={host ?? ''} host={host} hostName={name} />
     </>
   );
@@ -309,6 +316,7 @@ function Connectors({ host, hostName }: { host?: string; hostName: string }) {
           onAdd={(fields) => add(null, fields)}
         />
       </Group>
+      {!host && <CloudProviders />}
       <Permissions where={host ? hostName : undefined} />
     </>
   );
@@ -362,7 +370,7 @@ function Permissions({ where }: { where?: string }) {
 }
 
 /** A connector's tile: its preset's mark, or its first letter. */
-function Tile({
+export function Tile({
   name,
   preset,
   custom,

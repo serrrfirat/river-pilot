@@ -1,6 +1,9 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { DaemonCapabilities } from '../../hooks';
 import { useHosts, type HostsState } from '../../hosts';
+import { reportUnscoped } from '../../report';
+import { machineOf, resting, useMachines, wakeMachine } from '../data/machines';
+import { openSettings, type SettingsPage } from '../data/route';
 import { Icon } from '../ui/icons';
 
 /** A computer a Settings page can set up: this one (`id` empty), or one this computer links to. */
@@ -10,6 +13,17 @@ export interface SettingsHost {
   name: string;
   /** Why it can't be set up from here now, if it can't. */
   blocked?: string;
+  /** A cloud machine that sleeps: picking it wakes it. */
+  rests?: boolean;
+}
+
+/** The computer the next Settings page opens on. */
+let wanted: string | undefined;
+
+/** Opens Settings › `page` with the linked host `id` picked. */
+export function setUpHost(page: SettingsPage, id: string) {
+  wanted = id;
+  openSettings(page);
 }
 
 /**
@@ -47,7 +61,13 @@ export function useSettingsHost(capability: string) {
   const linked = useHosts();
   const own = useContext(DaemonCapabilities);
   const [chosen, setChosen] = useState<SettingsHost | null>(null);
-  const listed = settingsHosts(linked, own, capability);
+  const [waking, setWaking] = useState('');
+  const machines = useMachines((status) => status);
+  const listed = settingsHosts(linked, own, capability).map((host) =>
+    host.id && resting(machineOf(machines, host.id))
+      ? { ...host, blocked: undefined, rests: true }
+      : host,
+  );
   const now = chosen && listed.find((host) => host.id === chosen.id);
   const hosts =
     chosen && !now
@@ -56,12 +76,26 @@ export function useSettingsHost(capability: string) {
           { ...chosen, blocked: `${chosen.name} isn’t connected right now` },
         ]
       : listed;
-  return {
-    hosts,
-    host: chosen?.id,
-    name: chosen?.name ?? '',
-    choose: (id: string) => setChosen((id && listed.find((host) => host.id === id)) || null),
+  const latest = useRef('');
+  const choose = (id: string) => {
+    const host = (id && listed.find((each) => each.id === id)) || null;
+    latest.current = host?.rests ? host.id : '';
+    setWaking(latest.current);
+    if (!host?.rests) return setChosen(host);
+    // Its settings are on it: they can be read once it is back. Another pick meanwhile wins.
+    const picked = () => latest.current === host.id;
+    wakeMachine(host.name)
+      .then(() => picked() && setChosen({ id: host.id, name: host.name }))
+      .catch(reportUnscoped)
+      .finally(() => picked() && setWaking(''));
   };
+  useEffect(() => {
+    const id = wanted;
+    wanted = undefined;
+    if (id) choose(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return { hosts, host: chosen?.id, name: chosen?.name ?? '', waking, choose };
 }
 
 /**
@@ -71,12 +105,15 @@ export function useSettingsHost(capability: string) {
 export function HostPicker({
   hosts,
   value,
+  waking,
   label,
   onChange,
 }: {
   hosts: readonly SettingsHost[];
   /** The chosen host's id; empty for this computer. */
   value: string;
+  /** The one that was picked while it slept, until it is back. */
+  waking?: string;
   label: string;
   onChange(id: string): void;
 }) {
@@ -96,15 +133,24 @@ export function HostPicker({
             aria-checked={host.id === value}
             className={host.id === value ? 'is-on' : undefined}
             disabled={!!host.blocked && host.id !== value}
-            title={host.blocked}
+            title={host.blocked ?? (host.rests ? 'Asleep. Picking it wakes it.' : undefined)}
             onClick={() => onChange(host.id)}
           >
-            <Icon name={host.id ? 'server' : 'laptop'} size={13} />
+            {waking === host.id && host.id ? (
+              <span className="spin sm" />
+            ) : (
+              <Icon name={host.id ? 'server' : 'laptop'} size={13} />
+            )}
             {host.name}
           </button>
         ))}
       </div>
-      {chosen?.id && (
+      {waking && (
+        <small className="host-pick-n" role="status">
+          {`Waking ${hosts.find((host) => host.id === waking)?.name ?? 'it'} to read what is set up there…`}
+        </small>
+      )}
+      {!waking && chosen?.id && (
         <small className="host-pick-n">
           {chosen.blocked
             ? `${chosen.blocked}. Changes can’t be saved there until it’s back.`

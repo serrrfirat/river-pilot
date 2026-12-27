@@ -286,3 +286,38 @@
   line-height: 1.45;
   color: var(--mute);
 }
+
+/* Cloud machines: a provider's cost under its key, and a machine's row */
+.rp .mc-cost,
+.rp .mc-new small {
+  font-size: 12.5px;
+  color: var(--mute);
+}
+.rp .srow.mc-new {
+  align-items: center;
+  gap: 12px;
+}
+.rp .srow small .mc-bad {
+  color: var(--bad);
+}
+.rp .srow small .mc-next {
+  display: block;
+  margin-top: 3px;
+}
+.rp .mc-form .sh-fld small {
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.rp .prov-add .keyrow {
+  align-items: center;
+}
+.rp .mc-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--mid);
+}
+.rp .host-pick .seg .spin {
+  width: 11px;
+  height: 11px;
+}

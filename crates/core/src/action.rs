@@ -1169,7 +1169,16 @@ pub(crate) async fn dispatch_with_receipt(
             json!(Box::pin(crate::carry::carry(core, &id, &host)).await?)
         }
         Action::ForkToHost { id, item, host, .. } => {
-            json!(crate::handoff::fork_to_host(core, &id, item.as_deref(), &host).await?)
+            Box::pin(crate::modules::before_host_call(core, &host)).await?;
+            json!(
+                Box::pin(crate::handoff::fork_to_host(
+                    core,
+                    &id,
+                    item.as_deref(),
+                    &host
+                ))
+                .await?
+            )
         }
         Action::MakeIndependent { id } => {
             let parent = state.store.lock().thread(&id)?.parent;

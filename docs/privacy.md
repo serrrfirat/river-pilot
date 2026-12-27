@@ -46,6 +46,13 @@ something (a token in it, or an unsubscribe link), nor at all while
 **Settings → Agent → Permissions** has agents ask before edits or commands;
 the card then shows only the address.
 
+A provider of cloud machines you connect in **Settings → Connectors → Cloud
+machines** (Fly or Render) gets your key with each request River Pilot makes
+to it, the size and name of each machine, and what runs on it: River Pilot, a
+copy of your settings without keys or sign-ins, this computer's name and
+Iroh address, and the threads and files you put there. None is contacted until
+you connect it ([Cloud machines](hosts.md#cloud-machines)).
+
 The [OpenRouter preset](providers.md#openrouter) includes River Pilot’s name,
 public repository URL and app categories on requests to OpenRouter so it can
 count them in its public app rankings. These headers identify the app, not you

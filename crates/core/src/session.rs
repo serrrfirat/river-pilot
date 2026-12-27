@@ -6463,7 +6463,8 @@ pub(crate) fn sanitize_peer_thread_reply(
     Ok(non_owned)
 }
 
-#[cfg(test)]
+/// Answers backend `method` as `actor` on this computer itself: tests, and
+/// what the engine does for the user on its own (`crate::machines`).
 pub(crate) async fn backend(
     core: &Core,
     actor: &Actor,

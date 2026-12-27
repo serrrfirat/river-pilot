@@ -11,7 +11,15 @@ import { localDateTime, sleepDeadline, sleepPreset } from '../../threadSleep';
 import { showToast } from '../../Toast';
 import type { Thread } from '../../types';
 import { forkThread } from '../data/actions';
-import { listed, thisComputer, useBackBlocked, useCarries, useCloud } from '../data/cloud';
+import {
+  listed,
+  thisComputer,
+  useBackBlocked,
+  useCarries,
+  useCloud,
+  type Destination,
+} from '../data/cloud';
+import { connectedProviders, useMachines } from '../data/machines';
 import { titleOf } from '../data/model';
 import { go, openSettings } from '../data/route';
 import { actOnThread } from '../data/store';
@@ -19,8 +27,16 @@ import { useDismiss } from '../ui/dismiss';
 import { Icon, type IconName } from '../ui/icons';
 import { Sheet } from '../ui/Sheet';
 import { CarrySheet } from './CarrySheet';
+import { NewMachineSheet } from './NewMachineSheet';
 
-type Asking = 'carry' | 'rename' | 'sleep' | 'kill' | 'delete';
+type Asking = 'carry' | 'machine' | 'rename' | 'sleep' | 'kill' | 'delete';
+
+/** Where a thread was going, once the machine it waited for failed to start. */
+const GONE: Destination = {
+  id: '',
+  name: 'the cloud',
+  blocked: 'The cloud machine didn’t start. Computers and phones in Settings says why',
+};
 
 /**
  * A thread's own settings and actions, in the "More" menu of its header:
@@ -43,9 +59,11 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
   const busy = busyStatus(thread.status);
   const local = useHostDirectory((hosts) => isLocal(thread, hosts));
   const selfId = useHostDirectory((hosts) => hosts.self.id);
-  const cloud = useCloud();
+  const [machine, setMachine] = useState<string>();
+  const cloud = useCloud(machine);
   const backBlocked = useBackBlocked(thread);
   const carries = useCarries();
+  const canMake = useMachines((status) => connectedProviders(status).length > 0);
   const going = local ? cloud : { id: selfId, name: thisComputer(), blocked: backBlocked };
 
   const run = (work: () => unknown) => {
@@ -106,16 +124,26 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
           {carries && !closed && !thread.delegate && (
             <Item
               icon={local ? 'cloud' : 'laptop'}
-              disabled={!made || !!going?.blocked}
+              disabled={!made || (!!going?.blocked && !going.starting)}
               note={
                 going?.blocked ??
                 (!going
-                  ? 'Choose your cloud in Settings first'
+                  ? canMake
+                    ? 'On a new cloud machine, with its unfinished work'
+                    : 'Choose your cloud in Settings first'
                   : local
                     ? `On ${going.name}, with its unfinished work`
                     : 'Bring it back, with its unfinished work')
               }
-              onClick={() => run(() => (going ? setAsking('carry') : openSettings('computers')))}
+              onClick={() =>
+                run(() =>
+                  going
+                    ? setAsking('carry')
+                    : canMake
+                      ? setAsking('machine')
+                      : openSettings('computers'),
+                )
+              }
             >
               {local ? 'Continue in cloud…' : `Continue on ${thisComputer()}…`}
             </Item>
@@ -292,8 +320,22 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
           )}
         </div>
       )}
-      {asking === 'carry' && going && (
-        <CarrySheet thread={thread} to={going} back={!local} close={() => setAsking(null)} />
+      {asking === 'carry' && (
+        <CarrySheet
+          thread={thread}
+          to={going ?? GONE}
+          back={!local}
+          close={() => setAsking(null)}
+        />
+      )}
+      {asking === 'machine' && (
+        <NewMachineSheet
+          onStarted={(name) => {
+            setMachine(name);
+            setAsking('carry');
+          }}
+          close={() => setAsking(null)}
+        />
       )}
       {asking === 'rename' && <RenameSheet thread={thread} close={() => setAsking(null)} />}
       {asking === 'sleep' && <SleepSheet thread={thread} close={() => setAsking(null)} />}

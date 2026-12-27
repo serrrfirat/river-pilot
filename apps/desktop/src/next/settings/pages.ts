@@ -131,6 +131,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
     ],
     [
       'connectors',
+      'Cloud machines',
+      'cloudMachines',
+      'Cloud machines',
+      'fly sprites render terminum sandbox vm server provider key rent start',
+    ],
+    [
+      'connectors',
       'What agents may do',
       'connChanges',
       'Changes in connectors',

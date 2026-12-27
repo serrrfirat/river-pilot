@@ -1471,6 +1471,11 @@ async fn move_threads(
             _ => bail!("move takes a thread or a warp, one of the two"),
         }
     };
+    if host != own {
+        // Only this computer can wake a cloud machine it made, also when the
+        // thread comes from a third one.
+        crate::modules::before_host_call(core, &host).await?;
+    }
     let (mut moved, mut stayed, mut left) = (Vec::new(), Vec::new(), Vec::new());
     for thread in threads {
         let sent = if thread.host == own {

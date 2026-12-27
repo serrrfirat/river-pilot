@@ -34,6 +34,7 @@ import { chiefMorning } from './fixtures/chiefOfStaff';
 import { flightAnalytics, flightScene } from './fixtures/flight';
 import { historyReport } from './fixtures/history';
 import { imagesReply } from './fixtures/images';
+import { machinesBackend } from './fixtures/machines';
 import { connectorsBackend, connectorTurn } from './fixtures/connectors';
 import {
   examplePreset,
@@ -834,6 +835,71 @@ function cloudScene(): Scene {
       hosts: {
         ...linked,
         hosts: linked.hosts.map((link) => ({ ...link, daemon: { ...link.daemon, capabilities } })),
+      },
+    },
+  };
+}
+
+/**
+ * `cloud` with a cloud machine in build-box's place: fly-1 sleeps with one thread on it, fly-2
+ * works, and one at Render failed to start. `connected` has a provider and no machine yet, so
+ * the first one is still to be started; `none` has neither.
+ */
+function machinesScene(kind: 'none' | 'connected' | 'running'): Scene {
+  const base = cloudScene();
+  const snapshot = base.commands.snapshot as StartupSnapshot;
+  const linked = base.backend.hosts as {
+    self: object;
+    hosts: { id: string }[];
+    config: { defaultHost: string; hosts: { name: string }[] };
+  };
+  const running = kind === 'running';
+  const mini = linked.hosts.filter((link) => link.id === 'mini-host');
+  const { daemon } = linked.hosts[0] as { daemon?: object };
+  return {
+    ...base,
+    about: {
+      none: 'Cloud machines before any is connected (open with &app=next): Settings › Connectors takes a Fly or Render key and says Terminum can’t yet.',
+      connected:
+        'Fly Sprites connected and no machine yet (open with &app=next): Runs on, a thread’s menu and Settings offer to start one, which then becomes the cloud.',
+      running:
+        'Cloud machines (open with &app=next): fly-1 sleeps with a thread on it and wakes when the thread is opened, fly-2 works, and one at Render couldn’t start.',
+    }[kind],
+    settingsPage: kind === 'none' ? 'connectors' : undefined,
+    commands: {
+      ...base.commands,
+      snapshot: {
+        ...snapshot,
+        config: { ...snapshot.config, cloud: { host: running ? 'box-host' : '' } },
+      },
+    },
+    backend: {
+      ...base.backend,
+      ...connectorsBackend('working'),
+      ...machinesBackend(kind),
+      hosts: {
+        ...linked,
+        hosts: running
+          ? [
+              { id: 'box-host', name: 'fly-1', state: 'reconnecting', daemon },
+              {
+                id: 'fly-2-host',
+                name: 'fly-2',
+                state: 'connected',
+                rttMs: 71,
+                synced: true,
+                daemon,
+              },
+              ...mini,
+            ]
+          : mini,
+        config: {
+          ...linked.config,
+          hosts: [
+            ...(running ? [{ name: 'fly-1' }, { name: 'fly-2' }] : []),
+            { name: 'mac-mini' },
+          ].map((host) => ({ ...host, workspace: '', command: [] })),
+        },
       },
     },
   };
@@ -1653,6 +1719,9 @@ export const scenes = {
   where: whereScene(),
   'where-down': whereScene(true),
   cloud: cloudScene(),
+  machines: machinesScene('running'),
+  'machines-connected': machinesScene('connected'),
+  'machines-none': machinesScene('none'),
   schedules: schedulesScene(),
   'schedules-down': schedulesScene(true),
   'schedules-empty': {

@@ -53,6 +53,12 @@ pub trait ToolPlugin: Send + Sync + 'static {
         arguments: Value,
     ) -> BoxFuture<'a, Result<Value>>;
 
+    /// Whether only a thread that acts for the user (the Chief of Staff) is
+    /// offered this tool. Its `execute` still checks who calls.
+    fn acts_for_user_only(&self) -> bool {
+        false
+    }
+
     /// Whether local user workflow requests (`Request::Workflow`) may invoke
     /// this tool by its `spec().name`. Disabled by default so internal
     /// agent-only plugins are never exposed over the workflow surface without
@@ -282,6 +288,21 @@ pub trait ExtensionModule: Send + Sync + 'static {
 
     /// Called after [`Core::emit`] publishes a locally owned runtime event.
     fn on_event(&self, _core: &Core, _name: &str, _payload: &Value) {}
+
+    /// Called whenever an agent may have started or stopped working, often
+    /// with nothing changed (`crate::keep_awake::refresh`).
+    fn on_agent_activity(&self, _core: &Core) {}
+
+    /// Called before a request that starts or changes something goes to the
+    /// linked host `host` (`crate::machines`), so a module that started that
+    /// computer can wake it first. An error is the request's own.
+    fn before_host_call<'a>(
+        &'a self,
+        _core: &'a Core,
+        _host: &'a str,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 
     /// Called when [`crate::notify`] decides a thread event warrants a
     /// user-facing alert.
@@ -538,12 +559,14 @@ pub fn registered_presets() -> Vec<(&'static str, &'static str)> {
     registry().read().presets.clone()
 }
 
-/// Specifications for every registered pluggable tool.
-pub fn tool_specs() -> Vec<Spec> {
+/// Specifications for every registered pluggable tool a thread is offered:
+/// one that acts for the user (`delegate`) has them all.
+pub fn tool_specs(delegate: bool) -> Vec<Spec> {
     registry()
         .read()
         .tools
         .iter()
+        .filter(|(_, plugin)| delegate || !plugin.acts_for_user_only())
         .map(|(_, plugin)| plugin.spec())
         .collect()
 }
@@ -617,6 +640,20 @@ pub(crate) async fn claude_code_mcp(
         }
     }
     servers
+}
+
+pub(crate) fn on_agent_activity(core: &Core) {
+    for module in registered_modules_for_host(Some(&core.state.host)) {
+        module.on_agent_activity(core);
+    }
+}
+
+/// Lets every module make `host` ready for a request that acts there.
+pub(crate) async fn before_host_call(core: &Core, host: &str) -> Result<()> {
+    for module in registered_modules_for_host(Some(&core.state.host)) {
+        module.before_host_call(core, host).await?;
+    }
+    Ok(())
 }
 
 /// Concatenated host instructions contributed by registered modules.

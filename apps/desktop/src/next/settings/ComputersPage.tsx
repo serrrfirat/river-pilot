@@ -16,11 +16,13 @@ import { errorText, reportUnscoped } from '../../report';
 import { setConfig } from '../data/actions';
 import { cloudLinks, cloudOf, useCarries } from '../data/cloud';
 import { HOST_MARKS, setHostMark, useHostMark } from '../data/hostMarks';
+import { useMachines } from '../data/machines';
 import { useApp } from '../data/store';
 import { useDismiss } from '../ui/dismiss';
 import { Icon, type IconName } from '../ui/icons';
 import { Sheet } from '../ui/Sheet';
 import { since } from '../ui/time';
+import { MachineRows } from './CloudMachines';
 import { Group, Row, Select, SettingsContext } from './parts';
 
 /** A computer in the list: one this one links to over SSH, or one that linked to it. */
@@ -91,7 +93,11 @@ export function ComputersGroups() {
     run(`default:${host}`, () => backend('set_default_host', { host }));
 
   const linkOf = (name: string) => hosts.hosts.find((link) => !link.inbound && link.name === name);
-  const dialed: Computer[] = hosts.config.hosts.map((entry) => ({
+  // A cloud machine is linked like the others, but is slept, woken and deleted with the cloud.
+  const machines = useMachines((status) => status?.machines);
+  const rented = (name: string) => !!machines?.some((machine) => machine.name === name);
+  const own = hosts.config.hosts.filter((entry) => !rented(entry.name));
+  const dialed: Computer[] = own.map((entry) => ({
     key: `dialed:${entry.name}`,
     name: entry.name,
     workspace: entry.workspace,
@@ -233,9 +239,10 @@ function CloudGroup() {
   const hosts = useHosts();
   const chosen = useApp((state) => state.config.cloud?.host);
   const own = useContext(DaemonCapabilities);
+  const machines = useMachines((status) => status);
   if (!useCarries() || chosen === undefined) return null;
   const links = cloudLinks(hosts);
-  const cloud = cloudOf(chosen, hosts, own);
+  const cloud = chosen ? cloudOf(chosen, hosts, own, machines) : undefined;
   const options = [
     ['', 'Not chosen'] as const,
     ...links.map((link) => [link.id!, link.name] as const),
@@ -250,7 +257,9 @@ function CloudGroup() {
         title="Continue in cloud on"
         about={
           !links.length && !chosen
-            ? 'Add a computer that stays on, such as a server, to continue threads there.'
+            ? machines
+              ? 'Start a cloud machine, or add a computer that stays on, to continue threads there.'
+              : 'Add a computer that stays on, such as a server, to continue threads there.'
             : cloud?.blocked
               ? `${cloud.blocked}. Threads can’t continue there until then.`
               : cloud
@@ -266,6 +275,7 @@ function CloudGroup() {
           onChange={(host) => void setConfig({ cloud: { host } }).catch(reportUnscoped)}
         />
       </Row>
+      <MachineRows />
     </Group>
   );
 }

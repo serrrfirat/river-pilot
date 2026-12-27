@@ -25,6 +25,7 @@ river-pilot-connectors = { path = "../connectors" }
 river-pilot-core = { path = "../core" }
 river-pilot-harness = { path = "../harness" }
 river-pilot-installer = { path = "../installer" }
+river-pilot-machines = { path = "../machines" }
 river-pilot-net = { path = "../net" }
 rustls-provider = { path = "../rustls-provider" }
 serde = { version = "1", features = ["derive"] }

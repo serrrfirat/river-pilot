@@ -5,6 +5,7 @@ import { hostOf, isLocal, loadHosts, useHostDirectory, useHosts, type HostLink }
 import { reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
 import { useHostMark, type HostMark } from '../data/hostMarks';
+import { machineOf, useMachines } from '../data/machines';
 import { openSettings } from '../data/route';
 import { Icon } from './icons';
 import { since } from './time';
@@ -22,6 +23,8 @@ export interface Where {
   mark: HostMark;
   /** Its computer is linked but not answering, or not linked to this one at all. */
   down: boolean;
+  /** Its computer is a cloud machine at rest, or on its way back: what is sent there wakes it. */
+  rests?: 'asleep' | 'waking';
 }
 
 export function useWhere(thread: Pick<Thread, 'host'>): Where {
@@ -33,10 +36,19 @@ export function useWhere(thread: Pick<Thread, 'host'>): Where {
   const os = useHostDirectory((hosts) => hostOf(thread, hosts)?.daemon?.os);
   const id = local ? '' : (thread.host ?? '');
   const mark = useHostMark(id, os);
+  const machine = useMachines((status) => machineOf(status, id || undefined)?.state);
   if (local) return { local, id, name: selfName || 'This computer', mark, down: false };
+  const name = linkName ?? id.slice(0, 8);
+  if (machine === 'asleep' || machine === 'sleeping')
+    return { local, id, name, mark, down: false, rests: 'asleep' };
+  if (machine === 'waking') return { local, id, name, mark, down: false, rests: 'waking' };
   const down = linkState ? linkState !== 'connected' && linkState !== 'connecting' : selfKnown;
-  return { local, id, name: linkName ?? id.slice(0, 8), mark, down };
+  return { local, id, name, mark, down };
 }
+
+/** What a computer that can't be read right now is doing, after its name. */
+const awayWords = ({ down, rests }: Where) =>
+  down ? ', which isn’t answering' : rests === 'asleep' ? ', asleep' : rests ? ', waking' : '';
 
 /** The mark at the end of a sidebar row, for a thread on another computer only. */
 export function RowHost({ where }: { where: Where }) {
@@ -44,7 +56,7 @@ export function RowHost({ where }: { where: Where }) {
   return (
     <span
       className={`tr-host${where.down ? ' is-down' : ''}`}
-      title={where.down ? `On ${where.name}, which isn’t answering` : `On ${where.name}`}
+      title={`On ${where.name}${awayWords(where)}`}
       aria-hidden="true"
     >
       <Icon name={where.mark} size={13} stroke={1.9} />
@@ -55,7 +67,7 @@ export function RowHost({ where }: { where: Where }) {
 /** How a row says where it runs, for its label: nothing on this computer. */
 export function whereWords(where: Where): string {
   if (where.local) return '';
-  return where.down ? `. On ${where.name}, which isn’t answering` : `. On ${where.name}`;
+  return `. On ${where.name}${awayWords(where)}`;
 }
 
 const OS: Record<string, string> = { macos: 'macOS', linux: 'Linux', windows: 'Windows' };
@@ -140,11 +152,12 @@ export function HeadHost({ thread, where }: { thread: Thread; where: Where }) {
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={`Runs on ${where.name}${where.down ? ', which isn’t answering' : ''}`}
+        aria-label={`Runs on ${where.name}${awayWords(where)}`}
         onClick={toggle}
       >
         <Icon name={where.mark} size={13} />
         <bdi>{where.name}</bdi>
+        {where.rests && <span>{where.rests === 'asleep' ? 'asleep' : 'waking…'}</span>}
       </button>
       {at &&
         createPortal(
@@ -193,7 +206,9 @@ function HostCard({ thread, where, done }: { thread: Thread; where: Where; done(
               ? 'This thread runs on this computer'
               : where.down
                 ? 'Not answering. The thread may still be at work there, and its work shows up once it answers.'
-                : 'This thread runs on another computer'}
+                : where.rests
+                  ? 'A cloud machine at rest. It wakes when you open or write to a thread there.'
+                  : 'This thread runs on another computer'}
           </small>
         </div>
       </div>
@@ -213,7 +228,9 @@ function HostCard({ thread, where, done }: { thread: Thread; where: Where; done(
             )}
             <div>
               <dt>Link</dt>
-              <dd>{linkLine(link)}</dd>
+              <dd>
+                {where.rests ? (where.rests === 'asleep' ? 'Asleep' : 'Waking…') : linkLine(link)}
+              </dd>
             </div>
           </>
         )}

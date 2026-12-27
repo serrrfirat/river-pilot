@@ -445,6 +445,43 @@ project (`warp` op=move) when you ask, not on its own.
 - The moved thread has a new id. What other threads send to the old one
   reaches it.
 
+### Cloud machines
+
+River Pilot can start a computer for your threads at a provider you connect
+with your own account: Fly (its Sprites) or Render (its Sandboxes, in beta).
+Nothing here is needed for anything else River Pilot does.
+
+1. **Settings › Connectors › Cloud machines**: paste a key for the provider.
+   It is kept on this computer, with your other keys, and never sent to a
+   machine. With more than one connected, pick a default there or be asked
+   each time.
+2. **Settings › Computers and phones › Cloud › New cloud machine**, **Cloud**
+   beside "Runs on" when you start a project, or **Continue in cloud…** in a
+   thread's menu. You can also ask your Chief of Staff, which asks which
+   provider when you have several and no default.
+3. **Set up its models**. A machine starts with your settings and none of
+   your keys or sign-ins, so give it a provider of its own
+   ([below](#setting-up-another-computers-providers-and-connectors)). It
+   clones public repositories; private ones need a Git sign-in there.
+
+A machine is a linked host like any other, reached over Iroh. The first one
+becomes the cloud when none is chosen.
+
+- It sleeps when nothing runs there, keeps its files, and wakes when you open
+  or write to a thread on it. A schedule on a sleeping machine waits until
+  something wakes it.
+- While a thread works, the machine stays awake, also when this computer
+  sleeps. A Render machine is held awake from this computer, so start its work
+  while this computer is on.
+- When this computer's River Pilot was updated, a machine takes the same build
+  the next time it wakes.
+- The provider bills you. Fly can stop a machine at an amount a month, set
+  when you start it; Render has no limit for one machine.
+- Deleting a machine deletes its threads and their files. Only you can: the
+  Chief can start one and put it to sleep, and no other thread can do either.
+- A provider can be disconnected once its machines are deleted. A full reset
+  forgets the keys but leaves the machines at the provider.
+
 ### Schedules on other hosts
 
 Work scheduled on a thread (the `schedule` tool,

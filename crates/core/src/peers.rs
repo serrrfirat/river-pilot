@@ -1266,6 +1266,9 @@ pub async fn forward(core: &Core, host: &str, request: Request) -> Result<Value>
             host_name(core, host)
         );
     }
+    if crate::machines::acts(&request) {
+        Box::pin(crate::modules::before_host_call(core, host)).await?;
+    }
     let Some(peer) = core.state.peers.get(host) else {
         bail!(
             "{}thread's host {host} is not linked to this daemon",
@@ -3492,7 +3495,7 @@ pub(crate) async fn receive_outbox_with_policy(
             let crate::action::Actor::Peer(host) = actor else {
                 bail!("moved is only for a linked daemon");
             };
-            crate::carry::moved(core, host, body).await?;
+            Box::pin(crate::carry::moved(core, host, body)).await?;
             Ok(json!({"id": id}))
         }
         "watch" => match core

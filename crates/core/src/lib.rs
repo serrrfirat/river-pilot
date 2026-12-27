@@ -206,6 +206,9 @@ pub mod machine;
 pub mod machine_memory;
 #[cfg(test)]
 mod machine_memory_tests;
+pub mod machines;
+#[cfg(test)]
+mod machines_tests;
 pub mod made_images;
 #[cfg(test)]
 mod made_images_tests;

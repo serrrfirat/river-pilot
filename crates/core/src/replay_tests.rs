@@ -1073,6 +1073,20 @@ fn every_call_the_cli_and_the_window_send_is_declared() {
         &host.first().expect("the desktop host's app.rs").1,
         &regex::Regex::new(r#"if method == "([a-z_]+)""#).unwrap(),
     );
+    // What a module answers (`ExtensionModule::backend_methods`): declared
+    // there, and never safe to repeat (`backend_replay`).
+    let module_methods: BTreeSet<String> = sources("crates/machines/src", &["registry.rs"])
+        .iter()
+        .flat_map(|(_, source)| {
+            let list = source
+                .split_once("METHODS: &[&str] = &[")
+                .and_then(|(_, rest)| rest.split_once("];"))
+                .expect("the machines module's METHODS")
+                .0
+                .to_owned();
+            named(&list, &regex::Regex::new(r#""([a-z_]+)""#).unwrap())
+        })
+        .collect();
     let (mut methods, mut operations, mut sent) =
         (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
     let mut undeclared = Vec::new();
@@ -1109,7 +1123,10 @@ fn every_call_the_cli_and_the_window_send_is_declared() {
             if path.ends_with("next/data/linkPreviews.ts") && method == "link_preview" {
                 continue;
             }
-            if !declared.contains(method.as_str()) && !host_answers.contains(&method) {
+            if !declared.contains(method.as_str())
+                && !host_answers.contains(&method)
+                && !module_methods.contains(&method)
+            {
                 undeclared.push(format!("{path}: backend {method}"));
             }
             methods.insert(method);

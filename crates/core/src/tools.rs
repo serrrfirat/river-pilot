@@ -881,7 +881,7 @@ pub fn specs(
             .contains(&d.name)
         })
         .map(spec)
-        .chain(crate::modules::tool_specs())
+        .chain(crate::modules::tool_specs(delegate))
         .collect()
 }
 

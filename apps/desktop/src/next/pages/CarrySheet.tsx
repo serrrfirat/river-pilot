@@ -11,6 +11,7 @@ import {
   type CarryPreview,
   type Destination,
 } from '../data/cloud';
+import { useWake } from '../data/machines';
 import { titleOf } from '../data/model';
 import { go } from '../data/route';
 import { useApp } from '../data/store';
@@ -70,16 +71,23 @@ export function CarrySheet({
     };
   }, [thread.id]);
   const config = useApp((state) => state.config);
-  const catalog = useModelCatalog(config, back ? undefined : to.id);
+  const catalog = useModelCatalog(config, back ? undefined : to.id || undefined);
+  // Its models are read there, and it is about to be sent a thread.
+  useWake(back ? undefined : to.id);
   const list = 'list' in catalog ? catalog.list : undefined;
   const model = thread.model || config.defaultModel;
   // A listing that failed, or one still loading, says nothing about the model.
   const lacks =
-    !!list && !list.errors.length && !!model && !list.models.some((each) => each.id === model);
+    !to.starting &&
+    !!list &&
+    !list.errors.length &&
+    !!model &&
+    !list.models.some((each) => each.id === model);
   const place = back ? thisComputer() : to.name;
   const busy = busyStatus(thread.status);
-  const ready = !!preview && !preview.refused;
+  const ready = !!preview && !preview.refused && !to.blocked;
   const start = () => {
+    if (!ready) return;
     setMoving(true);
     setError('');
     carryThread(thread, to.id).then(
@@ -136,6 +144,11 @@ export function CarrySheet({
           {workers > 0 && (
             <Line term="With it">
               {count(workers, 'thread')} working for it {workers === 1 ? 'moves' : 'move'} too
+            </Line>
+          )}
+          {to.blocked && (
+            <Line term="Where">
+              {to.starting && <span className="spin sm" />} {to.blocked}
             </Line>
           )}
           {busy && <Line term="Right now">Its turn stops here and picks up there</Line>}

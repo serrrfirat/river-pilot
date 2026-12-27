@@ -701,6 +701,9 @@
   background: var(--warnbg);
   color: var(--warn);
 }
+.rp .host-chip > span {
+  color: var(--mute);
+}
 .rp .host-chip > bdi {
   max-width: 160px;
   overflow: hidden;

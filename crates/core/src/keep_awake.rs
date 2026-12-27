@@ -28,9 +28,23 @@ pub fn refresh(core: &Core) {
         }
     };
     core.platform.keep_awake(busy, enabled);
+    crate::modules::on_agent_activity(core);
 }
 
 impl Store {
+    /// Whether an agent of this computer's own works now; one a linked
+    /// computer runs, whose thread this store copies, is not counted.
+    pub fn own_agent_working(&self) -> Result<bool> {
+        let mut working = self.conn.prepare(
+            "SELECT id FROM threads WHERE json_extract(body,'$.status')='running' OR json_array_length(body,'$.runningTools')>0",
+        )?;
+        let ids = working
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let replicas = self.replicas.lock();
+        Ok(ids.iter().any(|id| !replicas.contains_key(id)))
+    }
+
     pub fn any_agent_working(&self) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM threads WHERE json_extract(body,'$.status')='running' OR json_array_length(body,'$.runningTools')>0)",

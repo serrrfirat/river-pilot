@@ -13,6 +13,7 @@ import { LocalPages } from '../browser/LocalPages';
 import { Conversation, type Speaker } from '../conversation/Conversation';
 import { timeOf } from '../ui/time';
 import { markRead } from '../data/actions';
+import { useWake } from '../data/machines';
 import { captainOf, projectOfThread, titleOf, type Project } from '../data/model';
 import { go, type ThreadTab } from '../data/route';
 import { useApp } from '../data/store';
@@ -92,6 +93,8 @@ export function ThreadPage({
     if (unread) void markRead(id);
   }, [id, unread]);
   const where = useWhere(thread ?? {});
+  // What a sleeping machine's thread said is on it: opening the thread wakes it.
+  useWake(thread?.host, id);
   // A thread carried to another computer is written to there: here it only says where.
   const movedOn = !!useMovedTo(id) && thread?.placement === 'retired';
   if (!thread) return null;

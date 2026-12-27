@@ -28,6 +28,7 @@ pub mod install;
 pub mod ipc;
 pub mod iroh_proxy;
 pub mod iroh_reach;
+mod machines;
 pub mod onboarding;
 pub mod owner;
 pub mod panic_hook;

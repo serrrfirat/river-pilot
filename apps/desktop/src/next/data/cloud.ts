@@ -8,6 +8,7 @@ import { isMac } from '../../keys';
 import { report } from '../../report';
 import type { Thread } from '../../types';
 import { createThread, send, type NewThread } from './actions';
+import { machineOf, resting, useMachines, type MachinesStatus } from './machines';
 import { appStore, showProvisional, useApp } from './store';
 
 /**
@@ -26,6 +27,8 @@ export interface Destination {
   name: string;
   /** Why it can't take a thread now, if it can't. */
   blocked?: string;
+  /** What is being done on a cloud machine still being set up: it takes the thread once ready. */
+  starting?: string;
 }
 
 /** What this computer is called where a thread comes back to it. */
@@ -42,15 +45,40 @@ export const cloudLinks = (hosts: HostsState): HostLink[] =>
       !link.daemon?.shared,
   );
 
-/** The chosen cloud, or `undefined` while none is. */
+/**
+ * The chosen cloud, or `undefined` while none is. The first cloud machine becomes it by itself,
+ * so one on its way counts already. `made` names the one the user just started.
+ */
 export function cloudOf(
   chosen: string | undefined,
   hosts: HostsState,
   own: readonly string[],
+  machines: MachinesStatus | null = null,
+  made?: string,
 ): Destination | undefined {
-  if (!chosen) return undefined;
+  if (!chosen) {
+    const next = machines?.machines.find((machine) =>
+      made ? machine.name === made : machine.state === 'starting',
+    );
+    if (next?.state === 'starting') {
+      const step = next.step ?? 'Almost ready';
+      const starting = step.charAt(0).toLowerCase() + step.slice(1);
+      const name = next.pending ? 'your new machine' : next.name;
+      return { id: '', name, blocked: `Setting it up: ${starting}`, starting };
+    }
+    // Ready, and the setting is about to say so.
+    if (made && next?.host && !next.problem) return cloudOf(next.host, hosts, own, machines);
+    return undefined;
+  }
+  const machine = machineOf(machines, chosen);
+  if (machine?.problem) return { id: chosen, name: machine.name, blocked: 'It can’t be used now' };
+  // A sleeping machine takes a thread all the same: sending it there wakes it.
+  if (machine && resting(machine)) return { id: chosen, name: machine.name };
   const link = cloudLinks(hosts).find((each) => each.id === chosen);
-  if (!link) return { id: chosen, name: 'Your cloud', blocked: 'It isn’t linked any more' };
+  if (!link)
+    return machine
+      ? { id: chosen, name: machine.name, blocked: `Connecting to ${machine.name}` }
+      : { id: chosen, name: 'Your cloud', blocked: 'It isn’t linked any more' };
   const blocked =
     link.state !== 'connected'
       ? `${link.name} isn’t answering`
@@ -63,16 +91,20 @@ export function cloudOf(
 }
 
 const same = (a: Destination | undefined, b: Destination | undefined) =>
-  a?.id === b?.id && a?.name === b?.name && a?.blocked === b?.blocked;
+  a?.id === b?.id &&
+  a?.name === b?.name &&
+  a?.blocked === b?.blocked &&
+  a?.starting === b?.starting;
 
 let last: Destination | undefined;
 /** The same object while nothing about the cloud changed, so a ping sample redraws nothing. */
 const steady = (next: Destination | undefined) => (same(last, next) ? last : (last = next));
 
-export function useCloud(): Destination | undefined {
+export function useCloud(made?: string): Destination | undefined {
   const own = useContext(DaemonCapabilities);
   const chosen = useApp((state) => state.config.cloud?.host);
-  return useHostDirectory((hosts) => steady(cloudOf(chosen, hosts, own)));
+  const machines = useMachines((status) => status);
+  return useHostDirectory((hosts) => steady(cloudOf(chosen, hosts, own, machines, made)));
 }
 
 /** Whether this computer can carry threads at all, so Settings offers a cloud. */
@@ -81,8 +113,9 @@ export const useCarries = () => useContext(DaemonCapabilities).includes(CARRY);
 /** Why `thread`, on another computer, can't come back to this one now, if it can't. */
 export function useBackBlocked(thread: Pick<Thread, 'host'>): string | undefined {
   const own = useContext(DaemonCapabilities);
+  const rests = useMachines((status) => resting(machineOf(status, thread.host)));
   return useHostDirectory((hosts) => {
-    if (isLocal(thread, hosts)) return undefined;
+    if (isLocal(thread, hosts) || rests) return undefined;
     const link = hosts.hosts.find((each) => each.id === thread.host);
     if (link?.state !== 'connected') return `${link?.name ?? 'Its computer'} isn’t answering`;
     if (!own.includes(CARRY)) return 'Update River Pilot on this computer first';

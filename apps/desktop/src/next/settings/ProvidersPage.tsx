@@ -196,10 +196,16 @@ async function saveProviders(target: Target, providers: ProviderConfig[]): Promi
  * computer runs threads for you: this one, or a linked host, whose keys are then kept there.
  */
 export function ProvidersFor() {
-  const { hosts, host, name, choose } = useSettingsHost('host_providers');
+  const { hosts, host, name, waking, choose } = useSettingsHost('host_providers');
   return (
     <>
-      <HostPicker hosts={hosts} value={host ?? ''} label="Providers on" onChange={choose} />
+      <HostPicker
+        hosts={hosts}
+        value={host ?? ''}
+        waking={waking}
+        label="Providers on"
+        onChange={choose}
+      />
       <Providers host={host} hostName={name} key={host ?? ''} />
     </>
   );

@@ -515,6 +515,7 @@ async fn carry_one(
     folders: &mut HashMap<String, String>,
 ) -> Result<(Value, Value)> {
     let _moving = Moving::begin(id)?;
+    crate::modules::before_host_call(core, host).await?;
     let peer = crate::handoff::target(core, id, host)?;
     ensure!(
         peer.capability(link::wire::THREAD_MOVE) == Some(true),

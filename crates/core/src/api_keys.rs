@@ -40,6 +40,7 @@ use crate::{
 
 const PREFIX: &str = "key";
 const SHARE_PREFIX: &str = "share";
+const CLOUD_PREFIX: &str = "cloud";
 #[cfg(target_os = "macos")]
 const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
 #[cfg(not(target_os = "macos"))]
@@ -77,6 +78,13 @@ pub fn account_for(config_path: &Path, provider_id: &str) -> String {
 /// (`share-{hash}-{id}`), strictly disjoint from model provider `key-{hash}-*` slots.
 pub(crate) fn share_account_for(config_path: &Path, provider_id: &str) -> String {
     prefixed_account_for(SHARE_PREFIX, config_path, provider_id)
+}
+
+/// Deterministic profile-scoped secret slot for a cloud provider the user
+/// connected (`cloud-{hash}-{id}`), disjoint from model providers' and share
+/// providers' slots.
+pub(crate) fn cloud_account_for(config_path: &Path, provider_id: &str) -> String {
+    prefixed_account_for(CLOUD_PREFIX, config_path, provider_id)
 }
 
 /// Where a profile keeps its API keys: [`SystemSecrets`], the operating
