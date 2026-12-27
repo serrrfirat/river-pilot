@@ -151,6 +151,10 @@ pub fn main() -> Result<std::process::ExitCode> {
     // request one sends names it (`river_pilot_harness::build`), a check of a
     // provider's models during `onboard` as much as the daemon's own.
     crate::run::name_this_build();
+    // Before any thread starts, for the daemon and the loop that restarts it.
+    if let Some(settings) = river_pilot_core::config::file().parent() {
+        river_pilot_core::sandbox::give_up_rights(settings);
+    }
     // `river-pilot-daemon cli …`: the CLI, before the daemon's own commands.
     if std::env::args_os()
         .nth(1)

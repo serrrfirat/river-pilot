@@ -462,11 +462,17 @@ Nothing here is needed for anything else River Pilot does.
 3. **Set up its models**. A machine starts with your settings and none of
    your keys or sign-ins, so give it a provider of its own
    ([below](#setting-up-another-computers-providers-and-connectors)). It
-   clones public repositories; private ones need a Git sign-in there.
+   clones public repositories. Private ones, and pushing, need a list of
+   repositories and a GitHub token there ([Protected threads](sandbox.md),
+   steps 2, 3 and 5).
 
 A machine is a linked host like any other, reached over Iroh. The first one
 becomes the cloud when none is chosen.
 
+- Its threads are [protected](sandbox.md) from its first start: their commands
+  run in a sandbox that can read none of the machine's keys. A machine whose
+  Linux does not allow the sandbox is deleted again and says why; nothing runs
+  on it unprotected.
 - It sleeps when nothing runs there, keeps its files, and wakes when you open
   or write to a thread on it. A schedule on a sleeping machine waits until
   something wakes it.

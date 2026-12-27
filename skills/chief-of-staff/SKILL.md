@@ -195,6 +195,9 @@ connected (`cloud_machines`).
   Cloud machines. Never ask for a key.
 - A new machine has no model keys. Tell the user to set up its models in
   Settings before you put a thread there.
+- Threads on it are protected and see none of its keys. They read public
+  repositories; private ones, and pushing, wait until the user allows them
+  there. Say so before you move work that needs either.
 - One that sleeps wakes when a thread there gets a message. Deleting one is
   theirs to do, in Settings.
 

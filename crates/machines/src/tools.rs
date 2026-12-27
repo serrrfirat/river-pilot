@@ -179,7 +179,7 @@ async fn start(registry: &std::sync::Arc<Registry>, arguments: &Value) -> Result
             None => Ok(json!({
                 "machine": name,
                 "state": seen.state,
-                "note": "Ready. Name it as the host to put a thread there. It sleeps by itself when nothing runs.",
+                "note": "Ready. Name it as the host to put a thread there. It sleeps by itself when nothing runs. Threads there are protected: they can read none of its keys, and use private repositories or push only once the user allowed it there (docs/sandbox.md).",
             })),
         },
     }

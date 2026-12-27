@@ -134,6 +134,20 @@ mod nowhere {
     }
 }
 
+/// Where threads are protected, by the settings in the folder `settings`,
+/// keeps this process's own rights from all it starts
+/// (`river_pilot_harness::sandbox::give_up_rights`). Call it before any
+/// thread of the process starts.
+pub fn give_up_rights(settings: &Path) {
+    #[cfg(target_os = "linux")]
+    if settings.join(SETTINGS_FILE).exists() {
+        // Where Linux won't, no sandbox starts, and that says so.
+        let _ = river_pilot_harness::sandbox::give_up_rights();
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = settings;
+}
+
 /// The file, beside `config.toml`, that turns protected threads on.
 pub const SETTINGS_FILE: &str = "sandbox.toml";
 /// The file beside it with the GitHub token, on one line.

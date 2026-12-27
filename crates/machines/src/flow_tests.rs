@@ -82,6 +82,7 @@ case "$1" in
   start) touch "$here/running";;
   stop) rm -f "$here/running";;
   status) if [ -f "$here/running" ]; then echo '{"running":true}'; else echo '{"running":false}'; fi;;
+  --river-pilot-sandbox) if [ -f "$here/no-sandbox" ]; then echo "bwrap: No permissions" >&2; exit 126; fi;;
   hosts) echo '{"linked":true,"endpoint":{"id":"ENDPOINT","homeRelay":"https://relay.example/","addrs":[]}}';;
 esac
 "#;
@@ -176,6 +177,8 @@ struct Cloud {
     ran: AtomicUsize,
     refuse_limit: AtomicBool,
     break_install: AtomicBool,
+    /// No package installs, and bubblewrap is not there.
+    no_packages: AtomicBool,
     deleted: AtomicUsize,
     held: AtomicUsize,
     base: Mutex<String>,
@@ -198,7 +201,17 @@ impl Cloud {
             return (1, String::new(), "disk full\n".into());
         }
         let home = self.home.clone();
-        let script = script.replace("/tmp/river-pilot-", &format!("{}/up-", home.display()));
+        let mut script = script.replace("/tmp/river-pilot-", &format!("{}/up-", home.display()));
+        // This computer's own packages are not the test's to change.
+        let (bwrap, apt) = if self.no_packages.load(Ordering::SeqCst) {
+            ("no-such-program", "false")
+        } else {
+            ("sh", "true")
+        };
+        script = script
+            .replace("command -v bwrap", &format!("command -v {bwrap}"))
+            .replace("apt-get", apt)
+            .replace("sudo -n", "");
         let output = tokio::task::spawn_blocking(move || {
             river_pilot_process::Grouped::new("sh")
                 .args(["-c", &script])
@@ -447,6 +460,7 @@ async fn stage(routes: Router<Arc<Cloud>>) -> Stage {
         ran: AtomicUsize::default(),
         refuse_limit: AtomicBool::default(),
         break_install: AtomicBool::default(),
+        no_packages: AtomicBool::default(),
         deleted: AtomicUsize::default(),
         held: AtomicUsize::default(),
         base: Mutex::new(base.clone()),
@@ -694,6 +708,74 @@ async fn a_failed_setup_leaves_nothing_to_pay_for() {
         .await
         .unwrap();
     assert!(stage.registry.seen().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn threads_are_protected_before_river_pilot_starts() {
+    let stage = stage(fly()).await;
+    stage
+        .ask("machine_connect", json!({"provider": "fly", "key": KEY}))
+        .await
+        .unwrap();
+    assert_eq!(stage.started(wanted("fly")).await.problem, None);
+    let settings = river_pilot_core::sandbox::Settings::read(
+        &stage
+            .cloud
+            .home
+            .join(".config/river-pilot")
+            .join(river_pilot_core::sandbox::SETTINGS_FILE),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(settings.enabled);
+    // It signs nothing until the user says for which repositories.
+    assert!(settings.repositories.is_empty() && !settings.push_to_default_branch);
+    let calls = stage.cloud.calls();
+    let at = |call: &str| calls.lines().position(|line| line.starts_with(call));
+    assert!(at("--river-pilot-sandbox check").unwrap() < at("start").unwrap());
+}
+
+/// A machine that cannot protect its threads never runs River Pilot, is not
+/// kept, and says why.
+async fn unprotected(prepare: impl FnOnce(&Cloud), said: &str) {
+    let stage = stage(fly()).await;
+    prepare(&stage.cloud);
+    stage
+        .ask("machine_connect", json!({"provider": "fly", "key": KEY}))
+        .await
+        .unwrap();
+    let seen = stage.started(wanted("fly")).await;
+    let problem = seen.problem.unwrap();
+    assert!(problem.contains(said), "{problem}");
+    assert!(!problem.contains("bwrap:"), "{problem}");
+    assert_eq!(seen.state, "failed");
+    assert!(stage.cloud.status.lock().is_none());
+    let calls = stage.cloud.calls();
+    assert!(!calls.lines().any(|line| line == "start"), "{calls}");
+    assert!(stage.links.linked.lock().is_empty());
+    assert!(stage.links.chosen.lock().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_that_allows_no_sandbox_runs_nothing() {
+    unprotected(
+        |cloud| {
+            let fake = cloud.home.join(".fake");
+            std::fs::create_dir_all(&fake).unwrap();
+            std::fs::write(fake.join("no-sandbox"), "").unwrap();
+        },
+        "can’t protect its threads",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_machine_without_bubblewrap_runs_nothing() {
+    unprotected(
+        |cloud| cloud.no_packages.store(true, Ordering::SeqCst),
+        "could not be installed",
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -137,7 +137,8 @@ export function NewMachineSheet({
         )}
         <p className="mc-note">
           Your keys stay on {thisComputer()}, so set up its models in Settings once it’s ready.
-          Private repositories need their own Git sign-in there.
+          Threads there run in a sandbox and can’t read its keys. They can’t use private
+          repositories or push to GitHub until you allow it there.
         </p>
         {error && (
           <p className="sh-err" role="alert">

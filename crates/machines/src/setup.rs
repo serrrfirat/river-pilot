@@ -10,7 +10,10 @@ use river_pilot_core::{config::Config, flavor, machines::Endpoint};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::provider::{Output, Provider};
+use river_pilot_core::sandbox::SETTINGS_FILE;
+use river_pilot_harness::sandbox::{CHECK, FLAG};
+
+use crate::provider::{Output, Provider, Trouble};
 
 /// The most one file sent to a machine holds. Fly takes 16 MiB.
 const PART: usize = 8 * 1024 * 1024;
@@ -20,6 +23,12 @@ pub const MARK: &str = "machine.json";
 
 /// The file whose age says when a thread last worked there.
 pub const AWAKE: &str = "machine-awake";
+
+/// How the setup script ends when what a machine needs does not install.
+const NO_PACKAGES: i64 = 91;
+
+/// How it ends when no sandbox starts on the machine.
+const NO_SANDBOX: i64 = 92;
 
 /// One build of the daemon, on this computer.
 pub struct Build {
@@ -119,7 +128,10 @@ while [ -n "$(find "$d/{AWAKE}" -mmin -3 2>/dev/null)" ]; do sleep 20; done
 }
 
 async fn run(provider: &dyn Provider, id: &str, what: &str, script: &str) -> Result<Output> {
-    let output = provider.run(id, script).await?;
+    ended(provider.run(id, script).await?, what)
+}
+
+fn ended(output: Output, what: &str) -> Result<Output> {
     if output.code != 0 {
         tracing::warn!(
             code = output.code,
@@ -250,6 +262,10 @@ async fn send(
 
 /// Installs and starts River Pilot on machine `id` of `provider` and lets
 /// `owner` link to it. `say` is told each step as it starts.
+///
+/// Its threads are protected from the first (`river_pilot_core::sandbox`):
+/// that is on before River Pilot starts there, and on a machine where no
+/// sandbox runs it does not start at all.
 pub async fn install(
     provider: &dyn Provider,
     provider_id: &str,
@@ -283,18 +299,38 @@ pub async fn install(
 [ -s "$d/remote-control-host-id" ] || printf %s {host} > "$d/remote-control-host-id"
 [ -s "$c" ] || (umask 077; cat "$s/config.toml" > "$c")
 cat "$s/{MARK}" > "$d/{MARK}"
+p="$(dirname "$c")/{SETTINGS_FILE}"
+[ -e "$p" ] || (umask 077; echo "enabled = true" > "$p")
 rm -rf "$s"
-if ! command -v git >/dev/null 2>&1; then
+needs=""
+command -v git >/dev/null 2>&1 || needs="git ca-certificates"
+command -v bwrap >/dev/null 2>&1 || needs="$needs bubblewrap"
+if [ -n "$needs" ]; then
   up=""; [ "$(id -u)" = 0 ] || up="sudo -n"
   export DEBIAN_FRONTEND=noninteractive
-  ($up apt-get update && $up apt-get install -y git ca-certificates) >/dev/null
+  ($up apt-get update && $up apt-get install -y $needs) >/dev/null || exit {NO_PACKAGES}
 fi
+"$b" {FLAG} {CHECK} || exit {NO_SANDBOX}
 {START}printf '{{"host":"%s"}}\n' "$(cat "$d/remote-control-host-id")"
 "#,
         preamble = preamble(),
         unpack = sent.unpack(),
     );
-    let started = run(provider, id, "Starting River Pilot", &script).await?;
+    let output = provider.run(id, &script).await?;
+    let refused = match output.code {
+        NO_PACKAGES => {
+            Some("Git and bubblewrap could not be installed on it, and its threads need both")
+        }
+        NO_SANDBOX => Some(
+            "this machine can’t protect its threads: its Linux does not allow the sandbox that keeps keys out of their reach. River Pilot ran nothing there",
+        ),
+        _ => None,
+    };
+    if let Some(why) = refused {
+        tracing::warn!(stderr = %output.stderr.trim(), "a cloud machine cannot run protected threads");
+        bail!(Trouble::Other(why.into()));
+    }
+    let started = ended(output, "Starting River Pilot")?;
     let host = last_json(&started.stdout)
         .and_then(|answer| answer["host"].as_str().map(str::to_owned))
         .context("the machine did not say which computer it is")?;

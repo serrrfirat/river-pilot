@@ -906,6 +906,37 @@ pub async fn check(spec: &Spec) -> Result<()> {
         .map(|_| ())
 }
 
+/// Whether a sandbox runs on this computer, asked before River Pilot runs on
+/// it: `<this executable> --river-pilot-sandbox check` starts one and exits 0,
+/// or says what is in its way.
+pub const CHECK: &str = "check";
+
+/// Keeps rights this process was started with from what it starts.
+///
+/// A cloud machine may give its user "ambient" capabilities, which every
+/// program it starts then has too, and bubblewrap refuses to run with any.
+/// A thread has no use for them either. Per thread of a process, so call it
+/// before any other starts.
+#[cfg(target_os = "linux")]
+pub fn give_up_rights() -> std::io::Result<()> {
+    use nix::libc;
+    // SAFETY: takes numbers alone and changes only this thread's own rights.
+    let done = unsafe {
+        libc::prctl(
+            libc::PR_CAP_AMBIENT,
+            libc::PR_CAP_AMBIENT_CLEAR_ALL as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+            0 as libc::c_ulong,
+        )
+    };
+    if done == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// River Pilot's own `program` in a sandbox, when this process has one on
 /// (`install`) and `program` is one a checkout can lead astray. The helper
 /// that starts it reads its folder and arguments (`own`), known only once it
@@ -963,6 +994,9 @@ pub fn run_as_helper() {
         Some("apart") => linux::apart(&rest),
         Some("ask") => linux::answer(),
         Some("own") => linux::own(&rest),
+        Some(CHECK) => linux::check(),
+        // What `check` starts inside.
+        Some("here") => Ok(0),
         _ => Err(anyhow::anyhow!("unknown sandbox helper {}", mode.display())),
     };
     #[cfg(not(target_os = "linux"))]
@@ -986,6 +1020,34 @@ mod linux {
         Ok(tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?)
+    }
+
+    /// Starts this executable in a sandbox made as a thread's is, but of the
+    /// system alone, and fails unless it runs there.
+    pub(super) fn check() -> Result<i32> {
+        give_up_rights().context("giving up the rights this was started with")?;
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let helper = Path::new(INSIDE).join("helper");
+        let mut args = Arguments::system();
+        args.mount_at("--ro-bind", &std::env::current_exe()?, &helper);
+        args.add("--chdir", &[OsStr::new("/")]);
+        args.add("--", &[]);
+        args.0
+            .extend([helper.into_os_string(), FLAG.into(), "here".into()]);
+        let output = river_pilot_process::Grouped::new(bwrap(&path)?)
+            .args(&args.0)
+            .output_blocking(
+                Some(std::time::Duration::from_secs(30)),
+                river_pilot_process::Leftovers::Kill,
+            )
+            .context("starting the sandbox")?;
+        if !output.status.success() {
+            bail!(
+                "the sandbox did not start: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
+        Ok(0)
     }
 
     /// Joins the port programs inside use to the daemon's proxy.

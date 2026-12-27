@@ -8,7 +8,9 @@ what you allowed.
 
 This is for a Linux computer that runs `river-pilot-daemon`, such as a cloud
 server. It is off until you turn it on there, and it covers all of that
-computer's threads.
+computer's threads. A [cloud machine](hosts.md#cloud-machines) River Pilot
+starts for you has it on from the beginning; for private repositories and
+pushing it still needs steps 2, 3 and 5 below.
 
 ## What a thread can and can't reach
 
