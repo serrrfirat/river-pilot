@@ -472,6 +472,7 @@ fn drop_vacated_warps(store: &mut Store, id: &str) -> Result<()> {
 /// copy that finished writing there after the purge
 /// (`agent::record_made_images`).
 pub(crate) fn remove_captures(core: &Core, id: &str) -> Result<()> {
+    crate::sandbox::forget(core, id)?;
     remove_dir(&core.state.root.join("captures").join(id))
 }
 

@@ -37,6 +37,9 @@ pub struct Discovery {
     pub invalid_skills: Vec<InvalidSkill>,
 }
 
+/// How long a file tool may take in a sandbox, a search's own limit included.
+const SANDBOX_LIMIT: Duration = Duration::from_secs(120);
+
 /// Runs built-in tool operations against a workspace. `LocalExecutor` runs
 /// them in this process; other implementations run them on another machine.
 /// `Operation::Host`, `Operation::SkillUse`, and `Operation::Compact` never reach an executor.
@@ -183,6 +186,9 @@ impl ConfinedWorkspace {
     }
 }
 
+/// Makes the sandbox for a tool that works in a folder.
+pub type SandboxFor = Arc<dyn Fn(&Path) -> Result<crate::sandbox::Spec> + Send + Sync>;
+
 pub struct LocalExecutor {
     pub captures: PathBuf,
     /// User skill directories, searched before the workspace's own.
@@ -198,6 +204,12 @@ pub struct LocalExecutor {
     /// `thread_tmpdir` falls back to `tmpdir` when it finds none.
     tmpdir_lookup: Option<Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>>,
     isolation: Option<Arc<Isolation>>,
+    /// What a command or file tool started in a folder may reach
+    /// (`crate::sandbox`), asked before each; `None` runs them as this process.
+    sandbox: Option<SandboxFor>,
+    /// The folder the session last looked at, whose sandbox a skill found
+    /// there is read in.
+    sandbox_folder: Mutex<Option<PathBuf>>,
     /// When set, every file operation executes against this pinned canonical
     /// root using race-resistant `openat(..., O_NOFOLLOW)` component walks on
     /// Unix (and symlink-free re-verification at open time on Windows), never
@@ -343,6 +355,8 @@ impl LocalExecutor {
             tmpdir: None,
             tmpdir_lookup: None,
             isolation: None,
+            sandbox: None,
+            sandbox_folder: Mutex::new(None),
             confined: None,
             session_captures: Mutex::new(std::collections::HashSet::new()),
             groups: Mutex::new(HashMap::new()),
@@ -450,6 +464,48 @@ impl LocalExecutor {
         self
     }
 
+    /// Runs every command and file tool in the sandbox `sandbox` makes for its
+    /// folder, and none when it makes none; `None` runs them as this process.
+    pub fn sandboxed(mut self, sandbox: Option<SandboxFor>) -> Self {
+        self.sandbox = sandbox;
+        self
+    }
+
+    /// The sandbox for a tool that works in `cwd`, with this thread's own
+    /// folders in it; `None` when this executor has none.
+    async fn sandbox(&self, cwd: &Path) -> Result<Option<crate::sandbox::Spec>> {
+        let Some(sandbox) = self.sandbox.clone() else {
+            return Ok(None);
+        };
+        let (cwd, captures) = (cwd.to_path_buf(), self.captures.clone());
+        let tmpdir = self.tmpdir.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut spec = sandbox(&cwd)?;
+            fs_err::create_dir_all(&captures)?;
+            spec.readable.push(captures);
+            if let Some(make) = tmpdir {
+                spec.writable.push(make()?);
+            }
+            Ok(Some(spec))
+        })
+        .await
+        .context("the sandbox task failed")?
+    }
+
+    /// Asks a helper in this executor's sandbox; `None` when it has none.
+    async fn ask_sandbox<T: serde::de::DeserializeOwned>(
+        &self,
+        cwd: &Path,
+        request: crate::sandbox::Request,
+    ) -> Result<Option<T>> {
+        let Some(spec) = self.sandbox(cwd).await? else {
+            return Ok(None);
+        };
+        crate::sandbox::ask(&spec, cwd, &request, SANDBOX_LIMIT)
+            .await
+            .map(Some)
+    }
+
     #[cfg(test)]
     pub(crate) async fn lock_edits_for_test(&self) -> tokio::sync::OwnedMutexGuard<()> {
         self.edits.clone().lock_owned().await
@@ -511,6 +567,20 @@ impl LocalExecutor {
     pub fn discover_sync(&self, cwd: &Path) -> Result<Discovery> {
         if let Some(ref confined) = self.confined {
             return discover_confined(confined);
+        }
+        if self.sandbox.is_some() {
+            // On a thread of its own, since this one may be running a task.
+            return std::thread::scope(|scope| {
+                scope
+                    .spawn(|| {
+                        tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()?
+                            .block_on(self.discover(cwd))
+                    })
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("reading the workspace failed"))?
+            });
         }
         discover_in_roots(&self.skill_roots, cwd)
     }
@@ -582,6 +652,17 @@ impl Executor for LocalExecutor {
         let confined = self.confined.clone();
         let cwd = cwd.to_path_buf();
         Box::pin(async move {
+            if self.sandbox.is_some() && confined.is_none() {
+                *self.sandbox_folder.lock() = Some(cwd.clone());
+                let request = crate::sandbox::Request::Discover {
+                    cwd: cwd.clone(),
+                    skill_roots,
+                };
+                return self
+                    .ask_sandbox(&cwd, request)
+                    .await?
+                    .context("the sandbox is gone");
+            }
             tokio::task::spawn_blocking(move || {
                 if let Some(ref confined) = confined {
                     discover_confined(confined)
@@ -595,7 +676,24 @@ impl Executor for LocalExecutor {
     }
 
     fn read_skill<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<String>> {
-        Box::pin(async move { crate::skills::read(path) })
+        Box::pin(async move {
+            // One River Pilot carries is read from memory, on no disk.
+            if self.sandbox.is_some() && Path::new(path).is_absolute() {
+                let cwd = self
+                    .sandbox_folder
+                    .lock()
+                    .clone()
+                    .context("this session has no folder yet")?;
+                let request = crate::sandbox::Request::ReadSkill {
+                    path: path.to_owned(),
+                };
+                return self
+                    .ask_sandbox(&cwd, request)
+                    .await?
+                    .context("the sandbox is gone");
+            }
+            crate::skills::read(path)
+        })
     }
 
     fn capture_output<'a>(&'a self, output: &'a str) -> BoxFuture<'a, Result<PathBuf>> {
@@ -1083,6 +1181,12 @@ async fn run<'a>(
             if executor.session_captures.lock().contains(&PathBuf::from(path)));
     if let (Some(c), false) = (&confined, own_capture) {
         c.validate_op(&operation)?;
+    }
+    if executor.sandbox.is_some()
+        && confined.is_none()
+        && !matches!(operation, Operation::Shell { .. })
+    {
+        return sandboxed(executor, cwd, call_id, operation, pre_exec).await;
     }
     match operation {
         Operation::Shell {
@@ -1960,6 +2064,47 @@ async fn edit_files_checked<'a>(
     })
 }
 
+/// Runs a file tool in the executor's sandbox. One that changes files holds
+/// the edit lock, and ends its work when the call is canceled, as outside one.
+async fn sandboxed<'a>(
+    executor: &LocalExecutor,
+    cwd: &Path,
+    call_id: &str,
+    operation: Operation,
+    pre_exec: Option<&'a (dyn Fn() -> BoxFuture<'a, Option<String>> + Send + Sync)>,
+) -> Result<Outcome> {
+    let changes = matches!(
+        operation,
+        Operation::EditFile { .. } | Operation::WriteFile { .. }
+    );
+    let request = crate::sandbox::Request::Run {
+        cwd: cwd.to_path_buf(),
+        operation,
+    };
+    if !changes {
+        return executor
+            .ask_sandbox(cwd, request)
+            .await?
+            .context("the sandbox is gone");
+    }
+    let held = executor.edits.clone().lock_owned().await;
+    if let Some(check) = pre_exec
+        && let Some(reason) = check().await
+    {
+        bail!("{reason}");
+    }
+    let spec = executor
+        .sandbox(cwd)
+        .await?
+        .context("the sandbox is gone")?;
+    let detached = executor.detach(call_id);
+    let cwd = cwd.to_path_buf();
+    outlive(held, detached, async move {
+        crate::sandbox::ask(&spec, &cwd, &request, SANDBOX_LIMIT).await
+    })
+    .await?
+}
+
 /// Runs `work`, which changes files, to its end in a task of its own, even
 /// when the call is canceled and drops this future. The edit lock stays
 /// `held`, and the call `detached`, until the work ends.
@@ -2167,6 +2312,26 @@ async fn shell(
         (std::ffi::OsString::from("bash"), &["-lc"]);
     #[cfg(windows)]
     let (shell_program, shell_flags) = windows_shell();
+    // In a sandbox the shell is the one inside it, which reads no login file:
+    // its PATH is already the one a login shell here has.
+    let sandbox = match executor.sandbox(cwd).await? {
+        Some(spec) => {
+            let mut env: Vec<(String, std::ffi::OsString)> = executor
+                .env
+                .iter()
+                .map(|(key, value)| (key.clone(), value.into()))
+                .collect();
+            if let Some(dir) = &tmpdir {
+                env.push(("TMPDIR".to_owned(), dir.into()));
+            }
+            let argv = ["bash", "-c", command.as_str()].map(std::ffi::OsStr::new);
+            Some(crate::sandbox::Launch::new(&spec, cwd, &env, &command, &argv).await?)
+        }
+        None => None,
+    };
+    let shell_program = sandbox
+        .as_ref()
+        .map_or(shell_program, |sandbox| sandbox.program.clone().into());
     let program = parent.map_or(shell_program.as_os_str(), Path::as_os_str);
     let (mut launcher, scope) = match &executor.isolation {
         Some(isolation) => {
@@ -2188,13 +2353,24 @@ async fn shell(
     if parent.is_some() {
         let mut argv: Vec<&std::ffi::OsStr> = Vec::with_capacity(shell_flags.len() + 2);
         argv.push(shell_program.as_os_str());
-        for flag in shell_flags {
-            argv.push(std::ffi::OsStr::new(flag));
+        if let Some(sandbox) = &sandbox {
+            argv.extend(sandbox.args.iter().map(std::ffi::OsString::as_os_str));
+        } else {
+            for flag in shell_flags {
+                argv.push(std::ffi::OsStr::new(flag));
+            }
+            argv.push(command.as_ref());
         }
-        argv.push(command.as_ref());
         crate::tool_parent::wrap(&mut launcher, &argv);
+    } else if let Some(sandbox) = &sandbox {
+        launcher.args(&sandbox.args);
     } else {
         launcher.args(shell_flags).arg(&command);
+    }
+    if sandbox.is_some() {
+        for name in crate::sandbox::withheld() {
+            launcher.env_remove(name);
+        }
     }
     #[cfg(unix)]
     if parent.is_none() {

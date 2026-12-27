@@ -139,8 +139,9 @@ const DATABASE: [&str; 3] = ["threads.sqlite", "threads.sqlite-wal", "threads.sq
 
 /// The trees in the data directory that hold history: captured tool output,
 /// attachments, Daily, memory and its agent's working directory, the copies
-/// of linked hosts' rows, the simulator tool's screenshots, and the boards
-/// and exports older builds left. The
+/// of linked hosts' rows, the simulator tool's screenshots, the home folders
+/// of protected threads (`sandbox`), and the boards and exports older builds
+/// left. The
 /// archive kept there is cleared like any archive folder, keeping what is
 /// not River Pilot's (`remove_archives`).
 pub const TREES: &[&str] = &[
@@ -153,6 +154,7 @@ pub const TREES: &[&str] = &[
     "simulator",
     "boards",
     "exports",
+    "thread-homes",
 ];
 
 /// Files in the data directory that hold history: web search's daily counts

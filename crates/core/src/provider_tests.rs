@@ -101,11 +101,7 @@ fn a_build_without_claude_does_not_have_its_preset() {
     assert!(preset("claude").is_none());
     let parsed = crate::provider::parse("claude", include_str!("../presets/claude.toml")).unwrap();
     assert!(crate::oauth::left_out(parsed.oauth.as_ref().unwrap()).is_some());
-    assert!(
-        !crate::oauth::vendor_sign_ins()
-            .iter()
-            .any(|sign_in| *sign_in == "anthropic")
-    );
+    assert!(!crate::oauth::vendor_sign_ins().contains(&"anthropic"));
 }
 
 #[test]

@@ -445,6 +445,11 @@ async fn run_daemon_inner(
         core.platform.set_shared_daemon(initial_shared);
         core.state.peers.set_shared(initial_shared);
         let _in_daemon = InDaemonGuard::enter();
+        // Before any thread can start, or Git run in one's folder.
+        let settings = dirs.config.parent().context("the settings have no folder")?;
+        river_pilot_core::sandbox::start(&core, settings)
+            .await
+            .context("protecting this computer's threads")?;
         match unloaded {
             Some(_) => river_pilot_core::app::start_closed(&core),
             None => {

@@ -98,6 +98,8 @@ fn settings(program: &Path, cwd: &Path, home: Option<PathBuf>) -> Settings {
         keep_alive: Duration::from_secs(60),
         claude_home: home,
         artifacts: false,
+        #[cfg(unix)]
+        protection: None,
         mcp: None,
         provider: None,
     }

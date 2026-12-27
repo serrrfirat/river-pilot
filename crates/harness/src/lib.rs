@@ -38,6 +38,7 @@ pub mod piped;
 pub mod policy;
 mod repetition;
 pub mod responses;
+pub mod sandbox;
 pub mod search;
 pub mod skills;
 #[cfg(unix)]

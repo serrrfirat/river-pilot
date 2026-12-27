@@ -98,7 +98,18 @@ pub(crate) fn spawn(
     events: tokio::sync::mpsc::Sender<river_pilot_harness::Event>,
 ) -> river_pilot_harness::Handle {
     let mcp = mcp_source(core, &start.thread_id, start.read_only);
+    #[cfg(unix)]
+    let protection = crate::sandbox::of(&core.state.root).map(|host| {
+        let (id, read_only) = (start.thread_id.clone(), start.read_only);
+        claude_code::Protection::new(move || {
+            let sign_in = claude_code::default_claude_home()
+                .ok_or_else(|| anyhow::anyhow!("HOME is not set"))?;
+            host.claude(&id, &sign_in, read_only)
+        })
+    });
     let settings = claude_code::Settings {
+        #[cfg(unix)]
+        protection,
         thread_id: start.thread_id,
         cwd: start.cwd,
         program: start.program,

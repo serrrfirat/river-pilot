@@ -7384,7 +7384,8 @@ async fn thread_context(core: &Core, params: &Value) -> Result<Value> {
         core.state.root.join("captures").join(thread_id),
         crate::user_context::skill_roots(),
         Vec::new(),
-    );
+    )
+    .sandboxed(crate::sandbox::for_thread(core, thread_id));
     let discovery =
         river_pilot_harness::ops::Executor::discover(&executor, Path::new(&thread.cwd)).await?;
     let skills = river_pilot_harness::skills::with_optional(discovery.skills, &optional)?;

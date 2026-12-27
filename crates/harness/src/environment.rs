@@ -1871,12 +1871,22 @@ fn make_grouped_cmd(p: &Path) -> Grouped {
     Grouped::new(p)
 }
 
+/// River Pilot's own `program` in a sandbox, on a computer that has them on
+/// (`crate::sandbox::own_command`).
+fn own_sandboxed(program: &OsStr, path: Option<&OsStr>) -> Option<Grouped> {
+    let inherited = std::env::var_os("PATH").unwrap_or_default();
+    crate::sandbox::own_command(program, path.unwrap_or(&inherited))
+}
+
 async fn build_grouped_async(
     program: &OsStr,
     path: Option<&OsStr>,
     path_override: Option<&OsStr>,
 ) -> Result<Grouped> {
     let effective_path = path_override.or(path);
+    if let Some(sandboxed) = own_sandboxed(program, effective_path) {
+        return Ok(sandboxed);
+    }
     if let Some(pinned) = resolve_pinned_program(program, path, path_override)? {
         #[cfg(target_os = "linux")]
         let ruleset = prepare_linux_landlock_ruleset_async(program).await?;
@@ -1903,6 +1913,9 @@ fn build_grouped_blocking(
     path_override: Option<&OsStr>,
 ) -> Result<Grouped> {
     let effective_path = path_override.or(path);
+    if let Some(sandboxed) = own_sandboxed(program, effective_path) {
+        return Ok(sandboxed);
+    }
     if let Some(pinned) = resolve_pinned_program(program, path, path_override)? {
         #[cfg(target_os = "linux")]
         let ruleset = prepare_linux_landlock_ruleset_blocking(program)?;

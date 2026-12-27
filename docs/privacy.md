@@ -287,7 +287,8 @@ nothing, and nothing is asked once setup is done.
 **Delete all local history…**, under **Settings → Privacy → Delete**,
 deletes from this computer only: every thread and its transcript, the
 search index, captured tool output, attachments, composer drafts, Daily,
-memory, the simulator tool's screenshots, the copies of the store River Pilot
+memory, the simulator tool's screenshots, the home folders of
+[protected threads](sandbox.md), the copies of the store River Pilot
 set aside (when restoring a snapshot or moving the Mac app's old store,
 and that old store's own copy), and River Pilot's archive files (each thread's
 directory and each document's Markdown export in the archive folder; the

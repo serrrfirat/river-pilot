@@ -1701,7 +1701,7 @@ impl Agent {
         } else {
             shape.memory
         };
-        let host_instructions = build_host_instructions(
+        let mut host_instructions = build_host_instructions(
             session_profile
                 .as_ref()
                 .and_then(|profile| profile.host_instructions.clone()),
@@ -1716,6 +1716,10 @@ impl Agent {
                 .filter(|_| !restricted)
                 .map(|source| (thread.id.as_str(), source.thread_id.as_str())),
         );
+        if let Some(note) = crate::sandbox::note(core) {
+            host_instructions.push('\n');
+            host_instructions.push_str(note);
+        }
         let mut budget = compaction_budget(thread, window, config);
         // A provider can advertise a window smaller than the configured
         // output reserve. Don't compact on every turn before the first token.
@@ -1819,7 +1823,8 @@ impl Agent {
                 Some(dir)
             }
         })
-        .isolated(river_pilot_harness::isolation::shared());
+        .isolated(river_pilot_harness::isolation::shared())
+        .sandboxed(crate::sandbox::for_thread(core, &thread.id));
         if external_team {
             local_executor = local_executor
                 .with_confined_workspace(session_cwd.clone(), vec![core.state.root.clone()])?;
@@ -3662,6 +3667,11 @@ impl Host for RiverPilotHost {
         let Some(file) = &thread.instructions_file else {
             return Ok(Some(thread.instructions));
         };
+        // The file is where a protected thread can make it lead anywhere, so
+        // what it last said stays.
+        if crate::sandbox::note(&self.core).is_some() {
+            return Ok(Some(thread.instructions));
+        }
         let text = crate::instructions::read(&thread, file)?;
         if text != thread.instructions {
             let mirrored = self
@@ -3896,6 +3906,11 @@ impl Host for RiverPilotHost {
             SESSION.scope((self.thread_id.clone(), self.epoch, session), async move {
                 if self.is_fenced() {
                     bail!("This session was killed; the tool call did not run");
+                }
+                if let Some(reason) =
+                    crate::sandbox::refuses(&self.core, &self.thread_id, name, &arguments).await?
+                {
+                    bail!("{reason}");
                 }
                 if !self.memory_agent
                     && !restricted_plugins

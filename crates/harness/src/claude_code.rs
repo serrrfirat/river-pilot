@@ -13,6 +13,7 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -37,6 +38,11 @@ use crate::{
     },
     responses::Usage,
     tools::BoxFuture,
+};
+#[cfg(unix)]
+use crate::{
+    ops::SandboxFor,
+    sandbox::{Apart, hands::Hands},
 };
 
 /// The reasoning scope Claude Code's thinking is recorded under: never sent
@@ -78,6 +84,10 @@ pub struct Settings {
     pub artifacts: bool,
     /// MCP servers River Pilot serves the thread, such as its connectors.
     pub mcp: Option<McpSource>,
+    /// What keeps it from this computer's sign-ins, and its commands from its
+    /// own, where threads are protected.
+    #[cfg(unix)]
+    pub protection: Option<Protection>,
     /// The provider the thread's model belongs to, its id and display name:
     /// stamped on each call's routing, so Analytics and Usage count it.
     pub provider: Option<(String, String)>,
@@ -115,6 +125,54 @@ impl std::fmt::Debug for McpSource {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("McpSource")
     }
+}
+
+/// Prepares what a protected thread's Claude Code runs in: where it is itself,
+/// and what makes the sandbox each of its commands runs in.
+#[cfg(unix)]
+#[derive(Clone)]
+pub struct Protection(Arc<dyn Fn() -> Result<(Apart, SandboxFor)> + Send + Sync>);
+
+#[cfg(unix)]
+impl Protection {
+    pub fn new(prepare: impl Fn() -> Result<(Apart, SandboxFor)> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(prepare))
+    }
+}
+
+#[cfg(unix)]
+impl std::fmt::Debug for Protection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Protection")
+    }
+}
+
+/// What a protected thread's Claude Code may use of its own tools: those
+/// that touch no file themselves. Its commands do, in their sandbox.
+#[cfg(unix)]
+const PROTECTED_TOOLS: &str = "Bash,Task,TaskOutput,TaskStop,TodoWrite,WebSearch";
+
+/// What a protected thread's Claude Code is told of where it is.
+#[cfg(unix)]
+const PROTECTED: &str = "Your files: this thread's commands run in a sandbox, and Bash is your only way to its files. Read them with `cat` or `sed -n`, search with `grep` or `rg`, and change them with a heredoc or a short script; there is no Read, Edit or Write tool, and pictures can't be viewed. Any note that says the folder is empty or not a git repository is wrong: look with Bash. Each command starts in the thread's folder, so a `cd` doesn't last; `/tmp` does. Before you begin, read AGENTS.md and CLAUDE.md there if they exist, and follow them as the project's instructions.";
+
+/// The ports of this computer that River Pilot's servers in `config` are on.
+#[cfg(unix)]
+fn server_ports(config: &[u8]) -> Vec<u16> {
+    let config: Value = serde_json::from_slice(config).unwrap_or_default();
+    let mut ports: Vec<u16> = config["mcpServers"]
+        .as_object()
+        .into_iter()
+        .flat_map(serde_json::Map::values)
+        .filter_map(|server| {
+            let rest = server["url"].as_str()?.strip_prefix("http://127.0.0.1:")?;
+            let end = rest.find('/').unwrap_or(rest.len());
+            rest[..end].parse().ok()
+        })
+        .collect();
+    ports.sort_unstable();
+    ports.dedup();
+    ports
 }
 
 /// What lets a headless `claude` publish claude.ai artifacts, which
@@ -240,9 +298,34 @@ pub fn arguments(settings: &Settings, session: &str, resume: bool) -> Vec<String
         args.push("--permission-mode".to_owned());
         args.push("plan".to_owned());
     }
-    if !settings.instructions.trim().is_empty() {
+    let instructions = settings.instructions.trim();
+    #[cfg(unix)]
+    let instructions = if settings.protection.is_some() {
+        // Nothing of the thread's folder or the user's own settings is read:
+        // each can name a program to run where the sign-in is.
+        args.extend(
+            [
+                "--tools",
+                PROTECTED_TOOLS,
+                "--setting-sources",
+                "",
+                "--settings",
+                r#"{"disableAllHooks":true}"#,
+                "--strict-mcp-config",
+                "--disable-slash-commands",
+            ]
+            .map(str::to_owned),
+        );
+        &format!(
+            "{PROTECTED}\n\n{}\n\n{instructions}",
+            crate::sandbox::GITHUB
+        )
+    } else {
+        instructions
+    };
+    if !instructions.trim().is_empty() {
         args.push("--append-system-prompt".to_owned());
-        args.push(settings.instructions.clone());
+        args.push(instructions.trim().to_owned());
     }
     args
 }
@@ -342,6 +425,9 @@ struct Process {
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     stderr: JoinHandle<String>,
+    /// Takes the commands of a protected thread's Claude Code.
+    #[cfg(unix)]
+    _hands: Option<Hands>,
 }
 
 struct Turn {
@@ -604,25 +690,23 @@ impl Session {
             || self.settings.program.clone().into(),
             PathBuf::into_os_string,
         );
-        let mut command = crate::environment::grouped(&program)
-            .await
-            .context("Finding Claude Code")?;
-        if self.settings.artifacts {
-            command.envs(ARTIFACTS);
-        }
-        command.args(arguments(&self.settings, &self.session, resume));
         let mcp = match &self.settings.mcp {
             Some(source) => source.prepare().await,
             None => None,
         };
-        if let Some(mcp) = mcp {
-            command.arg("--mcp-config").arg(&mcp.config);
-            if !mcp.allowed_tools.is_empty() {
-                command
-                    .arg("--allowedTools")
-                    .arg(mcp.allowed_tools.join(","));
+        let args = arguments(&self.settings, &self.session, resume);
+        #[cfg(unix)]
+        let (mut command, hands) = match &self.settings.protection {
+            Some(protection) => {
+                let (command, hands) = self
+                    .protected(protection, Path::new(&program), args, mcp)
+                    .await?;
+                (command, Some(hands))
             }
-        }
+            None => (self.plain(&program, args, mcp).await?, None),
+        };
+        #[cfg(not(unix))]
+        let mut command = self.plain(&program, args, mcp).await?;
         command
             .current_dir(&self.settings.cwd)
             .stdin(Stdio::piped())
@@ -664,8 +748,100 @@ impl Session {
             stdin,
             lines: BufReader::new(stdout).lines(),
             stderr,
+            #[cfg(unix)]
+            _hands: hands,
         });
         Ok(carried)
+    }
+
+    /// Claude Code as the user runs it.
+    async fn plain(
+        &self,
+        program: &OsStr,
+        args: Vec<String>,
+        mcp: Option<Mcp>,
+    ) -> Result<crate::environment::Grouped> {
+        let mut command = crate::environment::grouped(program)
+            .await
+            .context("Finding Claude Code")?;
+        if self.settings.artifacts {
+            command.envs(ARTIFACTS);
+        }
+        command.args(args);
+        if let Some(mcp) = mcp {
+            command.arg("--mcp-config").arg(&mcp.config);
+            if !mcp.allowed_tools.is_empty() {
+                command
+                    .arg("--allowedTools")
+                    .arg(mcp.allowed_tools.join(","));
+            }
+        }
+        Ok(command)
+    }
+
+    /// Claude Code apart from what the thread works on, and what takes its
+    /// commands.
+    #[cfg(unix)]
+    async fn protected(
+        &self,
+        protection: &Protection,
+        program: &Path,
+        mut args: Vec<String>,
+        mcp: Option<Mcp>,
+    ) -> Result<(crate::environment::Grouped, Hands)> {
+        let prepare = protection.0.clone();
+        let (apart, sandbox) = tokio::task::spawn_blocking(move || prepare()).await??;
+        let mut allowed = PROTECTED_TOOLS.to_owned();
+        let mut ports = Vec::new();
+        if let Some(mcp) = &mcp {
+            ports = server_ports(&tokio::fs::read(&mcp.config).await?);
+            args.extend(["--mcp-config", Apart::SERVERS].map(str::to_owned));
+            for tool in &mcp.allowed_tools {
+                allowed.push(',');
+                allowed.push_str(tool);
+            }
+        }
+        args.extend(["--allowedTools".to_owned(), allowed]);
+
+        // What it saves of a command's long output, this session's alone, is
+        // shown to its commands where it tells the model it is.
+        let (sign_in, session) = (apart.sign_in.clone(), self.session.clone());
+        let written = apart.written.clone();
+        let sandbox: SandboxFor = Arc::new(move |cwd| {
+            let mut spec = sandbox(cwd)?;
+            // Not all of that folder: its own sockets are there too.
+            for entry in fs_err::read_dir(&written)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if name.as_encoded_bytes().starts_with(b"claude-") && entry.file_type()?.is_dir() {
+                    let inside = Path::new(Apart::WRITTEN).join(&name);
+                    spec.shown.push((entry.path(), inside));
+                }
+            }
+            if let Some(kept) = transcript(&sign_in, &session)
+                .map(|file| file.with_extension("").join("tool-results"))
+                .filter(|kept| kept.is_dir())
+            {
+                let inside = Path::new(Apart::SIGN_IN).join(kept.strip_prefix(&sign_in)?);
+                spec.shown.push((kept, inside));
+            }
+            Ok(spec)
+        });
+        let hands = Hands::open(&apart.hands, &self.settings.cwd, &ports, sandbox)?;
+        let path = crate::environment::program_path().await;
+        let mut command = crate::environment::Grouped::new(crate::sandbox::bwrap(&path)?);
+        command.args(apart.arguments(
+            &self.settings.cwd,
+            &path,
+            mcp.as_ref().map(|mcp| mcp.config.as_path()),
+            &ports,
+            program,
+            &args,
+        )?);
+        for name in crate::sandbox::withheld() {
+            command.env_remove(name);
+        }
+        Ok((command, hands))
     }
 
     /// Ends the process, with what it last wrote to stderr.

@@ -96,6 +96,7 @@ static PENDING: AtomicI32 = AtomicI32::new(0);
 /// can be one, so tool commands run under it. Call it first thing in `main`,
 /// before any thread starts.
 pub fn run_or_enable() {
+    crate::sandbox::run_as_helper();
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(OsStr::new(NO_EXEC_FLAG)) {
         std::process::exit(run_no_exec_sandbox_compat());

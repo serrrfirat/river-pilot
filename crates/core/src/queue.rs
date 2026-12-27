@@ -698,7 +698,8 @@ fn peer_skills(core: &Core, id: &str) -> Result<Vec<Skill>> {
         state.root.join("captures").join(id),
         crate::user_context::skill_roots(),
         Vec::new(),
-    );
+    )
+    .sandboxed(crate::sandbox::for_thread(core, id));
     let discovery = executor.discover_sync(std::path::Path::new(&thread.cwd))?;
     Ok(
         river_pilot_harness::skills::with_optional(discovery.skills, &optional)?

@@ -20,7 +20,9 @@ you can also run `install.sh` there
 ([details](daemon-and-cli.md#daemon-as-a-systemd-service)).
 
 The host's threads then show beside your own, and a thread you start there
-runs there, in that machine's folders, with its tools and credentials.
+runs there, in that machine's folders, with its tools and credentials. On a
+server you can keep those credentials from its threads:
+[Protected threads](sandbox.md).
 
 ## How hosts link
 

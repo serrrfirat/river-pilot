@@ -33,6 +33,8 @@
 ## Your machines
 
 - [Hosts](hosts.md): link servers and other machines, and run threads on them
+- [Protected threads](sandbox.md): keep a server's keys from its threads, and
+  let them use GitHub all the same
 - [The daemon and the CLI](daemon-and-cli.md): `river-pilot-daemon`, the `river-pilot`
   command line, events from scripts, and `river-pilot://` links
 - [Use River Pilot from your phone](use-river-pilot-from-your-phone.md), and

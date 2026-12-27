@@ -383,6 +383,7 @@ mod repo_urls_tests;
 mod reset_fs;
 #[cfg(test)]
 mod reviewer_tests;
+pub mod sandbox;
 pub(crate) mod saved_listing;
 pub mod schedules;
 #[cfg(test)]
