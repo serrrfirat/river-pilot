@@ -48,10 +48,31 @@ thread gets only the answer.
    bwrap --unshare-user --ro-bind / / true && echo works
    ```
 
-   On Ubuntu 24.04 and later, AppArmor refuses this until a profile allows
-   `/usr/bin/bwrap` to use `userns`. A hardened systemd unit has to leave user
-   namespaces alone: no `RestrictNamespaces=`, `PrivateUsers=`,
-   `ProtectProc=`, `ProtectKernelTunables=` or `ProcSubset=`.
+   On Ubuntu 24.04 and later, AppArmor refuses this until a profile allows it,
+   such as `/etc/apparmor.d/bwrap`, loaded with `sudo apparmor_parser -r`:
+
+   ```
+   abi <abi/4.0>,
+   include <tunables/global>
+   profile bwrap /usr/bin/bwrap flags=(unconfined) {
+     userns,
+   }
+   ```
+
+   A hardened systemd unit also has to leave three things open. The rest of a
+   usual lockdown can stay (`NoNewPrivileges=`, `ProtectSystem=strict`,
+   `PrivateDevices=`, an empty `CapabilityBoundingSet=` and so on):
+
+   ```ini
+   [Service]
+   RestrictNamespaces=no
+   ProtectKernelTunables=no
+   RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+   ```
+
+   Commands reach the network through the daemon, so the unit and the
+   firewall must let the daemon reach `github.com`, `api.github.com` and the
+   package registries.
 
 2. Make a
    [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new)
