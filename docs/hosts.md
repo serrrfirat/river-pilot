@@ -410,15 +410,24 @@ stops.
 
 ### Continuing a thread in the cloud
 
-In the new app a thread can continue on another computer with its unfinished
-work. **Settings › Computers and phones › Cloud** picks which linked computer
+In the new app any thread can continue on another computer while you use it,
+with its unfinished work. **Settings › Computers and phones › Cloud** picks which linked computer
 is "the cloud"; then **Continue in cloud…** in a thread's menu sends it there,
 **Continue on this Mac…** brings it back, and Start a project asks where the
-first thread runs. Both computers need a build with `thread_carry`.
+first thread runs. Both computers need a build with `thread_move`.
 
-- The thread there has the whole conversation, the same title and its
-  scratchpad. The one here closes and links to it. A turn under way stops
-  first and picks up there; if the thread can't be sent, it resumes here.
+You can also ask the Chief of Staff, or any thread that acts for you: "move
+this to the cloud", "bring the billing work back". It moves a thread or a whole
+project (`warp` op=move) when you ask, not on its own.
+
+- The thread there has the whole conversation, the same title, its scratchpad,
+  artifacts and pull requests, waiting messages, schedules, and **Keep it
+  going**. The one here closes and links to it. A turn under way stops first
+  and picks up there; if the thread can't be sent, it resumes here.
+- The threads working for it move with it, one after the other. One that can't
+  stays and keeps working for it across the two computers. A worker can also
+  move alone, and still reports to the thread that asked. Threads that shared
+  a folder share one there.
 - Commits origin doesn't have and changes not committed yet travel as a Git
   bundle (at most 256 MB), and the changes are uncommitted there too. Nothing
   is pushed.
@@ -428,9 +437,11 @@ first thread runs. Both computers need a build with `thread_carry`.
   clones the repository into `~/Projects` with its own Git sign-in.
 - Ignored files, and files named like keys (`.env`, `*.pem`, `id_ed25519` and
   the like), stay. The dialog names the ones that look like keys.
-- A thread stays when it works for another thread, has open threads of its
-  own, keeps going on its own, has schedules or queued messages, or when its
-  folder isn't in a repository with an origin.
+- A thread stays when it acts for you, when its folder is still being set up,
+  or when that folder isn't in a repository with an origin. What you let it do
+  without asking was for this computer, so it asks again there.
+- The moved thread has a new id. What other threads send to the old one
+  reaches it.
 
 ### Schedules on other hosts
 

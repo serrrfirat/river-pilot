@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { act as react, type ReactElement } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, workflow } from '../src/api';
+import { composerDraft } from '../src/composerDrafts';
 import { DaemonCapabilities } from '../src/hooks';
 import { setHostsForTest, type HostLink } from '../src/hosts';
 import { SettingsContext } from '../src/next/settings/parts';
@@ -26,7 +26,7 @@ vi.mock('../src/api', async (original) => ({
   workflow: vi.fn(async () => null),
 }));
 
-const OWN = ['thread_carry'];
+const OWN = ['thread_move'];
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
@@ -59,7 +59,7 @@ const server = (patch: Partial<HostLink> = {}): HostLink => ({
   id: 'server-id',
   name: 'server',
   state: 'connected',
-  daemon: { os: 'linux', capabilities: ['thread_carry'] },
+  daemon: { os: 'linux', capabilities: ['thread_move'] },
   ...patch,
 });
 
@@ -117,6 +117,7 @@ it('continues a working thread in the cloud, says what goes along, and has it go
     unpushed: 2,
     left: ['.env'],
     leftCount: 1,
+    workers: 2,
   });
   vi.mocked(act).mockImplementation(async (action) =>
     action.action === 'fork_to_host' ? thread('two', { host: 'server-id' }) : null,
@@ -129,6 +130,7 @@ it('continues a working thread in the cloud, says what goes along, and has it go
   expect(sheet).toContain('a/app');
   expect(sheet).toContain('1 changed file not committed yet, 2 commits not pushed yet');
   expect(sheet).toContain('.env');
+  expect(sheet).toContain('2 threads working for it move too');
   expect(sheet).toContain('Its turn stops here and picks up there');
   expect(act).not.toHaveBeenCalled();
 
@@ -140,9 +142,37 @@ it('continues a working thread in the cloud, says what goes along, and has it go
     carry: true,
   });
   expect(currentPlace().route).toEqual({ page: 'thread', id: 'two' });
-  await vi.waitFor(() =>
-    expect(JSON.stringify(vi.mocked(invoke).mock.calls)).toContain('Continue where you left off.'),
-  );
+});
+
+it('moves a worker or a thread that keeps going, and says which of its threads stayed', async () => {
+  const one = thread('one', { parent: 'lead', persistent: { tickSecs: 3600 } });
+  setup('server-id', [server()], [one]);
+  vi.mocked(workflow).mockResolvedValue({ repository: 'https://x/y', changed: 0, unpushed: 0 });
+  vi.mocked(act).mockResolvedValue({
+    ...thread('two', { host: 'server-id' }),
+    carried: { along: [], stayed: [{ id: 's', title: 'Docs', why: 'No folder' }] },
+  });
+  await show(<ThreadMenu thread={one} />);
+  await openMenu();
+  await press('Continue in cloud…');
+  await press('Continue in cloud');
+  const sheet = document.querySelector('[role="dialog"]')!.textContent;
+  expect(sheet).toContain('One thread couldn’t move');
+  expect(sheet).toContain('No folder');
+  await press('Open it');
+  expect(currentPlace().route).toEqual({ page: 'thread', id: 'two' });
+});
+
+it('takes words waiting in the message box to where a thread went on, whoever moved it', async () => {
+  const gone = thread('gone', { placement: 'retired', draft: 'half a thought' });
+  const next = thread('next', {
+    host: 'server-id',
+    forkedFrom: { threadId: 'gone', eventSeq: 1, moved: true },
+  });
+  setup('server-id', [server()], [gone, next]);
+  await show(<CarryNote thread={next} />);
+  expect(composerDraft(next).text).toBe('half a thought');
+  expect(composerDraft(gone).text).toBe('');
 });
 
 it('shows the move at once and keeps a refusal in the sheet, to try again', async () => {
@@ -164,12 +194,12 @@ it('shows the move at once and keeps a refusal in the sheet, to try again', asyn
 it('says why a thread can’t go, with nothing to press', async () => {
   const one = thread('one');
   setup('server-id', [server()], [one]);
-  vi.mocked(workflow).mockResolvedValue({ refused: 'It has scheduled work here' });
+  vi.mocked(workflow).mockResolvedValue({ refused: 'It belongs to this computer' });
   await show(<ThreadMenu thread={one} />);
   await openMenu();
   await press('Continue in cloud…');
   const sheet = document.querySelector('[role="dialog"]')!;
-  expect(sheet.textContent).toContain('It has scheduled work here.');
+  expect(sheet.textContent).toContain('It belongs to this computer.');
   expect(sheet.querySelector('.btn.pri')).toBeNull();
 });
 

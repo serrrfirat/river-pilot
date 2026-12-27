@@ -314,7 +314,23 @@ pub async fn import(core: &Core, host: &str, mut manifest: Value) -> Result<Valu
         .map_or_else(|| host.to_owned(), |peer| peer.name.clone());
     let _naming = crate::worktree_cleanup::NAMING.lock().await;
     let mut landing = landing(core, &manifest, &name).await;
-    let bundle = manifest["carry"]["bundle"].take();
+    let carried = manifest["carry"].take();
+    let bundle = &carried["bundle"];
+    for before in carried["lineage"].as_array().into_iter().flatten() {
+        // One of the threads it was closed here when it left; whatever a cut
+        // short goodbye left of it is what comes back now.
+        let mut store = core.state.store.lock();
+        if let Some(before) = before
+            .as_str()
+            .map(|id| store.find_thread(id))
+            .transpose()?
+            .flatten()
+            && store.owns(&before)
+            && before.placement == crate::model::Placement::Retired
+        {
+            store.strip(&before.id)?;
+        }
+    }
     manifest["details"]["thread"]["setup"] = json!(Setup {
         state: SetupState::Failed,
         detail: landing.setup.detail.clone(),
@@ -358,6 +374,18 @@ pub async fn import(core: &Core, host: &str, mut manifest: Value) -> Result<Valu
         }
         _ => return Ok(json!({"outcome": outcome, "thread": thread})),
     };
+    let thread = if carried["from"].is_string() {
+        if let Err(error) = crate::carry::arrive(core, host, &thread.id, &carried) {
+            crate::errors::report(
+                core,
+                Some(&thread.id),
+                &format!("This thread moved here, but did not go on by itself: {error:#}"),
+            );
+        }
+        core.state.store.lock().thread(&thread.id)?
+    } else {
+        thread
+    };
     if let Err(error) = crate::warps::emit_threads(core, std::slice::from_ref(&thread)) {
         tracing::warn!(thread = %thread.id, error = %format!("{error:#}"), "an imported thread's worktree setup started but the UI was not told");
     }
@@ -396,6 +424,22 @@ async fn landing(core: &Core, manifest: &Value, sender: &str) -> Landing {
         },
         intent: None,
     };
+    if let Some(first) = manifest["carry"]["beside"].as_str() {
+        return match crate::carry::beside(core, first) {
+            Ok(Some(intent)) => {
+                let detail = "Waiting for the folder it shares with another thread".to_owned();
+                Landing {
+                    setup: preparing(detail.clone()),
+                    intent: Some((intent, detail)),
+                }
+            }
+            Ok(None) => failed(
+                "The thread it shares a folder with is not here; choose a workspace".to_owned(),
+                None,
+            ),
+            Err(error) => failed(format!("{error:#}"), None),
+        };
+    }
     let origin = &manifest["workspaceOrigin"];
     let Some(url) = origin["url"].as_str() else {
         let cwd = manifest["details"]["thread"]["cwd"]

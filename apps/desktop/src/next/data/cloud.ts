@@ -6,19 +6,18 @@ import { DaemonCapabilities } from '../../hooks';
 import { isLocal, useHostDirectory, type HostLink, type HostsState } from '../../hosts';
 import { isMac } from '../../keys';
 import { report } from '../../report';
-import { busyStatus } from '../../threadMenu';
 import type { Thread } from '../../types';
 import { createThread, send, type NewThread } from './actions';
 import { appStore, showProvisional, useApp } from './store';
 
 /**
  * "The cloud" is a computer the user picked in Settings from the ones this one links to. A thread
- * continues there, or comes back, as a copy that goes on under the same name with its unfinished
- * work, while the one it came from closes (`crates/core/src/carry.rs`).
+ * continues there, or comes back, under the same name with its unfinished work, its schedules and
+ * the threads working for it, while the one it came from closes (`crates/core/src/carry.rs`).
  */
 
-/** What both computers must run to carry a thread with its work. */
-const CARRY = 'thread_carry';
+/** What both computers must run to carry a thread with everything it is. */
+const CARRY = 'thread_move';
 
 /** A computer a thread can continue on. */
 export interface Destination {
@@ -106,29 +105,45 @@ export interface CarryPreview {
   /** Files that stay because they are named like keys, the first few. */
   left?: string[];
   leftCount?: number;
+  /** Open threads working for it, which move with it. */
+  workers?: number;
+}
+
+/** What became of the threads working for one that moved. */
+export interface Carried {
+  along: { id: string; title: string; was: string }[];
+  /** Those that could not go; they keep working for it from where they are. */
+  stayed: { id: string; title: string; why: string }[];
 }
 
 export const previewCarry = (thread: Pick<Thread, 'id'>) =>
   workflow<CarryPreview>(thread.id, 'carry_preview');
 
-/** Said to a thread whose turn stopped to move, once it is there. */
-const GO_ON = 'Continue where you left off.';
+/** Moves words waiting in the message box of `from`, which closed, to `to`, where it goes on. */
+export function bringDraft(from: Pick<Thread, 'id' | 'draft'>, to: Pick<Thread, 'id' | 'draft'>) {
+  const { text } = composerDraft(from);
+  if (!text.trim() || composerDraft(to).text) return;
+  updateComposerDraft(to.id, (current) => ({ ...current, text }));
+  updateComposerDraft(from.id, (current) => ({ ...current, text: '' }));
+}
 
 /**
- * Carries `thread` to the computer `host` and closes it where it was. A turn under way picks up
- * there, and words waiting in the message box go along. Resolves the thread that goes on.
+ * Carries `thread`, and the threads working for it, to the computer `host` and closes them where
+ * they were. A turn under way picks up there by itself. Resolves the thread that goes on.
  */
-export async function carryThread(thread: Thread, host: string): Promise<Thread> {
-  const working = busyStatus(thread.status);
-  const created = await act<Thread>({ action: 'fork_to_host', id: thread.id, host, carry: true });
+export async function carryThread(
+  thread: Thread,
+  host: string,
+): Promise<{ created: Thread; carried?: Carried }> {
+  const { carried, ...created } = await act<Thread & { carried?: Carried }>({
+    action: 'fork_to_host',
+    id: thread.id,
+    host,
+    carry: true,
+  });
   showProvisional({ ...created, provisional: undefined });
-  const draft = composerDraft(thread);
-  if (draft.text) {
-    composerDraft(created);
-    updateComposerDraft(created.id, (current) => ({ ...current, text: draft.text }));
-  }
-  if (working) void send(created, GO_ON).catch((error: unknown) => report(error, created.id));
-  return created;
+  bringDraft(thread, created);
+  return { created, carried };
 }
 
 /**
@@ -155,7 +170,7 @@ export async function startInCloud(
         effort: thread.effort,
         contextWindow,
       });
-    there = await carryThread(thread, host);
+    there = (await carryThread(thread, host)).created;
   } catch (error) {
     void drop();
     throw error;

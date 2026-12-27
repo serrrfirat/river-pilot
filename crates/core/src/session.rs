@@ -565,6 +565,10 @@ impl Request {
         }
         std::time::Duration::from_secs(match self {
             Self::ItemsSince { .. } | Self::ImportThread { .. } | Self::HandoffOffer { .. } => 300,
+            // A captain's threads go with it, one after the other.
+            Self::Act {
+                action: crate::action::Action::ForkToHost { carry: true, .. },
+            } => 1800,
             Self::Act {
                 action: crate::action::Action::ForkToHost { .. },
             } => 330,

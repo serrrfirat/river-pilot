@@ -782,7 +782,7 @@ function cloudScene(): Scene {
   const batch = base.commands.rows as Batch;
   const config = { ...snapshot.config, cloud: { host: 'box-host' } };
   const attach = base.backend.attach as typeof recorded.backend.attach;
-  const capabilities = [...attach.daemon.capabilities, 'thread_carry'];
+  const capabilities = [...attach.daemon.capabilities, 'thread_move'];
   const gone = snapshot.threads.find((thread) => thread.title === 'Fix formatDuration rounding')!;
   const next = snapshot.threads.find((thread) => thread.title === 'Triage the flaky checkout e2e')!;
   const carried = (thread: Thread): Thread =>
@@ -795,6 +795,7 @@ function cloudScene(): Scene {
     repository: 'https://github.com/example/tidewatch',
     changed: 3,
     unpushed: 2,
+    workers: 2,
     left: ['.env', 'certs/dev.pem'],
     leftCount: 2,
   };

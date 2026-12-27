@@ -519,6 +519,11 @@ pub const THREAD_HANDOFF: &str = "thread_handoff";
 /// one so carried, cloning the repository when it has no checkout of it.
 pub const THREAD_CARRY: &str = "thread_carry";
 
+/// A daemon capability: it takes a carried thread with everything it is (its
+/// records, messages, schedules and place among other threads), and answers
+/// the `moved` peer event that tells it a thread goes on under another id.
+pub const THREAD_MOVE: &str = "thread_move";
+
 /// A daemon capability: it persists, validates, and enforces extension-owned
 /// `Thread.flags` on `set_flag`, `create`, `import`, remote `warp spawn`, and
 /// `fork_to_host`.
@@ -669,12 +674,13 @@ pub const TEAM_SHARING_PEERS: &str = "team_sharing_peers";
 
 /// Capabilities that require a mutual `Actor::Peer` session and are withheld
 /// from one-way shared-daemon client links.
-pub const PEER_ONLY_CAPABILITIES: [&str; 14] = [
+pub const PEER_ONLY_CAPABILITIES: [&str; 15] = [
     ATTACHMENT_SLICE,
     HOST_RUN,
     ROOT_WARP_MOVES,
     THREAD_HANDOFF,
     THREAD_CARRY,
+    THREAD_MOVE,
     PEER_ANSWER,
     PEER_AGENT_READS,
     PHONE_PAIR_OFFER,

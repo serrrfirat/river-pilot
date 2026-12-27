@@ -2304,6 +2304,18 @@ pub(crate) async fn manifest_for_host(
     .context("Fork for another host worker failed")?
 }
 
+/// Runs `read` on a connection of its own, so reading a whole thread holds
+/// up no other.
+pub(crate) async fn read_apart<T: Send + 'static>(
+    core: &Core,
+    read: impl FnOnce(&Store) -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let connection = ForkConnection::of(core)?;
+    tokio::task::spawn_blocking(move || read(&connection.open()?))
+        .await
+        .context("Reading a thread apart failed")?
+}
+
 pub(crate) fn announce(core: &Core, thread: &Thread) -> Result<()> {
     let deleted = {
         let _order = crate::warps::ANNOUNCE.lock();

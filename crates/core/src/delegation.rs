@@ -593,6 +593,8 @@ impl Store {
         from: &str,
         event: &PeerEvent,
     ) -> Result<()> {
+        // One sent before the recipient moved to another computer follows it.
+        let recipient = &self.went_on(recipient)?;
         self.writable(recipient)?;
         self.atomically("insert_peer_event", |store| {
             let conn = &store.conn;

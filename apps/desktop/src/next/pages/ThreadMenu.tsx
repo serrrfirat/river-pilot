@@ -47,12 +47,6 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
   const backBlocked = useBackBlocked(thread);
   const carries = useCarries();
   const going = local ? cloud : { id: selfId, name: thisComputer(), blocked: backBlocked };
-  // A thread others here lean on stays; the sheet says any other reason.
-  const stays = worker
-    ? 'Not while it works for another thread'
-    : thread.persistent
-      ? 'Not while it keeps going on its own'
-      : undefined;
 
   const run = (work: () => unknown) => {
     setOpen(false);
@@ -112,9 +106,8 @@ export function ThreadMenu({ thread }: { thread: Thread }) {
           {carries && !closed && !thread.delegate && (
             <Item
               icon={local ? 'cloud' : 'laptop'}
-              disabled={!made || !!stays || !!going?.blocked}
+              disabled={!made || !!going?.blocked}
               note={
-                stays ??
                 going?.blocked ??
                 (!going
                   ? 'Choose your cloud in Settings first'

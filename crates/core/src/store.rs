@@ -1433,6 +1433,7 @@ impl Store {
             CREATE INDEX IF NOT EXISTS threads_reminder_until ON threads(json_extract(body,'$.reminder.until')) WHERE json_extract(body,'$.reminder.until') IS NOT NULL;
             CREATE INDEX IF NOT EXISTS threads_schedule_due ON threads(json_extract(body,'$.scheduleDue')) WHERE json_extract(body,'$.scheduleDue') IS NOT NULL;
             CREATE INDEX IF NOT EXISTS threads_nudge_due ON threads(json_extract(body,'$.nudge.due')) WHERE json_extract(body,'$.nudge.due') IS NOT NULL;
+            CREATE INDEX IF NOT EXISTS threads_moved_from ON threads(json_extract(body,'$.forkedFrom.threadId')) WHERE json_extract(body,'$.forkedFrom.moved')=1;
             CREATE INDEX IF NOT EXISTS threads_deleted ON threads(id) WHERE json_extract(body,'$.deleted')=1;
             CREATE INDEX IF NOT EXISTS threads_unread ON threads(id) WHERE json_extract(body,'$.unread')=1 AND json_extract(body,'$.placement')!='retired';
             CREATE INDEX IF NOT EXISTS threads_flagged ON threads(id) WHERE json_type(body,'$.flags')='array' AND json_array_length(body,'$.flags')>0;

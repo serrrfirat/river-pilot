@@ -7,6 +7,7 @@ import {
   carryThread,
   previewCarry,
   thisComputer,
+  type Carried,
   type CarryPreview,
   type Destination,
 } from '../data/cloud';
@@ -54,6 +55,8 @@ export function CarrySheet({
   const [preview, setPreview] = useState<CarryPreview | null>(null);
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState('');
+  /** It moved, but some of the threads working for it could not. */
+  const [split, setSplit] = useState<{ id: string; stayed: Carried['stayed'] } | null>(null);
   const shown = useRef(true);
   useEffect(() => {
     shown.current = true;
@@ -80,8 +83,9 @@ export function CarrySheet({
     setMoving(true);
     setError('');
     carryThread(thread, to.id).then(
-      (created) => {
+      ({ created, carried }) => {
         if (!shown.current) return;
+        if (carried?.stayed.length) return setSplit({ id: created.id, stayed: carried.stayed });
         close();
         go({ page: 'thread', id: created.id }, { replace: true });
       },
@@ -95,6 +99,8 @@ export function CarrySheet({
   };
   const left = preview?.left ?? [];
   const more = (preview?.leftCount ?? left.length) - 3;
+  const workers = preview?.workers ?? 0;
+  if (split) return <Split place={place} {...split} close={close} />;
   return (
     <Sheet
       title={back ? `Continue on ${place}?` : 'Continue in cloud?'}
@@ -125,6 +131,11 @@ export function CarrySheet({
             >
               {left.slice(0, 3).join(', ')}
               {more > 0 && ` and ${more} more`}
+            </Line>
+          )}
+          {workers > 0 && (
+            <Line term="With it">
+              {count(workers, 'thread')} working for it {workers === 1 ? 'moves' : 'move'} too
             </Line>
           )}
           {busy && <Line term="Right now">Its turn stops here and picks up there</Line>}
@@ -159,6 +170,57 @@ export function CarrySheet({
             {moving ? `Sending to ${place}…` : back ? `Continue on ${place}` : 'Continue in cloud'}
           </button>
         )}
+      </footer>
+    </Sheet>
+  );
+}
+
+/** The thread moved without some of the threads working for it: which, and why. */
+function Split({
+  place,
+  id,
+  stayed,
+  close,
+}: {
+  place: string;
+  id: string;
+  stayed: Carried['stayed'];
+  close(): void;
+}) {
+  return (
+    <Sheet
+      title={`It continues on ${place}`}
+      about={
+        stayed.length === 1
+          ? 'One thread couldn’t move. It keeps working for it from where it is.'
+          : `${stayed.length} threads couldn’t move. They keep working for it from where they are.`
+      }
+      className="sm"
+      close={close}
+    >
+      <dl className="cy-rows">
+        {stayed.map((each) => (
+          <Line key={each.id} term={each.title}>
+            {each.why}
+          </Line>
+        ))}
+      </dl>
+      <footer className="sh-f">
+        <span />
+        <button className="btn ghost" type="button" onClick={close}>
+          Close
+        </button>
+        <button
+          className="btn pri"
+          type="button"
+          data-first
+          onClick={() => {
+            close();
+            go({ page: 'thread', id }, { replace: true });
+          }}
+        >
+          Open it
+        </button>
       </footer>
     </Sheet>
   );

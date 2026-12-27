@@ -9,14 +9,24 @@
 //! repository first when it has none, and leaves the uncommitted changes
 //! uncommitted. Files named like keys or credentials stay behind, and the
 //! preview names them.
+//!
+//! Everything else goes along too, so it is the thread that moves, under a
+//! new id: its records, waiting messages, schedules and heartbeat, the
+//! requests it is working on, and its place among other threads. The closed
+//! one keeps only its transcript, and each host that has a thread naming it
+//! as parent, captain, caller or watched thread names the new one instead
+//! (`follow`). Threads working for it move with it, one after the other; one
+//! that can't stays and goes on working for it from where it is.
 
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use rusqlite::{OptionalExtension, params};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -26,8 +36,8 @@ use crate::{
     git::SAFE_INSPECT_ARGS,
     link,
     machine::Machine,
-    model::{Placement, Thread, Workspace},
-    store::Store,
+    model::{ForkSource, Placement, Role, Status, Thread, Workspace},
+    store::{Store, rows},
     workflow::{
         enter_worktree_git_mode, inspect_workspace_in_mode, run_raw_with_stdin, run_recreate_git,
         worktree_add_checked,
@@ -47,15 +57,8 @@ const CLONE_LIMIT: Duration = Duration::from_secs(15 * 60);
 const LISTED: usize = 20;
 
 /// Why `thread` cannot be carried now, for the user.
-fn refusal(store: &Store, thread: &Thread) -> Result<Option<&'static str>> {
-    let open_children = || -> Result<bool> {
-        Ok(store.threads()?.iter().any(|child| {
-            child.parent.as_deref() == Some(&thread.id)
-                && child.placement != Placement::Retired
-                && !child.deleted
-        }))
-    };
-    Ok(if !store.owns(thread) {
+fn refusal(store: &Store, thread: &Thread) -> Option<&'static str> {
+    if !store.owns(thread) {
         Some("It runs on another computer")
     } else if thread.placement == Placement::Retired {
         Some("It is closed")
@@ -65,19 +68,40 @@ fn refusal(store: &Store, thread: &Thread) -> Result<Option<&'static str>> {
         Some("It acts for you on this computer")
     } else if thread.memory_agent || thread.publication.is_some() || thread.published.is_some() {
         Some("It belongs to this computer")
-    } else if thread.parent.is_some() {
-        Some("It works for another thread here")
-    } else if thread.persistent.is_some() {
-        Some("It keeps going on its own here. Turn off Keep it going first")
-    } else if !thread.schedules.is_empty() {
-        Some("It has scheduled work here. Remove the schedule first")
-    } else if open_children()? {
-        Some("Threads it started are still open here. Close them first")
-    } else if !store.queued(Some(&thread.id))?.is_empty() {
-        Some("Messages are waiting in it. Send or remove them first")
     } else {
         None
-    })
+    }
+}
+
+/// The open threads here that work for thread `id`, directly or through
+/// another, each after the one it works for.
+fn workers(store: &Store, id: &str) -> Result<Vec<Thread>> {
+    let mut open: Vec<Thread> = store
+        .threads()?
+        .into_iter()
+        .filter(|thread| {
+            thread.id != id
+                && store.owns(thread)
+                && thread.placement != Placement::Retired
+                && !thread.deleted
+                && !thread.delegate
+        })
+        .collect();
+    let mut leaders = vec![id.to_owned()];
+    let mut found = Vec::new();
+    let mut next = 0;
+    while let Some(leader) = leaders.get(next).cloned() {
+        next += 1;
+        let (under, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|thread| {
+            [&thread.parent, &thread.reports_to]
+                .into_iter()
+                .any(|to| to.as_deref() == Some(leader.as_str()))
+        });
+        open = rest;
+        leaders.extend(under.iter().map(|thread| thread.id.clone()));
+        found.extend(under);
+    }
+    Ok(found)
 }
 
 /// A thread's folder as Git on this computer reads it.
@@ -400,10 +424,11 @@ const NO_REPOSITORY: &str =
 /// What carrying thread `id` would take along and what would stay, or why it
 /// can't go. Read from its folder without asking origin, so it answers fast.
 pub async fn preview(core: &Core, id: &str) -> Result<Value> {
-    let (refused, cwd) = {
+    let (refused, cwd, workers) = {
         let store = core.state.store.lock();
         let thread = store.thread(id)?;
-        (refusal(&store, &thread)?, thread.cwd)
+        let refused = refusal(&store, &thread);
+        (refused, thread.cwd, workers(&store, id)?.len())
     };
     if let Some(why) = refused {
         return Ok(json!({"refused": why}));
@@ -429,16 +454,70 @@ pub async fn preview(core: &Core, id: &str) -> Result<Value> {
         "unpushed": unpushed.parse::<u64>().unwrap_or_default(),
         "left": changes.left.iter().take(LISTED).collect::<Vec<_>>(),
         "leftCount": changes.left.len(),
+        "workers": workers,
     }))
 }
 
-/// Carries thread `id` to the linked host `host` and closes it here. Returns
-/// the thread that goes on there, as this daemon holds it. A turn under way
-/// stops first; if the thread then can't go, it picks its work up again here.
+/// The threads being carried now: a second ask for one is refused, or it
+/// would make a second copy.
+static MOVING: parking_lot::Mutex<Vec<String>> = parking_lot::const_mutex(Vec::new());
+
+struct Moving(String);
+
+impl Moving {
+    fn begin(id: &str) -> Result<Self> {
+        let mut moving = MOVING.lock();
+        ensure!(
+            !moving.iter().any(|other| other == id),
+            "It is already moving to another computer"
+        );
+        moving.push(id.to_owned());
+        Ok(Self(id.to_owned()))
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        MOVING.lock().retain(|id| *id != self.0);
+    }
+}
+
+/// Carries thread `id`, and the threads working for it, to the linked host
+/// `host` and closes them here. Returns the thread that goes on there, as
+/// this daemon holds it, with what became of the others in `carried`. A turn
+/// under way stops first and goes on there, or here if the thread can't go.
 pub async fn carry(core: &Core, id: &str, host: &str) -> Result<Value> {
+    let workers = workers(&core.state.store.lock(), id)?;
+    let mut folders = HashMap::new();
+    let (mut created, left) = carry_one(core, id, host, &mut folders).await?;
+    let (mut along, mut stayed) = (Vec::new(), Vec::new());
+    for worker in workers {
+        match Box::pin(carry_one(core, &worker.id, host, &mut folders)).await {
+            Ok((thread, _)) => along.push(json!({
+                "id": thread["id"], "title": worker.title, "was": worker.id,
+            })),
+            Err(error) => stayed.push(json!({
+                "id": worker.id, "title": worker.title, "why": format!("{error:#}"),
+            })),
+        }
+    }
+    created["carried"] = json!({"along": along, "stayed": stayed, "left": left});
+    Ok(created)
+}
+
+/// Carries one thread and returns it with the files that stay behind.
+/// `folders` names, by its folder here, a thread already carried from it:
+/// the two go on sharing one folder there.
+async fn carry_one(
+    core: &Core,
+    id: &str,
+    host: &str,
+    folders: &mut HashMap<String, String>,
+) -> Result<(Value, Value)> {
+    let _moving = Moving::begin(id)?;
     let peer = crate::handoff::target(core, id, host)?;
     ensure!(
-        peer.capability(link::wire::THREAD_CARRY) == Some(true),
+        peer.capability(link::wire::THREAD_MOVE) == Some(true),
         "Update River Pilot on {}: it can’t take a thread’s unfinished work yet",
         peer.name
     );
@@ -446,64 +525,227 @@ pub async fn carry(core: &Core, id: &str, host: &str) -> Result<Value> {
     if let Some(why) = ready["refused"].as_str() {
         bail!("{why}");
     }
-    let working = {
-        let thread = core.state.store.lock().thread(id)?;
-        thread.status.busy() || thread.active_turn
-    };
-    if working {
-        crate::action::stop(core, id).await?;
+    let left = ready["left"].clone();
+    let parked = Parked::park(core, id)?;
+    let sent = async {
+        if parked.working {
+            crate::action::stop(core, id).await?;
+        }
+        send(core, id, &peer, &parked, &left, folders).await
     }
-    let sent = send(core, id, &peer).await;
+    .await;
     let created = match sent {
         Ok(created) => created,
         Err(error) => {
-            if working
-                && let Err(resume) = Box::pin(crate::action::dispatch(
-                    core,
-                    crate::action::Actor::User,
-                    crate::action::Action::Resume {
-                        id: id.to_owned(),
-                        request: Uuid::new_v4().to_string(),
-                    },
-                ))
-                .await
-            {
-                tracing::warn!(thread = %id, error = %format!("{resume:#}"), "a thread that could not be carried did not pick its turn up again");
+            if let Err(error) = parked.unpark(core, id, &peer.name) {
+                crate::errors::report(core, Some(id), &format!("{error:#}"));
             }
             return Err(error);
         }
     };
     // It goes on there whatever happens here: a failed close leaves this one
     // open, which the user can close.
-    if let Err(error) = Box::pin(crate::action::dispatch(
-        core,
-        crate::action::Actor::User,
-        crate::action::Action::SetPlacement {
-            id: id.to_owned(),
-            placement: Placement::Retired,
-        },
-    ))
-    .await
-    {
-        tracing::warn!(thread = %id, error = %format!("{error:#}"), "a carried thread did not close here");
+    if let Err(error) = leave(core, id, &created).await {
+        crate::errors::report(
+            core,
+            None,
+            &format!(
+                "Closing {id}, which was carried to {}: {error:#}",
+                peer.name
+            ),
+        );
     }
-    Ok(created)
+    let there = core
+        .state
+        .store
+        .lock()
+        .thread(created["id"].as_str().unwrap_or_default())?;
+    Ok((json!(there), left))
 }
 
-async fn send(core: &Core, id: &str, peer: &crate::peers::Peer) -> Result<Value> {
+/// A thread held still while it is carried: nothing starts in it, and the
+/// requests it works on are set aside, so stopping its turn reports nothing
+/// to whoever asked.
+struct Parked {
+    /// The turn under way is to go on.
+    working: bool,
+    /// It waits for threads working for it.
+    delegating: bool,
+    /// The user had paused it.
+    paused: bool,
+    /// The open requests, by id, as they were.
+    requests: HashMap<String, Value>,
+}
+
+impl Parked {
+    fn park(core: &Core, id: &str) -> Result<Self> {
+        let mut store = core.state.store.lock();
+        let thread = store.thread(id)?;
+        let open = rows(
+            &store.conn,
+            "SELECT body FROM requests WHERE thread_id=?1 AND json_extract(body,'$.state')='active'",
+            [id],
+        )?;
+        let parked = Self {
+            working: matches!(thread.status, Status::Running | Status::Waiting)
+                || thread.active_turn,
+            delegating: thread.status == Status::Delegating && !thread.active_turn,
+            paused: thread.queue_paused,
+            requests: open
+                .into_iter()
+                .filter_map(|body| Some((body["id"].as_str()?.to_owned(), body)))
+                .collect(),
+        };
+        store.atomically("park_thread", |store| {
+            store.conn.execute(
+                "UPDATE requests SET body=json_set(body,'$.state','completed','$.outcome','moved') WHERE thread_id=?1 AND json_extract(body,'$.state')='active'",
+                [id],
+            )?;
+            store.pause_queue(id)
+        })?;
+        Ok(parked)
+    }
+
+    /// Puts the thread back to work where it was.
+    fn unpark(&self, core: &Core, id: &str, name: &str) -> Result<()> {
+        {
+            let mut store = core.state.store.lock();
+            store.atomically("unpark_thread", |store| {
+                for (request, body) in &self.requests {
+                    store.conn.execute(
+                        "UPDATE requests SET body=?2 WHERE id=?1",
+                        params![request, body.to_string()],
+                    )?;
+                }
+                Ok(())
+            })?;
+        }
+        go_on(
+            core,
+            id,
+            self,
+            self.working.then(|| {
+                format!(
+                    "Your turn stopped so this thread could move to {name}, and the move did not work out, so it stays here. Go on where you left off."
+                )
+            }),
+        )
+    }
+}
+
+/// Lets thread `id` run again after `parked` held it, with `text` as its
+/// next turn when one was under way.
+fn go_on(core: &Core, id: &str, parked: &Parked, text: Option<String>) -> Result<()> {
+    let epochs = core.state.agent.epochs(id);
+    let thread = {
+        let store = core.state.store.lock();
+        let mut thread = store.thread(id)?;
+        thread.queue_paused = parked.paused;
+        thread.stopped_by_user = false;
+        if text.is_none() {
+            store.arm_tick(&mut thread)?;
+        }
+        store.save_thread(&thread)?;
+        thread
+    };
+    crate::warps::emit_threads(core, std::slice::from_ref(&thread))?;
+    if parked.delegating {
+        crate::agent::emit(
+            core,
+            id,
+            crate::model::RuntimeEvent::Status {
+                status: Status::Delegating,
+                turn: false,
+                failed_on: None,
+            },
+        );
+    }
+    if let Some(text) = text {
+        crate::queue::submit(
+            core,
+            id,
+            text.clone(),
+            Vec::new(),
+            Vec::new(),
+            crate::queue::Delivery::Now,
+            crate::queue::RequestOrigin::Scheduled {
+                notice: crate::message::Notice::Restart { text },
+                request: None,
+            },
+            epochs,
+        )?;
+        return Ok(());
+    }
+    if parked.paused {
+        return Ok(());
+    }
+    // What waited in it, or arrived for it meanwhile.
+    let (core, id) = (core.clone(), id.to_owned());
+    core.clone().runtime().spawn(async move {
+        if crate::action::await_setup(&core, &id).await.is_err() {
+            return;
+        }
+        let waiting = core
+            .state
+            .store
+            .lock()
+            .queued(Some(&id))
+            .is_ok_and(|queued| !queued.is_empty());
+        if waiting {
+            drop(crate::queue::advance(
+                &core,
+                &id,
+                None,
+                crate::queue::Delivery::Queue,
+                epochs,
+            ));
+        }
+        if let Err(error) = core.state.agent.wake_peer(&core, &id) {
+            tracing::debug!(thread = %id, error = %format!("{error:#}"), "waking a thread that moved");
+        }
+    });
+    Ok(())
+}
+
+async fn send(
+    core: &Core,
+    id: &str,
+    peer: &crate::peers::Peer,
+    parked: &Parked,
+    left: &Value,
+    folders: &mut HashMap<String, String>,
+) -> Result<Value> {
     let thread = core.state.store.lock().thread(id)?;
-    let work = Folder::open(core, id, &thread.cwd).await?.work().await?;
-    let mut manifest = crate::fork::manifest_for_host(
-        core,
-        id.to_owned(),
-        None,
-        crate::remote_control::computer_name(),
-    )
-    .await?;
-    let copy = &mut manifest["details"]["thread"];
-    copy["title"] = json!(thread.title);
-    copy["untitled"] = json!(thread.untitled);
-    copy["forkedFrom"]["moved"] = json!(true);
+    let beside = folders.get(&thread.cwd).cloned();
+    let mut work = match &beside {
+        Some(first) => json!({"beside": first}),
+        None => Folder::open(core, id, &thread.cwd).await?.work().await?,
+    };
+    let new = Uuid::new_v4().to_string();
+    let (mut manifest, lineage) = {
+        let (id, new, requests) = (id.to_owned(), new.clone(), parked.requests.clone());
+        crate::fork::read_apart(core, move |store| {
+            Ok((departing(store, &id, &new, &requests)?, store.lineage(&id)?))
+        })
+        .await?
+    };
+    let here = crate::remote_control::computer_name();
+    work["from"] = json!(id);
+    work["lineage"] = json!(lineage);
+    work["paused"] = json!(parked.paused);
+    work["delegating"] = json!(parked.delegating);
+    work["goOn"] = json!(parked.working.then(|| {
+        let kept: Vec<&str> = left.as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let kept = if kept.is_empty() {
+            String::new()
+        } else {
+            format!(" These files stayed on {here}, because they look like keys: {}.", kept.join(", "))
+        };
+        format!(
+            "This thread moved from {here} to {}, as thread {new}. Its commits and uncommitted changes came along to the folder you are in now; running programs did not.{kept} Go on where you left off.",
+            peer.name
+        )
+    }));
     manifest["workspaceOrigin"] = crate::handoff::workspace_origin(&manifest).await;
     manifest["carry"] = work;
     let root = core.state.root.clone();
@@ -512,8 +754,426 @@ async fn send(core: &Core, id: &str, peer: &crate::peers::Peer) -> Result<Value>
     })
     .await
     .context("joining the thread's file packing")??;
-    let answer = crate::handoff::send(peer, manifest).await?;
-    crate::handoff::hold(core, &answer["thread"])
+    let sent = crate::handoff::send(peer, manifest).await;
+    folders.entry(thread.cwd).or_insert(new.clone());
+    match sent {
+        Ok(answer) => crate::handoff::hold(core, &answer["thread"]),
+        // It arrived there though its answer did not: that host said so.
+        Err(error) => match core.state.store.lock().find_thread(&new)? {
+            Some(thread) => Ok(json!(thread)),
+            None => Err(error),
+        },
+    }
+}
+
+/// Everything thread `id` is, as thread `new` with `requests` open again.
+fn departing(
+    store: &Store,
+    id: &str,
+    new: &str,
+    requests: &HashMap<String, Value>,
+) -> Result<Value> {
+    let mut thread = store.thread(id)?;
+    let mut manifest = store.manifest(id)?;
+    for request in manifest["details"]["requests"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+    {
+        if let Some(open) = request["id"].as_str().and_then(|id| requests.get(id)) {
+            *request = open.clone();
+        }
+    }
+    for key in [
+        "details",
+        "transcript",
+        "dismissedNeeds",
+        "artifactRevisions",
+        "artifactComments",
+        "artifactFiles",
+        "artifactData",
+        "milestoneRevisions",
+    ] {
+        rename(&mut manifest[key], id, new);
+    }
+    for item in manifest["transcript"].as_array_mut().into_iter().flatten() {
+        if item["kind"] != "question"
+            && matches!(item["state"].as_str(), Some("running" | "pending"))
+        {
+            item["state"] = json!("resolved");
+        }
+    }
+    // What it used was counted here.
+    manifest["activity"] = json!([]);
+    thread.forked_from = Some(ForkSource {
+        thread_id: id.to_owned(),
+        event_seq: store.conn.query_row(
+            "SELECT coalesce(max(seq),0) FROM events WHERE thread_id=?1",
+            [id],
+            |row| row.get(0),
+        )?,
+        moved: true,
+    });
+    thread.id = new.to_owned();
+    // No host owns it until the other one keeps it.
+    thread.host.clear();
+    thread.status = Status::Idle;
+    thread.active_turn = false;
+    thread.compacting = false;
+    thread.running_tools.clear();
+    thread.waiting_on_tools = false;
+    thread.failed_on = None;
+    thread.retry = None;
+    thread.sleep = thread.sleep.filter(|sleep| !sleep.tick);
+    thread.nudge = None;
+    thread.stopped_by_user = false;
+    thread.stopped_by_all = false;
+    thread.interrupted_by_all = false;
+    thread.restart_notice_at = None;
+    thread.worktree_removed = None;
+    thread.lease = 0;
+    thread.draft.clear();
+    // Its text goes; the file is this computer's.
+    thread.instructions_file = None;
+    // What the user let it do without asking was about this computer.
+    thread.allowed.clear();
+    manifest["details"]["thread"] = json!(thread);
+    Ok(manifest)
+}
+
+/// Names `new` wherever `value` names thread `id`.
+fn rename(value: &mut Value, id: &str, new: &str) {
+    match value {
+        Value::String(text) if text == id => new.clone_into(text),
+        Value::String(text) => {
+            let item = format!("item:{id}:");
+            if let Some(rest) = text.strip_prefix(&item) {
+                *text = format!("item:{new}:{rest}");
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|item| rename(item, id, new)),
+        Value::Object(fields) => fields.values_mut().for_each(|field| rename(field, id, new)),
+        _ => {}
+    }
+}
+
+/// Closes thread `id`, which goes on as `created`, and has every host name
+/// that one where it named this.
+async fn leave(core: &Core, id: &str, created: &Value) -> Result<()> {
+    let new = created["id"].as_str().context("The thread has no id")?;
+    let late = {
+        let mut store = core.state.store.lock();
+        store.atomically("leave_thread", |store| {
+            let late = store.late_peers(id)?;
+            store.strip(id)?;
+            store.take_place(id, new)?;
+            Ok(late)
+        })?
+    };
+    follow(core, id, new)?;
+    for peer in core.state.peers.all() {
+        if peer.host != created["host"].as_str().unwrap_or_default()
+            && !peer.is_shared()
+            && peer.runs(link::wire::THREAD_MOVE)
+        {
+            core.state.store.lock().peer_outbox_push(
+                &peer.host,
+                &json!({"op": "moved", "from": id, "thread": created}),
+            )?;
+        }
+    }
+    {
+        // An event that came after the thread was read goes after it.
+        let mut store = core.state.store.lock();
+        for event in late {
+            store.insert_peer_event(new, &event.from.clone(), &event)?;
+        }
+    }
+    Box::pin(crate::action::dispatch(
+        core,
+        crate::action::Actor::User,
+        crate::action::Action::SetPlacement {
+            id: id.to_owned(),
+            placement: Placement::Retired,
+        },
+    ))
+    .await?;
+    core.emit("river-pilot-changed", id)?;
+    crate::queue::emit(core, id)?;
+    crate::needs_human::emit(core)
+}
+
+/// Has every thread here that named thread `from` name `to`, which it goes
+/// on as.
+pub(crate) fn follow(core: &Core, from: &str, to: &str) -> Result<()> {
+    let changed = core.state.store.lock().follow(from, to)?;
+    crate::warps::emit_threads(core, &changed)
+}
+
+/// The word of linked host `sender` that `body.from` goes on as
+/// `body.thread`. When that one went there from here and its answer was lost
+/// on the way, the one here closes now.
+pub(crate) async fn moved(core: &Core, sender: &str, body: &Value) -> Result<()> {
+    ensure!(
+        !crate::peers::is_shared_host(core, sender),
+        "Only the user's own computers move threads"
+    );
+    let from = body["from"].as_str().context("moved names no thread")?;
+    let thread = crate::handoff::hold(core, &body["thread"])?;
+    let to = thread["id"].as_str().context("moved names no new thread")?;
+    let open = {
+        let store = core.state.store.lock();
+        store
+            .find_thread(from)?
+            .is_some_and(|from| store.owns(&from) && from.placement != Placement::Retired)
+    };
+    if !open {
+        return follow(core, from, to);
+    }
+    ensure!(
+        thread["host"] == sender
+            && thread["forkedFrom"]["moved"] == true
+            && thread["forkedFrom"]["threadId"] == from,
+        "{to} is not where {from} went"
+    );
+    // Its own move closes it, or finds the thread held above.
+    let Ok(_moving) = Moving::begin(from) else {
+        return Ok(());
+    };
+    leave(core, from, &thread).await
+}
+
+/// Takes up thread `id`, just kept from a manifest whose `carry` is `work`:
+/// what named the one it was names it, and it works as it did there.
+pub(crate) fn arrive(core: &Core, host: &str, id: &str, work: &Value) -> Result<()> {
+    let from = work["from"]
+        .as_str()
+        .context("The carried work has no from")?;
+    {
+        // Again, in case the answer to `host` is lost: only one of the two
+        // may go on.
+        let mut store = core.state.store.lock();
+        let thread = store.thread(id)?;
+        store.peer_outbox_push(
+            host,
+            &json!({"op": "moved", "from": from, "thread": thread}),
+        )?;
+    }
+    core.state.store.lock().take_place(from, id)?;
+    follow(core, from, id)?;
+    let parked = Parked {
+        working: work["goOn"].is_string(),
+        delegating: work["delegating"] == true,
+        paused: work["paused"] == true,
+        requests: HashMap::new(),
+    };
+    go_on(core, id, &parked, work["goOn"].as_str().map(str::to_owned))
+}
+
+/// Where a thread carried beside thread `first`, from the same folder, works
+/// here: the setup that waits for that one's folder, or `None` when it is
+/// not here.
+pub(crate) fn beside(core: &Core, first: &str) -> Result<Option<Value>> {
+    let store = core.state.store.lock();
+    let Some(thread) = store
+        .find_thread(first)?
+        .filter(|thread| store.owns(thread))
+    else {
+        return Ok(None);
+    };
+    drop(store);
+    let intent = crate::workflow::intent_path(&core.state, first);
+    let folder = match fs_err::read_to_string(&intent) {
+        Ok(text) => serde_json::from_str::<Value>(&text)?["cwd"]
+            .as_str()
+            .map_or(thread.cwd, str::to_owned),
+        Err(_) => thread.cwd,
+    };
+    Ok(Some(json!({
+        "operation": "carry",
+        "requestId": Uuid::new_v4().to_string(),
+        "cwd": folder,
+        "after": intent,
+    })))
+}
+
+impl Store {
+    /// The threads thread `id` was before it moved here, and itself.
+    fn lineage(&self, id: &str) -> Result<Vec<String>> {
+        let mut lineage = vec![id.to_owned()];
+        let mut next = self.thread(id)?;
+        while let Some(from) = next.forked_from.filter(|from| from.moved) {
+            if lineage.contains(&from.thread_id) {
+                break;
+            }
+            lineage.push(from.thread_id.clone());
+            let Some(before) = self.find_thread(&from.thread_id)? else {
+                break;
+            };
+            next = before;
+        }
+        Ok(lineage)
+    }
+
+    /// The thread that thread `id` goes on as after it moved to another
+    /// computer, or `id` itself. One reopened here is itself again; what
+    /// another host's row says of that may be old.
+    pub(crate) fn went_on(&self, id: &str) -> Result<String> {
+        let mut current = id.to_owned();
+        let mut seen = HashSet::new();
+        while seen.insert(current.clone()) {
+            if self
+                .find_thread(&current)?
+                .is_some_and(|thread| self.owns(&thread) && thread.placement != Placement::Retired)
+            {
+                break;
+            }
+            let next: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT id FROM threads WHERE json_extract(body,'$.forkedFrom.moved')=1 AND json_extract(body,'$.forkedFrom.threadId')=?1 ORDER BY rowid DESC LIMIT 1",
+                    [&current],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(next) = next else {
+                break;
+            };
+            current = next;
+        }
+        Ok(current)
+    }
+
+    /// Takes from a thread that goes on elsewhere all but its transcript:
+    /// its records, messages and requests went along, and it stands in no
+    /// relation to another thread any more.
+    pub(crate) fn strip(&mut self, id: &str) -> Result<()> {
+        let mut thread = self.thread(id)?;
+        self.atomically("strip_thread", |store| {
+            for sql in [
+                "DELETE FROM completed_needs WHERE id IN (SELECT id FROM human_decisions WHERE thread_id=?1)",
+                "DELETE FROM brief_links WHERE thread_id=?1",
+                "DELETE FROM artifact_revisions WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
+                "DELETE FROM artifact_comments WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
+                "DELETE FROM artifact_data WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
+                "DELETE FROM artifact_files WHERE id IN (SELECT id FROM artifacts WHERE thread_id=?1)",
+                "DELETE FROM milestone_revisions WHERE id IN (SELECT id FROM milestones WHERE thread_id=?1)",
+                "DELETE FROM artifacts WHERE thread_id=?1",
+                "DELETE FROM milestones WHERE thread_id=?1",
+                "DELETE FROM prs WHERE thread_id=?1",
+                "DELETE FROM human_decisions WHERE thread_id=?1",
+                "DELETE FROM queued_messages WHERE thread_id=?1",
+                "DELETE FROM requests WHERE thread_id=?1",
+                "DELETE FROM peer_inbox WHERE recipient=?1",
+                "UPDATE items SET body=json_set(body,'$.state','resolved') WHERE thread_id=?1 AND json_extract(body,'$.kind') IN ('question','approval') AND json_extract(body,'$.state')='pending'",
+            ] {
+                store.conn.execute(sql, [id])?;
+            }
+            // That memories reached it stays true of its transcript.
+            store.conn.execute(
+                "DELETE FROM journal WHERE thread_id=?1 AND kind!=?2",
+                params![id, crate::memory::MEMORY_EXPOSURE],
+            )?;
+            thread.parent = None;
+            thread.delegation = None;
+            thread.delivery = None;
+            thread.acknowledged = None;
+            thread.reports_to = None;
+            thread.role = None;
+            thread.persistent = None;
+            thread.schedules.clear();
+            thread.schedule_due = None;
+            thread.sleep = None;
+            thread.reminder = None;
+            thread.nudge = None;
+            thread.retire_on_idle = false;
+            thread.unread = false;
+            store.save_thread(&thread)
+        })
+    }
+
+    /// Lists thread `to` where thread `from` is in this computer's sidebar.
+    fn take_place(&self, from: &str, to: &str) -> Result<()> {
+        if let Some(from) = self.find_thread(from)? {
+            self.conn.execute(
+                "UPDATE threads SET body=json_set(body,'$.position',?2) WHERE id=?1",
+                params![to, from.position],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The peer events thread `id` has not read.
+    fn late_peers(&self, id: &str) -> Result<Vec<crate::delegation::PeerEvent>> {
+        rows(
+            &self.conn,
+            "SELECT body FROM peer_inbox WHERE recipient=?1 AND consumed=0 ORDER BY seq",
+            [id],
+        )?
+        .into_iter()
+        .map(|event| Ok(serde_json::from_value(event)?))
+        .collect()
+    }
+
+    /// Names `to` wherever a thread, request or watch here names `from`.
+    /// Returns the threads that changed.
+    fn follow(&mut self, from: &str, to: &str) -> Result<Vec<Thread>> {
+        let names = |id: &Option<String>| id.as_deref() == Some(from);
+        let mut changed = Vec::new();
+        for mut thread in self.threads()? {
+            if !self.owns(&thread) || thread.id == from || thread.deleted {
+                continue;
+            }
+            let before = thread.clone();
+            for field in [&mut thread.parent, &mut thread.reports_to] {
+                if names(field) {
+                    *field = Some(to.to_owned());
+                }
+            }
+            if let Some(Role::Reviewer { author }) = &mut thread.role
+                && author == from
+            {
+                to.clone_into(author);
+            }
+            for schedule in &mut thread.schedules {
+                if names(&schedule.by) {
+                    schedule.by = Some(to.to_owned());
+                }
+            }
+            if thread.parent != before.parent
+                || thread.reports_to != before.reports_to
+                || thread.role != before.role
+                || thread.schedules != before.schedules
+            {
+                changed.push(thread);
+            }
+        }
+        self.atomically("follow_thread", |store| {
+            for thread in &changed {
+                store.save_thread(thread)?;
+            }
+            for sql in [
+                "UPDATE requests SET body=json_set(body,'$.caller.thread',?2) WHERE json_extract(body,'$.caller.kind')='thread' AND json_extract(body,'$.caller.thread')=?1 AND json_extract(body,'$.state')!='completed'",
+                "UPDATE queued_messages SET body=json_set(body,'$.from',?2) WHERE json_extract(body,'$.from')=?1",
+                "UPDATE queued_messages SET body=json_set(body,'$.message.from',?2) WHERE json_extract(body,'$.message.from')=?1",
+                "UPDATE peer_inbox SET body=json_set(body,'$.from',?2) WHERE consumed=0 AND json_extract(body,'$.from')=?1",
+                "UPDATE OR IGNORE watches SET subscriber=?2 WHERE subscriber=?1",
+                "UPDATE OR IGNORE watches SET target=?2 WHERE scope='thread' AND target=?1",
+                "UPDATE OR IGNORE watch_sent SET subscriber=?2 WHERE subscriber=?1",
+                "UPDATE OR IGNORE watch_sent SET target=?2 WHERE scope='thread' AND target=?1",
+            ] {
+                store.conn.execute(sql, params![from, to])?;
+            }
+            for sql in [
+                "DELETE FROM watches WHERE subscriber=?1 OR (scope='thread' AND target=?1)",
+                "DELETE FROM watch_sent WHERE subscriber=?1 OR (scope='thread' AND target=?1)",
+            ] {
+                store.conn.execute(sql, [from])?;
+            }
+            Ok(())
+        })?;
+        Ok(changed)
+    }
 }
 
 /// Where this computer keeps, or will clone, the repository at `url` when no
@@ -588,6 +1248,15 @@ pub(crate) async fn land(
             .as_str()
             .with_context(|| format!("The carried work has no {name}"))
     };
+    if let Some(first) = input["after"].as_str() {
+        // The thread it shares the folder with lays it out.
+        let folder = field("cwd")?;
+        let deadline = tokio::time::Instant::now() + CLONE_LIMIT;
+        while Path::new(first).exists() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        return inspect_workspace_in_mode(&Machine, &Operation::new(), folder, check).await;
+    }
     let (repository, destination) = (field("repository")?, field("cwd")?);
     let (branch, head, tip) = (field("branch")?, field("head")?, field("tip")?);
     let needs: Vec<&str> = input["needs"]

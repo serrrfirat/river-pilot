@@ -1359,7 +1359,11 @@ pub async fn forward(core: &Core, host: &str, request: Request) -> Result<Value>
     }
     let mut answer = peer.call_requiring_flags(request, required_flags).await?;
     if handed {
-        return crate::handoff::hold(core, &answer);
+        let mut thread = crate::handoff::hold(core, &answer)?;
+        if answer["carried"].is_object() {
+            thread["carried"] = answer["carried"].take();
+        }
+        return Ok(thread);
     }
     if created || forked {
         let shared = is_shared_host(core, host);
@@ -2094,6 +2098,7 @@ pub const DIAL_CAPABILITIES: &[&str] = &[
     link::wire::PEER_TAIL,
     link::wire::THREAD_HANDOFF,
     link::wire::THREAD_CARRY,
+    link::wire::THREAD_MOVE,
     link::wire::THREAD_FLAGS,
     link::HOST_RUN,
     link::DATA_CALLS,
@@ -3308,6 +3313,8 @@ fn outbox_required_flags(
         body["event"]["from"].as_str(),
         body["recipient"].as_str(),
         body["subscriber"].as_str(),
+        body["from"].as_str(),
+        body["thread"]["id"].as_str(),
     ]
     .into_iter()
     .flatten()
@@ -3480,6 +3487,13 @@ pub(crate) async fn receive_outbox_with_policy(
             crate::delegation::emit_peers(core, recipient, std::slice::from_ref(&event));
             core.state.agent.wake_peer(core, recipient)?;
             Ok(json!({"id": id, "event": event.id}))
+        }
+        "moved" => {
+            let crate::action::Actor::Peer(host) = actor else {
+                bail!("moved is only for a linked daemon");
+            };
+            crate::carry::moved(core, host, body).await?;
+            Ok(json!({"id": id}))
         }
         "watch" => match core
             .state

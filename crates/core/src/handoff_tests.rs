@@ -59,6 +59,8 @@ pub(crate) enum Answer {
     /// each answer as it came back.
     Records(WeakCore, Arc<parking_lot::Mutex<Vec<String>>>),
     Refuses,
+    /// Runs on the linked daemon, whose answers never arrive.
+    Loses(WeakCore),
 }
 
 /// A link to another daemon whose hello named `capabilities`.
@@ -91,6 +93,11 @@ impl crate::peers::Session for Link {
                         Err(error) => format!("{error:#}"),
                     });
                     answer
+                }
+                Answer::Loses(peer) => {
+                    let peer = peer.upgrade().context("the linked daemon is gone")?;
+                    handle_in(&peer, Actor::Peer(self.from.clone()), request, None).await?;
+                    anyhow::bail!("the link dropped")
                 }
                 Answer::Refuses => anyhow::bail!("the disk is full"),
             }

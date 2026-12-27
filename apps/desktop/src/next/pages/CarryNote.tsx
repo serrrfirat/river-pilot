@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { workflow } from '../../api';
 import { reportUnscoped } from '../../report';
 import type { Thread } from '../../types';
-import { useMovedTo } from '../data/cloud';
+import { bringDraft, useMovedTo } from '../data/cloud';
 import { go } from '../data/route';
+import { appStore } from '../data/store';
 import { Icon } from '../ui/icons';
 import { useWhere } from '../ui/ThreadHost';
 
@@ -13,6 +14,13 @@ import { useWhere } from '../ui/ThreadHost';
  */
 export function CarryNote({ thread }: { thread: Thread }) {
   const next = useMovedTo(thread.id);
+  // Whoever moved it, words waiting in its message box go where it goes on.
+  const from = thread.forkedFrom?.moved ? thread.forkedFrom.threadId : undefined;
+  useEffect(() => {
+    const before = from && appStore.get().threads.find((each) => each.id === from);
+    if (before) bringDraft(before, thread);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from, thread.id]);
   if (thread.placement === 'retired' && next) return <MovedOn next={next} />;
   if (thread.forkedFrom?.moved && thread.setup) return <Landing thread={thread} />;
   return null;

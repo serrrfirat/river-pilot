@@ -126,18 +126,18 @@ pub enum WarpOp {
         name: String,
     },
     Dissolve {
-        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user.
+        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user. move: instead of thread, the warp whose open threads all move.
         warp: String,
     },
     Assign {
-        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread.
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
         thread: Option<String>,
-        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user.
+        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user. move: instead of thread, the warp whose open threads all move.
         warp: Option<String>,
         /// assign: true also moves the warp above every other thread in the thread's placement.
         #[serde(default)]
         top: bool,
-        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner.
+        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner. move: the linked host to move to, by name or id, or "cloud" for the one the user picked as their cloud in Settings; omit for this thread's host, to bring work back.
         host: Option<String>,
     },
     Spawn {
@@ -146,13 +146,13 @@ pub enum WarpOp {
         title: String,
         /// The new thread's first message: everything it needs, since it starts with no context.
         prompt: String,
-        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user.
+        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user. move: instead of thread, the warp whose open threads all move.
         warp: Option<String>,
         /// spawn: create a warp with this name and spawn into it; relationship=top_level, and only for a thread that acts for the user.
         new_warp: Option<String>,
         /// spawn: working directory; omit to share this thread's worktree. With host, a folder on that host; omit for its default folder.
         cwd: Option<String>,
-        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner.
+        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner. move: the linked host to move to, by name or id, or "cloud" for the one the user picked as their cloud in Settings; omit for this thread's host, to bring work back.
         host: Option<String>,
         /// spawn: a listed model ID or a unique nickname; a nickname matching several versions of one family resolves to the configured reviewer model when it is one of them, else to the latest. Omit for this thread's model, or for role=reviewer the configured reviewer model, gpt-6-astra by default.
         model: Option<String>,
@@ -169,30 +169,30 @@ pub enum WarpOp {
         role: Option<SpawnRole>,
     },
     Finish {
-        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread.
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
         thread: String,
     },
     Acknowledge {
-        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread.
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
         thread: String,
         /// acknowledge: the result reviewed, as the child's delivery id (shown by read_thread and warp wait while it awaits review). A result the child has since replaced is refused, so review the current one first.
         delivery: String,
     },
     Act {
-        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread.
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
         thread: String,
         /// act: what the user could do on that thread, as {"action": name, ...fields}: resume (request), stop, kill_thread, kill_thread_and_tools, cancel_tool (call), send_queued/edit_queued/delete_queued (request), set_placement (placement), set_hold (hold), set_persistent (persistent), set_unread (unread), dismiss_alert, dismiss_error, retry_setup, dismiss_setup, recreate_worktree; and, only when you act for the user, build_plan (id, revision), approve, set_model, set_title, set_instructions, make_independent, set_reports_to (thread, or null to clear), dismiss_need, restore_need, move_thread (position among the placement's other threads; warp, omit to keep its warp) and move_warp (warp, the thread's warp; placement; before, a thread outside the warp, or null for last).
         action: Value,
-        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner.
+        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner. move: the linked host to move to, by name or id, or "cloud" for the one the user picked as their cloud in Settings; omit for this thread's host, to bring work back.
         host: Option<String>,
     },
     Report {
-        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread.
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
         #[serde(default)]
         thread: Option<String>,
     },
     Send {
-        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread.
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
         thread: String,
         /// send: the message.
         text: String,
@@ -201,6 +201,15 @@ pub enum WarpOp {
         kind: SendKind,
         /// Request ID for progress. Omit to use this thread's active request from the recipient.
         request: Option<String>,
+    },
+    /// To another computer (`move_threads`).
+    Move {
+        /// Thread ID. assign: omit for this thread. finish: your delegated child whose result you accept; no history or files are removed. acknowledge: your delegated child whose latest delivery you reviewed; the delegation continues and its next delivery awaits review again. act: the thread to act on. send: any thread, in any warp. report: the thread this one answers to; omit it to stop reporting to any thread. move: the thread to move to another computer.
+        thread: Option<String>,
+        /// Warp id or name. dissolve: the warp to remove; threads, parent relationships, files, and worktrees are preserved. assign: omit to take the thread out of its warp. spawn: the warp to spawn into; omit for this thread's warp. Another warp than this thread's needs relationship=top_level and a thread that acts for the user. move: instead of thread, the warp whose open threads all move.
+        warp: Option<String>,
+        /// spawn: the linked host to create the thread on, by name or id; omit for this thread's host. assign with top, and act with move_thread or move_warp: the host whose sidebar to reorder, by name; omit for this thread's host. Sidebar order belongs to each host, not to a thread's owner. move: the linked host to move to, by name or id, or "cloud" for the one the user picked as their cloud in Settings; omit for this thread's host, to bring work back.
+        host: Option<String>,
     },
     Wait {
         /// wait: thread IDs in this thread's warp, or any non-retired threads when this thread acts for the user.
@@ -1368,6 +1377,145 @@ async fn assign_and_raise(
     Ok(assigned)
 }
 
+/// Points the threads `op` names that moved to another computer at the ones
+/// they go on as.
+fn follow_moved(store: &Store, op: &str, input: &mut Value) -> Result<()> {
+    if op == "wait" {
+        for thread in input["threads"].as_array_mut().into_iter().flatten() {
+            if let Some(id) = thread.as_str() {
+                *thread = json!(store.went_on(id)?);
+            }
+        }
+    }
+    if let Some(id) = input["thread"].as_str() {
+        input["thread"] = json!(store.went_on(id)?);
+    }
+    Ok(())
+}
+
+/// `warp op=move`: carries `thread`, or every open thread in `warp`, to
+/// `host`, whichever computers they are on now (`crate::carry`).
+async fn move_threads(
+    core: &Core,
+    caller: &str,
+    thread: Option<String>,
+    warp: Option<String>,
+    host: Option<String>,
+) -> Result<Value> {
+    let own = core.state.host.clone();
+    let host = match host
+        .as_deref()
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+    {
+        None => own.clone(),
+        Some("cloud") => {
+            let cloud = core.state.config.lock().cloud.host.clone();
+            anyhow::ensure!(
+                !cloud.is_empty(),
+                "The user has not picked a cloud yet: Settings, Computers and phones, Cloud"
+            );
+            cloud
+        }
+        Some(host) if host == own => own.clone(),
+        Some(host) => linked_host(core, host)?.host.clone(),
+    };
+    let threads = {
+        let store = core.state.store.lock();
+        anyhow::ensure!(
+            store.thread(caller)?.delegate,
+            "Only a thread that acts for the user moves threads to another computer, and only when they ask for it"
+        );
+        match (thread, warp) {
+            (Some(id), None) => {
+                let thread = store.thread(&id)?;
+                anyhow::ensure!(
+                    thread.host != host,
+                    "{} is already on that computer",
+                    thread.title
+                );
+                vec![thread]
+            }
+            (None, Some(warp)) => {
+                let warp = store.resolve_warp(&warp)?;
+                let here: Vec<Thread> = store
+                    .threads()?
+                    .into_iter()
+                    .filter(|thread| {
+                        thread.warp.as_deref() == Some(warp.id.as_str())
+                            && thread.placement != Placement::Retired
+                            && !thread.deleted
+                            && !thread.delegate
+                            && thread.host != host
+                    })
+                    .collect();
+                anyhow::ensure!(
+                    !here.is_empty(),
+                    "No open thread in {} is on another computer than that one",
+                    warp.name
+                );
+                // A thread goes along with the one it works for.
+                here.iter()
+                    .filter(|thread| {
+                        ![&thread.parent, &thread.reports_to]
+                            .into_iter()
+                            .flatten()
+                            .any(|to| {
+                                here.iter()
+                                    .any(|other| other.id == *to && other.host == thread.host)
+                            })
+                    })
+                    .cloned()
+                    .collect()
+            }
+            _ => bail!("move takes a thread or a warp, one of the two"),
+        }
+    };
+    let (mut moved, mut stayed, mut left) = (Vec::new(), Vec::new(), Vec::new());
+    for thread in threads {
+        let sent = if thread.host == own {
+            Box::pin(crate::carry::carry(core, &thread.id, &host)).await
+        } else {
+            let action = crate::action::Action::ForkToHost {
+                id: thread.id.clone(),
+                item: None,
+                host: host.clone(),
+                carry: true,
+            };
+            Box::pin(crate::peers::forward_to_owner(core, &thread.id, action)).await
+        };
+        match sent {
+            Ok(mut there) => {
+                let mut carried = there["carried"].take();
+                let take = |list: &mut Value| list.as_array_mut().map(std::mem::take);
+                moved.push(json!({"id": there["id"], "title": thread.title, "was": thread.id}));
+                moved.extend(take(&mut carried["along"]).unwrap_or_default());
+                stayed.extend(take(&mut carried["stayed"]).unwrap_or_default());
+                left.extend(take(&mut carried["left"]).unwrap_or_default());
+            }
+            Err(error) => stayed.push(json!({
+                "id": thread.id, "title": thread.title, "why": format!("{error:#}"),
+            })),
+        }
+    }
+    let name = if host == own {
+        crate::remote_control::computer_name()
+    } else {
+        linked_host(core, &host).map_or_else(|_| host.clone(), |peer| peer.name.clone())
+    };
+    core.state.store.lock().journal(
+        caller,
+        "on_behalf",
+        &format!(
+            "Moved {} of {} threads to {name}",
+            moved.len(),
+            moved.len() + stayed.len()
+        ),
+        json!({"action": "move", "host": host, "moved": moved, "stayed": stayed}),
+    )?;
+    Ok(json!({"computer": name, "moved": moved, "stayed": stayed, "keyFilesLeft": left}))
+}
+
 /// The linked host named `host`, by name or id.
 fn linked_host(core: &Core, host: &str) -> Result<std::sync::Arc<crate::peers::Peer>> {
     let peers = &core.state.peers;
@@ -1653,6 +1801,7 @@ pub async fn execute_for_peer(
     let own_host = core.state.host.clone();
     // Never forward a peer's `Request::Warp` transitively to a third host.
     match &op {
+        WarpOp::Move { .. } => bail!("A thread moves others from its own computer"),
         WarpOp::Assign {
             top: true,
             host: Some(host),
@@ -1724,7 +1873,7 @@ pub async fn execute_for_peer(
             }
         }
         match &op {
-            WarpOp::List | WarpOp::Create { .. } | WarpOp::Spawn { .. } => {}
+            WarpOp::List | WarpOp::Create { .. } | WarpOp::Spawn { .. } | WarpOp::Move { .. } => {}
             WarpOp::Dissolve { warp } => {
                 let resolved = reader.resolve_warp(warp)?;
                 for member in reader.members_of(&[resolved.id.as_str()])? {
@@ -1860,7 +2009,14 @@ pub async fn execute(core: &Core, caller: &str, input: Value) -> Result<Value> {
     execute_inner(core, caller, input, false).await
 }
 
-async fn execute_inner(core: &Core, caller: &str, input: Value, from_peer: bool) -> Result<Value> {
+async fn execute_inner(
+    core: &Core,
+    caller: &str,
+    mut input: Value,
+    from_peer: bool,
+) -> Result<Value> {
+    let name = input["op"].as_str().unwrap_or_default().to_owned();
+    follow_moved(&core.state.store.lock(), &name, &mut input)?;
     let op: WarpOp = serde_json::from_value(input.clone()).context("Invalid warp request")?;
     if matches!(
         op,
@@ -1870,6 +2026,7 @@ async fn execute_inner(core: &Core, caller: &str, input: Value, from_peer: bool)
             | WarpOp::Act { .. }
             | WarpOp::Create { .. }
             | WarpOp::Dissolve { .. }
+            | WarpOp::Move { .. }
     ) && core
         .state
         .store
@@ -2238,6 +2395,7 @@ async fn execute_inner(core: &Core, caller: &str, input: Value, from_peer: bool)
             action,
             host,
         } => act(core, caller, &thread, action, host.as_deref()).await,
+        WarpOp::Move { thread, warp, host } => move_threads(core, caller, thread, warp, host).await,
         WarpOp::Finish { thread } => {
             let finished = state
                 .store
