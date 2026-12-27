@@ -57,14 +57,7 @@ thread gets only the answer.
    **Pull requests** set to read and write, and nothing else. Leave
    **Workflows** out: with it, a branch could change what your CI runs.
 
-3. On that computer, save the token as `github-token` in the folder of
-   `config.toml`, on one line, for the daemon's user alone:
-
-   ```sh
-   (umask 077; cat > ~/.config/river-pilot/github-token)   # paste, then Ctrl-D
-   ```
-
-4. Beside it, write `sandbox.toml`:
+3. On that computer, write `sandbox.toml` in the folder of `config.toml`:
 
    ```toml
    enabled = true
@@ -76,8 +69,20 @@ thread gets only the answer.
    sites = ["docs.example.com", "*.example.org"]
    ```
 
-5. Restart the daemon. `enabled` is read when it starts; the rest, and the
+4. Restart the daemon. `enabled` is read when it starts; the rest, and the
    token, apply to the next request.
+
+5. Give that computer the token: in the new app on a
+   computer that links to it, **Settings → Computers and phones → Protected
+   threads → Add token**. It is checked with GitHub there, saved there for the
+   daemon's user alone, and never shown again.
+
+   Without a window, save it yourself, as `github-token` in the folder of
+   `config.toml`, on one line, for the daemon's user alone:
+
+   ```sh
+   (umask 077; cat > ~/.config/river-pilot/github-token)   # paste, then Ctrl-D
+   ```
 
 Remove any other sign-in to GitHub from that computer: it is of no more use to
 a thread, and River Pilot's own Git there goes the same protected way.

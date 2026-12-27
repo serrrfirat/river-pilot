@@ -13,6 +13,7 @@ mod host;
 mod proxy;
 #[cfg_attr(not(unix), allow(dead_code, reason = "the proxy is Unix only"))]
 mod rules;
+pub mod settings;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "sandbox_tests.rs"]
 mod tests;
@@ -84,6 +85,31 @@ pub(crate) fn forget(core: &Core, id: &str) -> anyhow::Result<()> {
     }
     let _ = (core, id);
     Ok(())
+}
+
+/// Whether threads here are protected, how, and what this computer's GitHub
+/// token is to them (`settings::Status`).
+fn status(core: &Core) -> settings::Status {
+    #[cfg(unix)]
+    if let Some(host) = of(&core.state.root) {
+        return host.status();
+    }
+    let _ = core;
+    settings::Status::default()
+}
+
+/// Keeps `token` as the one protected threads use GitHub with, once GitHub
+/// took it for every repository they may use.
+async fn keep_token(core: &Core, token: &str) -> anyhow::Result<()> {
+    #[cfg(unix)]
+    if let Some(host) = of(&core.state.root) {
+        return host.keep_token(token).await;
+    }
+    let _ = token;
+    anyhow::bail!(
+        "Threads on {} aren't protected, so it keeps no GitHub token for them",
+        crate::remote_control::computer_name()
+    )
 }
 
 /// Where no thread can be protected, one asked to be doesn't run.

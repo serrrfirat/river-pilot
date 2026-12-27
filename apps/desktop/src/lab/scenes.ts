@@ -66,6 +66,7 @@ import palette from './fixtures/palette.json';
 import { inboxItems } from './fixtures/inboxItems';
 import { modelHistory, modelInbox, modelPrs, modelStatus, modelTeam } from './fixtures/modelTeam';
 import { overviewPrs, overviewRows, overviewStatus } from './fixtures/overview';
+import type { Protection } from '../next/settings/ProtectedThreads';
 import exits from './fixtures/exit.json';
 import changes from './fixtures/changes.json';
 import recorded from './fixtures/tidewatch.json';
@@ -783,7 +784,15 @@ function cloudScene(): Scene {
   const batch = base.commands.rows as Batch;
   const config = { ...snapshot.config, cloud: { host: 'box-host' } };
   const attach = base.backend.attach as typeof recorded.backend.attach;
-  const capabilities = [...attach.daemon.capabilities, 'thread_move'];
+  const capabilities = [...attach.daemon.capabilities, 'thread_move', 'host_protection'];
+  let token: Protection['token'] = 'missing';
+  const protection = ({ host }: { host?: string } = {}): Protection => ({
+    on: host === 'box-host',
+    stuck: false,
+    repositories: ['example/tidewatch'],
+    pushToDefaultBranch: false,
+    token,
+  });
   const gone = snapshot.threads.find((thread) => thread.title === 'Fix formatDuration rounding')!;
   const next = snapshot.threads.find((thread) => thread.title === 'Triage the flaky checkout e2e')!;
   const carried = (thread: Thread): Thread =>
@@ -804,7 +813,7 @@ function cloudScene(): Scene {
   return {
     ...base,
     about:
-      'Run in cloud (open with &app=next), with build-box chosen as the cloud: a thread’s menu continues it there or brings it back, the dialog says what goes along, and a closed thread says where it goes on. Start a project asks where the first thread runs.',
+      'Run in cloud (open with &app=next), with build-box chosen as the cloud: a thread’s menu continues it there or brings it back, the dialog says what goes along, and a closed thread says where it goes on. Start a project asks where the first thread runs. Settings › Computers and phones: build-box protects its threads and waits for a GitHub token.',
     commands: {
       ...base.commands,
       snapshot: { ...snapshot, config, threads: snapshot.threads.map(carried) },
@@ -832,6 +841,13 @@ function cloudScene(): Scene {
     backend: {
       ...base.backend,
       attach: { ...attach, daemon: { ...attach.daemon, capabilities } },
+      host_protection: protection,
+      host_protection_token: (asked: { host?: string; token: string }) => {
+        if (!asked.token.startsWith('github_pat_'))
+          throw new Error('GitHub doesn’t accept this token');
+        token = 'saved';
+        return protection(asked);
+      },
       hosts: {
         ...linked,
         hosts: linked.hosts.map((link) => ({ ...link, daemon: { ...link.daemon, capabilities } })),

@@ -121,10 +121,11 @@ const NOW_SAFE: [&str; 7] = [
 
 /// Backend methods added since every method declared its replay, which no
 /// earlier daemon answered; each only reads, so each is safe.
-const ADDED_SAFE: [&str; 16] = [
+const ADDED_SAFE: [&str; 17] = [
     "list_dir",
     "sign_in_relay_preferred_port",
     "host_providers",
+    "host_protection",
     "waiting",
     "host_iroh_status",
     "host_iroh_probe",

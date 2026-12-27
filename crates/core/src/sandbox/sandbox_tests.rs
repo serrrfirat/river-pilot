@@ -155,18 +155,30 @@ async fn web(
         .unwrap()
 }
 
+/// A token GitHub knows, for `private/app` alone.
+const NARROW: &str = "github_pat_RP-SECRET-MARK-narrow";
+
 /// api.github.com, which answers with what it was asked.
 async fn api(
     axum::extract::State(github): axum::extract::State<GitHub>,
     request: axum::extract::Request,
-) -> axum::Json<Value> {
+) -> std::result::Result<axum::Json<Value>, axum::http::StatusCode> {
     let path = request.uri().path().to_owned();
     let method = request.method().to_string();
+    let token = token_of(request.headers());
     github
         .asked
         .lock()
-        .push((method.clone(), path.clone(), token_of(request.headers())));
-    axum::Json(json!({"default_branch": "trunk", "asked": format!("{method} {path}")}))
+        .push((method.clone(), path.clone(), token.clone()));
+    match token.as_deref() {
+        None | Some(TOKEN) => {}
+        Some(NARROW) if path != "/repos/private/second" => {}
+        Some(NARROW) => return Err(axum::http::StatusCode::NOT_FOUND),
+        Some(_) => return Err(axum::http::StatusCode::UNAUTHORIZED),
+    }
+    Ok(axum::Json(
+        json!({"default_branch": "trunk", "asked": format!("{method} {path}")}),
+    ))
 }
 
 /// A computer with protected threads on and a key in every usual place.
@@ -612,6 +624,83 @@ async fn settings_apply_at_the_next_request() -> Result<()> {
             .await,
     );
     assert_eq!(computer.on_github("private/app", "more"), None);
+    Ok(())
+}
+
+/// Settings › Computers: the token is kept once GitHub took it for every
+/// repository on the list, by who may set this computer up, and is in no
+/// answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_token_is_saved_from_settings() -> Result<()> {
+    use crate::action::Actor;
+    let computer = computer().await?;
+    let core = &computer.core;
+    let ask = async |actor: Actor, method: &str, params: Value| {
+        settings::backend(core, &actor, method, params).await
+    };
+    let answer = ask(Actor::User, "host_protection", json!({})).await?;
+    assert_eq!(answer["on"], false, "{answer}");
+    let unprotected = ask(
+        Actor::User,
+        "host_protection_token",
+        json!({"token": TOKEN}),
+    )
+    .await;
+    assert!(unprotected.is_err());
+
+    super::host::HOSTS
+        .lock()
+        .insert(core.state.root.clone(), computer.host.clone());
+    let file = computer.settings.join(TOKEN_FILE);
+    fs_err::remove_file(&file)?;
+    let answer = ask(Actor::User, "host_protection", json!({})).await?;
+    assert_eq!(
+        answer,
+        json!({
+            "on": true,
+            "stuck": false,
+            "repositories": ["private/app", "private/second"],
+            "pushToDefaultBranch": false,
+            "token": "missing",
+        })
+    );
+    for (token, why) in [
+        ("", "isn't a GitHub token"),
+        ("two words", "isn't a GitHub token"),
+        ("ghp_unknown", "doesn't accept this token"),
+        (NARROW, "access to private/second (GitHub answered 404)"),
+    ] {
+        let error = ask(
+            Actor::User,
+            "host_protection_token",
+            json!({"token": token}),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(why), "{error}");
+        assert!(!error.contains(MARK), "{error}");
+        assert!(!file.exists());
+    }
+    let app = computer.app();
+    let push = "git push origin HEAD:refs/heads/from-settings";
+    refused(&computer.run(&app, push).await);
+    for actor in [Actor::Peer("stranger".into()), Actor::Agent("one".into())] {
+        let refused = ask(actor, "host_protection_token", json!({"token": TOKEN})).await;
+        assert!(refused.is_err());
+    }
+    let answer = ask(
+        Actor::User,
+        "host_protection_token",
+        json!({"token": format!(" {TOKEN}\n")}),
+    )
+    .await?;
+    assert_eq!(answer["token"], "saved");
+    assert!(!answer.to_string().contains(MARK));
+    use std::os::unix::fs::PermissionsExt as _;
+    assert_eq!(fs_err::metadata(&file)?.permissions().mode() & 0o777, 0o600);
+    worked(&computer.run(&app, push).await);
+    super::host::HOSTS.lock().remove(&core.state.root);
     Ok(())
 }
 

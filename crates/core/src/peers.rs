@@ -2057,6 +2057,7 @@ pub const DIAL_CAPABILITIES: &[&str] = &[
     link::CHECK_PROVIDER,
     link::HOST_PROVIDERS,
     link::HOST_CONNECTORS,
+    link::HOST_PROTECTION,
     link::PAGE_TUNNEL,
     #[cfg(river_pilot_chatgpt_sign_in)]
     link::wire::CHATGPT_USAGE,

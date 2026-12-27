@@ -106,6 +106,38 @@ impl Proxy {
         }))
     }
 
+    /// Fails unless GitHub takes `token` and shows it each repository on the
+    /// list. What it may do there shows only once it is used.
+    pub async fn try_token(&self, token: &str) -> Result<()> {
+        let computer = crate::remote_control::computer_name();
+        let ask = |path: String| {
+            let request = self
+                .client
+                .get(format!("{}{path}", self.forge.api))
+                .header(header::USER_AGENT, "river-pilot")
+                .bearer_auth(token)
+                .timeout(Duration::from_secs(20));
+            async { Ok::<_, reqwest::Error>(request.send().await?.status()) }
+        };
+        let unreachable = |_| anyhow::anyhow!("{computer} can't reach GitHub right now");
+        let status = ask("/rate_limit".to_owned()).await.map_err(unreachable)?;
+        ensure!(
+            status != StatusCode::UNAUTHORIZED,
+            "GitHub doesn't accept this token"
+        );
+        for repository in self.policy.repositories() {
+            let status = ask(format!("/repos/{repository}"))
+                .await
+                .map_err(unreachable)?;
+            ensure!(
+                status.is_success(),
+                "This token doesn't give access to {repository} (GitHub answered {})",
+                status.as_u16()
+            );
+        }
+        Ok(())
+    }
+
     /// Serves `door` on a new socket at `path` until the listener is dropped
     /// with the task.
     pub fn open(self: &Arc<Self>, path: &Path, door: Door) -> Result<tokio::task::JoinHandle<()>> {

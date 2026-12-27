@@ -938,6 +938,11 @@ impl Request {
                 Some(crate::link::HOST_PROVIDERS)
             }
             Request::Backend { method, .. }
+                if crate::sandbox::settings::METHODS.contains(&method.as_str()) =>
+            {
+                Some(crate::link::HOST_PROTECTION)
+            }
+            Request::Backend { method, .. }
                 if crate::page_tunnel::METHODS.contains(&method.as_str())
                     || crate::page_tunnel::PEER_METHODS.contains(&method.as_str()) =>
             {
@@ -3079,6 +3084,8 @@ fn enforce_shared_client_policy(request: &Request, shared_client: bool) -> Resul
                     | "check_provider"
                     | "host_providers"
                     | "host_providers_save"
+                    | "host_protection"
+                    | "host_protection_token"
                     | "host_page"
                     | "host_page_answers"
                     | "host_page_close"
@@ -5805,6 +5812,10 @@ pub(crate) const BACKEND_REPLAY: &[(&str, Replay)] = &[
     ("host_providers", Replay::Safe),
     // Saves this host's provider list, or a linked host's.
     ("host_providers_save", Replay::Unsafe),
+    // How this host, or a linked one, protects its threads.
+    ("host_protection", Replay::Safe),
+    // Saves the GitHub token they use.
+    ("host_protection_token", Replay::Unsafe),
     // Opens a port here that leads to a linked host's page (`page_tunnel`).
     ("host_page", Replay::Unsafe),
     ("host_page_answers", Replay::Safe),
@@ -5997,6 +6008,8 @@ pub(crate) const PARAMETERS: &[(&str, &[&str])] = &[
     ("provider_presets", &[]),
     ("host_providers", &["host"]),
     ("host_providers_save", &["host", "providers"]),
+    ("host_protection", &["host"]),
+    ("host_protection_token", &["host", "token"]),
     ("host_page", &["host", "port"]),
     ("host_page_answers", &["host", "port"]),
     ("host_page_close", &["host", "port"]),
@@ -6218,6 +6231,7 @@ fn authorize_backend(actor: &Actor, method: &str) -> Result<()> {
         Actor::Peer(_) if PEER_BACKEND_ALLOWLIST.contains(&method) => Ok(()),
         // Held to `host_providers::may_manage` where each is answered.
         Actor::Peer(_) if crate::host_providers::PEER_METHODS.contains(&method) => Ok(()),
+        Actor::Peer(_) if crate::sandbox::settings::METHODS.contains(&method) => Ok(()),
         // Held to `page_tunnel::may_open`.
         Actor::Peer(_) if crate::page_tunnel::PEER_METHODS.contains(&method) => Ok(()),
         Actor::Peer(_) if crate::modules::peer_backend_module(method).is_some() => Ok(()),
@@ -7107,6 +7121,9 @@ async fn backend_method(
         }
         "host_providers" | "host_providers_save" => {
             crate::host_providers::backend(core, actor, method, params).await
+        }
+        "host_protection" | "host_protection_token" => {
+            crate::sandbox::settings::backend(core, actor, method, params).await
         }
         "host_page" | "host_page_answers" | "host_page_close" => {
             crate::page_tunnel::backend(core, method, &params).await

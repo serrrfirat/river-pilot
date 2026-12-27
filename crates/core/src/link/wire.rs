@@ -433,6 +433,13 @@ pub const CHECK_PROVIDER: &str = "check_provider";
 /// passes those calls on to that linked host.
 pub const HOST_PROVIDERS: &str = "host_providers";
 
+/// A daemon capability: it answers `host_protection` and
+/// `host_protection_token`, how it protects its threads and the GitHub token
+/// they use, to its own windows and to a computer that links to it; and, with
+/// `host`, passes those calls on to that linked host
+/// (`crate::sandbox::settings`).
+pub const HOST_PROTECTION: &str = "host_protection";
+
 /// A daemon capability: it answers the backend methods its modules open to
 /// a computer that links to it (`ExtensionModule::peer_backend_methods`,
 /// Settings › Connectors), relays a browser sign-in for them, and, with

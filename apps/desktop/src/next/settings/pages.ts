@@ -159,6 +159,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
       'ssh install link host server machine',
     ],
     ['computers', 'Cloud', 'cloud', 'Continue in cloud on', 'cloud server remote run hetzner vps'],
+    [
+      'computers',
+      'Protected threads',
+      'protected',
+      'Protected threads',
+      'github token sandbox push server security',
+    ],
     ['computers', 'Other computers', 'self', 'Where new threads start', 'default computer host'],
     ['computers', 'Phones', 'pair', 'Pair a phone', 'iphone android ipad pair qr code allow'],
     ['computers', 'Phones', 'reach', 'How phones reach this computer', 'relay iroh vpn wifi'],

@@ -20,6 +20,7 @@ use super::{
     SETTINGS_FILE, Settings, TOKEN_FILE,
     proxy::{Door, Forge, Policy, Proxy},
     rules::Repository,
+    settings::{Status, Token},
 };
 use crate::{
     app::Core,
@@ -132,7 +133,8 @@ pub struct Host {
     tell: Box<Tell>,
 }
 
-static HOSTS: LazyLock<Mutex<HashMap<PathBuf, Arc<Host>>>> = LazyLock::new(Mutex::default);
+pub(super) static HOSTS: LazyLock<Mutex<HashMap<PathBuf, Arc<Host>>>> =
+    LazyLock::new(Mutex::default);
 
 /// The protected threads of the daemon whose data is at `root`; `None` where
 /// they are not on.
@@ -487,6 +489,30 @@ impl Host {
                 "This computer runs threads only where its sign-ins can't be read, and that isn't working, so nothing ran ({error}). The user has a card that says what to do"
             )
         })
+    }
+
+    pub fn status(&self) -> Status {
+        let settings = self.files.settings();
+        Status {
+            on: true,
+            stuck: matches!(&*self.ready.lock(), Some((_, Err(_)))),
+            repositories: settings.repositories,
+            push_to_default_branch: settings.push_to_default_branch,
+            token: match (self.files.token(), *self.files.told.lock()) {
+                (None, _) => Token::Missing,
+                (Some(_), Some(true)) => Token::Refused,
+                (Some(_), _) => Token::Saved,
+            },
+        }
+    }
+
+    /// Saves `token` for the proxy, which reads it at the next request, once
+    /// GitHub took it for each repository on the list.
+    pub async fn keep_token(&self, token: &str) -> Result<()> {
+        self.proxy.try_token(token).await?;
+        crate::private_file::write(&self.files.token, token.as_bytes(), "the GitHub token")?;
+        self.files.token_refused(false);
+        Ok(())
     }
 
     /// Why thread `id`, whose folder is `cwd`, may not call host tool `name`.

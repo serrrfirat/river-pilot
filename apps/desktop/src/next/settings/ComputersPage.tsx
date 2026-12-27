@@ -24,6 +24,7 @@ import { Sheet } from '../ui/Sheet';
 import { since } from '../ui/time';
 import { MachineRows } from './CloudMachines';
 import { Group, Row, Select, SettingsContext } from './parts';
+import { ProtectedThreads } from './ProtectedThreads';
 
 /** A computer in the list: one this one links to over SSH, or one that linked to it. */
 interface Computer {
@@ -201,6 +202,7 @@ export function ComputersGroups() {
           ))}
       </Group>
       {!shared && <CloudGroup />}
+      <ProtectedThreads />
       {allowed.length > 0 && (
         <Group title="Computers that reach this one" aside={`${allowed.length} allowed`}>
           {allowed.map((entry) => (

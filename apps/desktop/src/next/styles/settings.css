@@ -185,6 +185,7 @@
 .rp .srow-note.set-err {
   display: block;
   margin-top: 0;
+  color: var(--bad);
 }
 .rp .pair > .ord-i {
   align-self: flex-start;
