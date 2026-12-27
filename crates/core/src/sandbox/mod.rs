@@ -105,7 +105,7 @@ async fn keep_token(core: &Core, token: &str) -> anyhow::Result<()> {
     if let Some(host) = of(&core.state.root) {
         return host.keep_token(token).await;
     }
-    let _ = token;
+    let _ = (core, token);
     anyhow::bail!(
         "Threads on {} aren't protected, so it keeps no GitHub token for them",
         crate::remote_control::computer_name()
@@ -168,6 +168,7 @@ impl Settings {
 /// Why a protected thread may not call host tool `name` with `arguments`:
 /// one that reads a file for it, or starts work, outside its sandbox.
 /// `same` says whether a folder is in the thread's own repository.
+#[cfg(unix)]
 fn refusal(name: &str, arguments: &Value, same: impl Fn(&str) -> bool) -> Option<&'static str> {
     let given = |key: &str| {
         arguments[key]
