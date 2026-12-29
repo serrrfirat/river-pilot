@@ -32,6 +32,7 @@ import { madeDocument } from '../artifacts/library';
 import { askInBranch, forkThread } from '../data/actions';
 import { chiefOf, isWorking, titleOf } from '../data/model';
 import { isNew, useLeftOff } from '../data/leftOff';
+import { ownWords, withSends } from '../data/said';
 import { markSending } from '../data/sending';
 import { go } from '../data/route';
 import { transcripts, useApp } from '../data/store';
@@ -50,7 +51,7 @@ import { useEarlier } from './useEarlier';
 import { WorkFold } from './WorkFold';
 import { foldTalk, isTalk, talkItems, type TalkRun } from './talk';
 import { TalkFold } from './TalkFold';
-import { nowKind, nowWords } from './working';
+import { lastWords, nowKind, nowWords } from './working';
 
 /** Who speaks for the thread: the Chief, a captain, or a worker answering. */
 export type Speaker = 'chief' | 'captain' | 'worker';
@@ -66,6 +67,8 @@ const STATUS_WORDS = {
 const AT_BOTTOM = 24;
 /** How near the top of what is loaded the view comes before earlier messages load. */
 const NEAR_TOP = 400;
+/** Work of at least this long that led to nothing said shows as a line of its own. */
+const SILENT_MS = 60_000;
 /** How long after opening a conversation it may still move to where the user left it. */
 const LANDS_MS = 3000;
 /** How many pages of what was said are read to find where the user left it. */
@@ -160,12 +163,17 @@ export const Conversation = memo(function Conversation({
     return earlier.items.filter((item) => !held.has(item.id));
   }, [earlier.items, items]);
   const briefly = useMemo(() => new Set(brief.map((item) => item.id)), [brief]);
+  // The Chief answers to no thread: what it sends others stays with its work.
+  const said = useMemo(
+    () => (speaker === 'chief' ? items : withSends(items, callers)),
+    [items, speaker, callers],
+  );
   const all = useMemo(
     () =>
       brief.length
-        ? [...brief, ...items].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity))
-        : items,
-    [brief, items],
+        ? [...brief, ...said].sort((a, b) => (a.seq ?? Infinity) - (b.seq ?? Infinity))
+        : said,
+    [brief, said],
   );
   // Between the user and the Chief, what threads say to each other folds away: one quiet line
   // for each stretch of it, which opens on asking.
@@ -178,11 +186,11 @@ export const Conversation = memo(function Conversation({
     (entry) => entry.kind !== 'question' && entry.kind !== 'approval',
   );
   const folded = working && latestEntry?.kind === 'work';
-  const said =
+  const statusSaid =
     status in STATUS_WORDS ? STATUS_WORDS[status as keyof typeof STATUS_WORDS] : undefined;
   // Work already under way says it on its own line, Working or Trying again: one line, not two.
-  const statusWords = folded ? undefined : said;
-  const foldWords = folded && status !== 'working' ? said : undefined;
+  const statusWords = folded ? undefined : statusSaid;
+  const foldWords = folded && status !== 'working' ? statusSaid : undefined;
   const names = useMemo(
     () => Object.fromEntries(threads.map((each) => [each.id, titleOf(each)])),
     [threads],
@@ -208,10 +216,10 @@ export const Conversation = memo(function Conversation({
       liveRun
         ? // Compacting and trying again say more than the step they interrupt.
           status === 'compacting' || status === 'retry'
-          ? said
+          ? statusSaid
           : nowWords(liveRun.items, names)
         : (statusWords ?? (between ? STATUS_WORDS.working : undefined)),
-    [liveRun, names, status, said, statusWords, between],
+    [liveRun, names, status, statusSaid, statusWords, between],
   );
   const liveKind: WorkKind =
     status === 'compacting'
@@ -233,10 +241,12 @@ export const Conversation = memo(function Conversation({
         ? entries.filter((entry) => {
             if (entry.kind !== 'work') return true;
             const answer = owners.get(entry.id);
-            return !!answer && opened.has(answer);
+            if (answer) return opened.has(answer);
+            // A long stretch that ended with nothing said would read as nothing done.
+            return entry !== liveRun && lasted(entry as WorkRun) >= SILENT_MS;
           })
         : entries,
-    [entries, owners, opened],
+    [entries, owners, opened, liveRun],
   );
   // Where the user left off: a line before the first thing said since.
   const left = useLeftOff(thread.id, items, history.loaded);
@@ -256,13 +266,10 @@ export const Conversation = memo(function Conversation({
   const references = useThreadReferences(thread.id);
   const lastAnswer = useMemo(
     () =>
-      [...items]
-        .reverse()
-        .find(
-          (item) =>
-            item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker, callers),
-        )?.id,
-    [items, speaker, callers],
+      said.findLast(
+        (item) => item.kind === 'assistant' && item.text.trim() && !isTalk(item, speaker, callers),
+      )?.id,
+    [said, speaker, callers],
   );
 
   const branches = useMemo(
@@ -558,6 +565,9 @@ export const Conversation = memo(function Conversation({
                           titles={names}
                           opened={!!answer}
                           answer={answer}
+                          gist={
+                            lite && !answer ? lastWords((entry as WorkRun).items, names) : undefined
+                          }
                           doing={entry === latestEntry ? foldWords : undefined}
                           doingKind={entry === latestEntry ? foldKind : undefined}
                         />
@@ -692,7 +702,13 @@ function MyWords({
     <>
       <div className="me-t">
         {/* An answer reads as what was picked, not the record River Pilot sends the thread. */}
-        <Markdown text={userMessageText(item)} at={item.at} breaks cwd={cwd} {...references} />
+        <Markdown
+          text={ownWords(userMessageText(item))}
+          at={item.at}
+          breaks
+          cwd={cwd}
+          {...references}
+        />
       </div>
       {pictures.length > 0 && (
         <div className="me-pics">
@@ -772,7 +788,7 @@ function Entry({
           </small>
           <MyWords item={item} cwd={cwd} references={references} />
           <Bar brief={brief}>
-            <MeBar text={item.text} at={item.at} />
+            <MeBar text={ownWords(item.text)} at={item.at} />
           </Bar>
         </div>
       );
@@ -801,7 +817,7 @@ function Entry({
           <MyWords item={item} cwd={cwd} references={references} />
           <Bar brief={brief}>
             <MeBar
-              text={userMessageText(item)}
+              text={ownWords(userMessageText(item))}
               at={item.at}
               onEdit={branch ? () => setEditing(true) : undefined}
             />
@@ -858,7 +874,8 @@ function Entry({
                 retrying={branching}
                 onRetry={retry}
                 onQuote={onQuote}
-                onFork={onFork}
+                // A message sent with a tool is a step in its turn, not a place to fork from.
+                onFork={item.tool ? undefined : onFork}
                 work={work}
               />
             </Bar>
@@ -1151,6 +1168,14 @@ function fit(element: HTMLTextAreaElement) {
 }
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? '';
+
+/** How long a finished run of work took, from its first step to its last. */
+function lasted({ items }: WorkRun): number {
+  const from = Date.parse(items[0]?.at ?? '');
+  const last = items.at(-1);
+  const to = Date.parse(last?.doneAt ?? last?.at ?? '');
+  return to - from || 0;
+}
 
 interface WorkToggle {
   shown: boolean;

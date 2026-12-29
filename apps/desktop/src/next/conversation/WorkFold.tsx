@@ -19,6 +19,7 @@ export const WorkFold = memo(function WorkFold({
   answer,
   doing,
   doingKind,
+  gist,
 }: {
   run: WorkRun;
   /** The turn ended without finishing: stopped by the user or cut short. */
@@ -32,6 +33,8 @@ export const WorkFold = memo(function WorkFold({
   doing?: string;
   /** The dot display for `doing`, when it says more than the step under way. */
   doingKind?: WorkKind;
+  /** What the finished work was about, in place of a count of its steps. */
+  gist?: string;
 }) {
   const live =
     run.continuing ||
@@ -69,7 +72,7 @@ export const WorkFold = memo(function WorkFold({
               <Icon name="check" size={12} stroke={2.6} />
             </span>
             <b>{time ? `Worked for ${time}` : 'Worked'}</b>
-            <span className="wf-sum">{summary(run.items)}</span>
+            <span className="wf-sum">{gist ?? summary(run.items)}</span>
           </>
         )}
         <span className="wf-c">

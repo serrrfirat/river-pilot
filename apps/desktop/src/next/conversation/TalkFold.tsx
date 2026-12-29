@@ -4,6 +4,7 @@ import { peerLabel } from '../../peerRows';
 import type { Item } from '../../types';
 import type { WorkRun } from '../../WorkBlock';
 import { go } from '../data/route';
+import { ownWords } from '../data/said';
 import { latestReview, verdictWords } from '../data/verdict';
 import { Icon } from '../ui/icons';
 import { timeOf } from '../ui/time';
@@ -112,7 +113,7 @@ function TalkMessage({
         {item.at && <span className="tk-t">{timeOf(item.at)}</span>}
       </div>
       <div className="tk-b md-body">
-        <Markdown text={item.text} at={item.at} cwd={cwd} />
+        <Markdown text={ownWords(item.text)} at={item.at} cwd={cwd} />
       </div>
     </li>
   );

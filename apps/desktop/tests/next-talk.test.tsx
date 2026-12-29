@@ -223,3 +223,82 @@ it("shows a captain the Chief started its orders and its reports, with its worke
   expect(text).not.toContain('No issues found');
   expect(host.querySelector('.tk .wf-h')?.textContent).toContain('Heard from CLI review');
 });
+
+/** A message sent with the warp tool in the middle of a turn, as Codex captains answer. */
+const sends = (to: string, text: string, output: unknown = { thread: to, event: 'e' }) =>
+  item({
+    kind: 'tool',
+    tool: {
+      name: 'warp',
+      arguments: { op: 'send', thread: to, text },
+      output: typeof output === 'string' ? output : JSON.stringify(output),
+    },
+  });
+
+async function openCaptain(sent: Item[], status: Thread['status'] = 'running') {
+  // Transcripts stay cached by thread, so each test opens its own.
+  const id = `cap-${++seq}`;
+  const captain = {
+    ...worker(id, 'City Builder · Captain'),
+    status,
+    reportsTo: 'chief',
+  } as Thread;
+  const items = sent.map((each) => ({ ...each, threadId: id }));
+  vi.mocked(invoke).mockImplementation(async (name: string) =>
+    name === 'transcript_page' ? { threadId: id, items, related: [], before: null } : null,
+  );
+  appStore.set({ threads: [chief, captain, worker('w1', 'CLI review')], items: [] });
+  await act(async () => {
+    root.render(<Conversation thread={captain} speaker="captain" />);
+  });
+  return host.textContent ?? '';
+}
+
+it('shows what a captain sent the Chief with a tool as its own words', async () => {
+  const text = await openCaptain([
+    report('chief', 'Forget the animals.'),
+    tool(),
+    sends('chief', 'Wildlife stopped; drafts stay private.'),
+    sends('w1', 'Please hold the release.'),
+    sends('chief', 'This one was refused.', 'Error: no such request'),
+    report('chief', 'Thanks. Next: France.'),
+    tool('running'),
+  ]);
+  expect(text).toContain('Captain to Chief of Staff');
+  expect(text).toContain('Wildlife stopped; drafts stay private.');
+  expect(text).not.toContain('Please hold the release.');
+  expect(text).not.toContain('This one was refused.');
+});
+
+it('says a thread worked where a long stretch ended with nothing said', async () => {
+  const thought = (from: number, to: number, heading: string) =>
+    item({ kind: 'reasoning', text: `**${heading}**`, at: later(from), doneAt: later(to) });
+  await openCaptain(
+    [
+      { ...report('chief', 'First'), at: later(100) },
+      thought(101, 120, 'Reading the plan'),
+      { ...report('chief', 'Second'), at: later(121) },
+      thought(130, 200, 'Reading regional designs'),
+      thought(201, 680, 'Checking the roofs'),
+      { ...report('chief', 'Third'), at: later(700) },
+    ],
+    'idle',
+  );
+  // Twenty seconds between two messages is not worth a line; nine minutes is.
+  const lines = [...host.querySelectorAll('.wf .wf-h')].map((each) => each.textContent);
+  expect(lines).toHaveLength(1);
+  expect(lines[0]).toContain('Worked for 9m');
+  expect(lines[0]).toContain('Checking the roofs');
+});
+
+it('leaves out the copies of linked items added for the agent', async () => {
+  const text = await openCaptain([
+    report(
+      'chief',
+      'Speed up assets.\n\nItems this message links to, as they read when it was sent:\n\nReferenced item by Principal at 2026-12-29 (thread t, item i).',
+    ),
+  ]);
+  expect(text).toContain('Speed up assets.');
+  expect(text).not.toContain('Items this message links to');
+  expect(text).not.toContain('Referenced item');
+});

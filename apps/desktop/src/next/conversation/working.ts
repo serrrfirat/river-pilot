@@ -20,6 +20,15 @@ export function nowWords(items: readonly Item[], titles: Record<string, string>)
   return vague || 'Working';
 }
 
+/** What a finished run of work last did, in the same words; nothing when no step says. */
+export function lastWords(items: readonly Item[], titles: Record<string, string>): string {
+  for (let index = items.length - 1; index >= 0; index--) {
+    const words = stepWords(items[index], titles);
+    if (words && !words.vague) return words.text;
+  }
+  return '';
+}
+
 /** The kind of work under way, from the newest step that says what it is, for the dot display. */
 export function nowKind(items: readonly Item[]): WorkKind {
   for (let index = items.length - 1; index >= 0; index--) {
