@@ -2363,3 +2363,14 @@
   flex: 1;
   border-top: 1.5px solid var(--chief-ink);
 }
+
+/* what the thread does now, beside the way back to where it says so */
+.rp .jump-now {
+  max-width: 260px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+  overflow: hidden;
+  color: var(--mute);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -172,3 +172,19 @@ it('draws it when the user comes back to the window after a while', async () => 
   await act(async () => void window.dispatchEvent(new Event('focus')));
   expect(line()?.nextElementSibling?.textContent).toContain('Finished meanwhile.');
 });
+
+it('says how much arrived below while the user reads further up', async () => {
+  stored = Array.from({ length: 8 }, (_, at) => say('far', `Update ${at}.`, 60 - at));
+  await open('far');
+  const body = host.querySelector('.th-body')!;
+  const jump = () => host.querySelector('.jump')!;
+  expect(jump().classList.contains('is-on')).toBe(false);
+  await act(async () => {
+    body.scrollTop = 0;
+    body.dispatchEvent(new Event('scroll', { bubbles: true }));
+  });
+  expect(jump().textContent).toBe('Jump to the latest');
+  stored = [...stored, say('far', 'One more.', 1), say('far', 'And another.', 0)];
+  await heard('far');
+  expect(jump().textContent).toBe('2 new messages');
+});

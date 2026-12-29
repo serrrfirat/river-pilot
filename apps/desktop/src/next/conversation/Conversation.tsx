@@ -420,6 +420,18 @@ export const Conversation = memo(function Conversation({
     fill();
   }, [fill, keepLatest]);
 
+  // What was said last while the user was at the latest: what comes after it while they read
+  // further up has arrived out of sight, which the way back down says.
+  const [met, setMet] = useState<{ thread: string; id?: string }>({ thread: thread.id });
+  const lastSaid = useMemo(() => shown.findLast(isSaid)?.id, [shown]);
+  if (!away && (met.thread !== thread.id || met.id !== lastSaid))
+    setMet({ thread: thread.id, id: lastSaid });
+  const arrived = useMemo(() => {
+    const at =
+      away && met.thread === thread.id ? shown.findIndex((each) => each.id === met.id) : -1;
+    return at < 0 ? 0 : shown.slice(at + 1).filter(isSaid).length;
+  }, [away, met, shown, thread.id]);
+
   // Work the user asked an answer for opens where they read: above that answer, in view.
   const revealing = useRef<string | null>(null);
   const toggleWork = useCallback(
@@ -672,7 +684,11 @@ export const Conversation = memo(function Conversation({
                     }}
                   >
                     <Icon name="down" size={14} stroke={2} />
-                    Jump to the latest
+                    {arrived
+                      ? `${arrived} new ${arrived === 1 ? 'message' : 'messages'}`
+                      : 'Jump to the latest'}
+                    {/* The line that says what it does is out of sight down there. */}
+                    {away && liveWords && <span className="jump-now">{liveWords}</span>}
                   </button>
                 </div>
               </div>
@@ -1166,6 +1182,13 @@ function fit(element: HTMLTextAreaElement) {
   element.style.height = 'auto';
   element.style.height = `${Math.min(element.scrollHeight, window.innerHeight / 3)}px`;
 }
+
+/** Whether an entry says something: a finished message, or a question for the user. */
+const isSaid = (entry: Item | WorkRun | TalkRun) =>
+  entry.kind === 'question' ||
+  entry.kind === 'approval' ||
+  entry.kind === 'peer' ||
+  ((entry.kind === 'user' || entry.kind === 'assistant') && (entry as Item).state !== 'running');
 
 const firstLine = (text: string) => text.trim().split('\n')[0] ?? '';
 
