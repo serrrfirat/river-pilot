@@ -284,6 +284,22 @@ function General() {
           </button>
         </Row>
       </Group>
+      {config.progressUpdates && (
+        <Group title="Chief of Staff">
+          <Row
+            id="progress"
+            title="Updates from your Chief of Staff"
+            about="When it has been quiet while work goes on. Less often while you’re away, and never with a sound."
+          >
+            <Select
+              label="Updates from your Chief of Staff"
+              value={String(config.progressUpdates.everyMinutes)}
+              options={updateChoices(config.progressUpdates.everyMinutes)}
+              onChange={(minutes) => save({ progressUpdates: { everyMinutes: Number(minutes) } })}
+            />
+          </Row>
+        </Group>
+      )}
       <Group title="Notifications">
         <Row id="nDone" title="When a thread finishes">
           <Switch
@@ -355,6 +371,20 @@ function General() {
       </Group>
     </>
   );
+}
+
+/** How often the Chief speaks up, with the time the file names when it is none of these. */
+function updateChoices(current: number): [string, string][] {
+  const minutes = [15, 30, 60];
+  if (current && !minutes.includes(current)) minutes.push(current);
+  minutes.sort((a, b) => a - b);
+  return [
+    ...minutes.map((each): [string, string] => [
+      String(each),
+      each === 60 ? 'Every hour' : `Every ${each} minutes`,
+    ]),
+    ['0', 'Only results and questions'],
+  ];
 }
 
 function Models() {

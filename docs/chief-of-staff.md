@@ -8,6 +8,7 @@ through worker threads and brings you only what needs you.
 - [Set up](#set-up)
 - [Copy someone's setup](#copy-someones-setup)
 - [Change it](#change-it)
+- [Regular updates](#regular-updates)
 - [How it works](#how-it-works)
 - [Appendix: run your threads on another host](#appendix-run-your-threads-on-another-host)
 
@@ -35,6 +36,25 @@ copy for you to approve.
 
 Tell your Chief of Staff. It proposes the change on Needs you and writes
 it once you approve, or, for orders in a repository, opens a PR.
+
+## Regular updates
+
+While work goes on and your Chief of Staff has said nothing for 15 minutes,
+River Pilot asks it for a short update in its conversation: what got done,
+what is under way, what comes next, and anything stuck. An update makes no
+sound. It comes only when something happened since the last word: several
+reports from its threads, or a stretch of its own work. A single report, or
+threads that run and say nothing, get one after an hour.
+
+While you don't write back, updates come less often: after four, half as
+often, down to one every two hours. Writing to it starts over.
+
+**Settings › General › Updates from your Chief of Staff** changes how often,
+or turns them off. The file is `progress-updates.toml`:
+
+```toml
+everyMinutes = 15 # 0 turns them off
+```
 
 ## How it works
 

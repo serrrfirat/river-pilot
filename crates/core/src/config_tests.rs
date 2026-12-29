@@ -334,6 +334,24 @@ fn sidebar_folds_idle_threads_until_its_own_file_says_otherwise() {
 }
 
 #[test]
+fn regular_updates_come_every_15_minutes_until_told_otherwise() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.toml");
+    fs_err::write(&path, "defaultModel = \"gpt-5.5\"\n").unwrap();
+    assert_eq!(load(&path).unwrap().progress_updates.every_minutes, 15);
+
+    let config = patch_file(&path, json!({"progressUpdates": {"everyMinutes": 0}})).unwrap();
+    assert_eq!(json!(config)["progressUpdates"]["everyMinutes"], 0);
+    assert_eq!(load(&path).unwrap().progress_updates.every_minutes, 0);
+    // `config.toml` reads as before after a rollback.
+    assert_eq!(
+        fs_err::read_to_string(&path).unwrap(),
+        "defaultModel = \"gpt-5.5\"\n"
+    );
+    assert!(patch_file(&path, json!({"progressUpdates": {"everyMinutes": -1}})).is_err());
+}
+
+#[test]
 fn the_needs_you_tab_stays_hidden_until_its_own_file_shows_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("config.toml");
@@ -1919,6 +1937,7 @@ fn config_serializes_round_trip() {
     file.as_table_mut().unwrap().remove("sidebar");
     file.as_table_mut().unwrap().remove("sidebarTabs");
     file.as_table_mut().unwrap().remove("cloud");
+    file.as_table_mut().unwrap().remove("progressUpdates");
     file.as_table_mut().unwrap().remove("webLinks");
     file.as_table_mut().unwrap().remove("prLinks");
     file.as_table_mut().unwrap().remove("briefs");

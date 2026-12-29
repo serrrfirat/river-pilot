@@ -308,7 +308,7 @@ fn need_line(need: &Value) -> String {
 }
 
 /// A thread as the link Daily shows as its chip.
-fn link(thread: &Thread) -> String {
+pub(crate) fn link(thread: &Thread) -> String {
     mention(&thread.title, &thread.id)
 }
 

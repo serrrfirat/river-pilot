@@ -214,6 +214,7 @@
         "slurpMs": 50
       },
       "keepAwake": true,
+      "progressUpdates": { "everyMinutes": 15 },
       "keybindings": {
         "chords": {
           "build_plan": ["cmd+enter"],

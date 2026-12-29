@@ -938,6 +938,10 @@ pub fn check_due(core: &Core) {
     if let Err(error) = crate::daily_inbox::inbox_if_due(core) {
         tracing::warn!(error = %format!("{error:#}"), "asking for the Daily inbox");
     }
+    // It also tells the user how the work goes, when it has been quiet.
+    if let Err(error) = crate::progress_updates::ask_if_due(core) {
+        tracing::warn!(error = %format!("{error:#}"), "asking for a progress update");
+    }
     // A proposal awaiting the user has its card.
     if let Err(error) = crate::memory::card_waiting_proposals(core) {
         tracing::warn!(error = %format!("{error:#}"), "posting cards for waiting memory proposals");

@@ -103,6 +103,10 @@ pub struct Config {
     /// rest after a rollback.
     #[serde(skip_deserializing)]
     pub cloud: Cloud,
+    /// How often the thread acting for the user tells them how the work goes,
+    /// from `progress-updates.toml`: its own file, for the same reason.
+    #[serde(skip_deserializing)]
+    pub progress_updates: ProgressUpdates,
     /// Where a web link the user opens goes, from `web-links.toml`: its own
     /// file, so builds that reject unknown keys in `config.toml` still read
     /// the rest after a rollback.
@@ -1291,6 +1295,24 @@ pub struct Cloud {
 
 impl_side_file!(Cloud, "cloud.toml", "cloud");
 
+/// Regular updates from the thread acting for the user
+/// (`crate::progress_updates`), from `progress-updates.toml`.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProgressUpdates {
+    /// Minutes work goes on without a word to the user before River Pilot
+    /// asks for an update; 0 never asks.
+    pub every_minutes: u32,
+}
+
+impl Default for ProgressUpdates {
+    fn default() -> Self {
+        Self { every_minutes: 15 }
+    }
+}
+
+impl_side_file!(ProgressUpdates, "progress-updates.toml", "progress updates");
+
 /// Where a web link the user opens goes, from `web-links.toml`.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
@@ -2003,6 +2025,7 @@ impl Default for Config {
             sidebar: Sidebar::default(),
             sidebar_tabs: SidebarTabs::default(),
             cloud: Cloud::default(),
+            progress_updates: ProgressUpdates::default(),
             web_links: WebLinks::default(),
             pr_links: PrLinks::default(),
             briefs: Briefs::default(),
@@ -2566,6 +2589,7 @@ fn load_side_files(config: &mut Config, path: &Path) -> Result<()> {
     config.sidebar = Sidebar::load(path)?;
     config.sidebar_tabs = SidebarTabs::load(path)?;
     config.cloud = Cloud::load(path)?;
+    config.progress_updates = ProgressUpdates::load(path)?;
     config.web_links = WebLinks::load(path)?;
     config.pr_links = PrLinks::load(path)?;
     config.briefs = Briefs::load(path)?;
@@ -2658,6 +2682,7 @@ fn resolve_config(mut settings: Value) -> Result<Config> {
     root.remove("sidebar");
     root.remove("sidebarTabs");
     root.remove("cloud");
+    root.remove("progressUpdates");
     root.remove("webLinks");
     root.remove("prLinks");
     root.remove("briefs");
@@ -5594,6 +5619,11 @@ fn patch_locked(
         ("sidebar", Sidebar::path, Sidebar::patch),
         ("sidebarTabs", SidebarTabs::path, SidebarTabs::patch),
         ("cloud", Cloud::path, Cloud::patch),
+        (
+            "progressUpdates",
+            ProgressUpdates::path,
+            ProgressUpdates::patch,
+        ),
         ("webLinks", WebLinks::path, WebLinks::patch),
         ("prLinks", PrLinks::path, PrLinks::patch),
         ("briefs", Briefs::path, Briefs::patch),

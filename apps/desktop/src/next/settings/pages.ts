@@ -52,6 +52,13 @@ export const SETTINGS_INDEX: readonly (readonly [SettingsPage, string, string, s
       'Sessions from Claude Code and Codex',
       'import bring over sessions history claude code codex',
     ],
+    [
+      'general',
+      'Chief of Staff',
+      'progress',
+      'Updates from your Chief of Staff',
+      'progress regular how often quiet silent check in status report',
+    ],
     ['general', 'Notifications', 'nDone', 'When a thread finishes', 'notify alert done idle'],
     ['general', 'Notifications', 'nWait', 'When something needs you', 'notify alert input waiting'],
     ['general', 'Notifications', 'nFail', 'When a turn fails', 'notify alert error'],

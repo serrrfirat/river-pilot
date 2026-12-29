@@ -1571,6 +1571,12 @@ export interface Config {
    */
   cloud?: { host: string };
   /**
+   * Minutes of work without a word before the Chief is asked for an update, 0 for never
+   * (`progress-updates.toml`). Absent on older daemons, which never ask, and Settings does not
+   * offer it.
+   */
+  progressUpdates?: { everyMinutes: number };
+  /**
    * Whether a web link the user opens goes to the default browser instead of a browser tab
    * (`web-links.toml`). Absent on older daemons: links open in a browser tab, and Settings does
    * not offer the setting.
@@ -1951,6 +1957,7 @@ export const defaultConfig: Config = {
   sidebar: { foldIdle: true },
   sidebarTabs: { needsYou: false },
   cloud: { host: '' },
+  progressUpdates: { everyMinutes: 15 },
   webLinks: { defaultBrowser: false },
   prLinks: { defaultBrowser: false },
   briefs: { richHtml: true },

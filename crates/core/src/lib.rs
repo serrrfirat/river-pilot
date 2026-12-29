@@ -336,6 +336,9 @@ pub(crate) mod private_file;
 pub mod process;
 #[cfg(test)]
 mod process_tests;
+pub mod progress_updates;
+#[cfg(all(test, unix))]
+mod progress_updates_tests;
 pub mod project;
 pub mod projector;
 #[cfg(test)]
